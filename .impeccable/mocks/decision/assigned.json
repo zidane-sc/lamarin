@@ -1,0 +1,36 @@
+{
+  "seed": "27abd078",
+  "directionId": "assigned",
+  "title": "Bursa Karier Editorial",
+  "typography": "Schibsted Grotesk",
+  "fontWeights": [400, 500, 600, 700, 800],
+  "tabularNums": true,
+  "approved": true,
+  "approvedBy": "user-chat",
+  "approvedAt": "2026-12-02T14:06:00+07:00",
+  "comp": ".impeccable/mocks/decision/assigned.webp",
+  "palette": {
+    "ground": "#F4F3EF",
+    "surface": "#FFFFFF",
+    "surfaceMuted": "#FAFAF8",
+    "ink": "#141517",
+    "inkSecondary": "#44403C",
+    "inkMuted": "#57534E",
+    "border": "#D8D6CE",
+    "borderStrong": "#C7C4B8",
+    "primary": "#14532D",
+    "primaryBright": "#6EE7B7",
+    "primarySoft": "#ECFDF5",
+    "accentGap": "#B45309",
+    "accentGapSoft": "#FEF3C7",
+    "accentGapBright": "#FCD34D",
+    "danger": "#9F1239",
+    "dangerSoft": "#FFF1F2"
+  },
+  "antiReferences": [
+    "docs/design/previews/01-design-system.png (v1 #0F172A telemetry block + Plus Jakarta Sans + JetBrains Mono)",
+    "6-8 pills per card overload",
+    "low-contrast invisible light swatches on white",
+    "generic cobalt SaaS cards"
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "title": "Pilih Arah Visual & Tipografi LamarIn v2",
+  "question": "Seed 27abd078 menetapkan Bursa Karier Editorial (#3) dengan Schibsted Grotesk, menghapus UI v1 (#0F172A telemetry + Plus Jakarta Sans). Pilih satu arah, balik kartu untuk detail & QUALITY BAR, atau ketik preferensi font/arah di kolom steer (mis. 'pakai Familjen + Work Sans'). Comps dirender lokal ($0 API) dengan font OFL-1.1 terpasang.",
+  "options": [
+    {
+      "id": "assigned",
+      "label": "Bursa Karier Editorial (Schibsted Grotesk)",
+      "kicker": "THE ROLL",
+      "lineage": "Nordic classifieds (Schibsted / Otta) · Font: Schibsted Grotesk (400-900, tnum)",
+      "thesis": "Katalog loker multi-portal seperti lembar bursa kerja modern: batu mineral terang, bukti skor 45/35/20 terbuka di viewport pertama, dan baris 3-lapis tanpa polusi pill.",
+      "palette": ["#F4F3EF", "#FFFFFF", "#141517", "#14532D", "#B45309", "#D8D6CE"],
+      "materials": ["Schibsted Grotesk (tnum)", "mineral stone ground", "hairline ledger", "forest-pine proof slip"],
+      "viewport": "Masthead split: sisi kiri menyatukan hook + Dual Search Ledger gratis/pgvector; sisi kanan menampilkan Kartu Bukti Skor 45/35/20 interaktif berlatar #14532D (tanpa kotak telemetry gelap v1), disambung strip klaster 1 baris dan daftar loker 3-lapis.",
+      "risk": "Jika kontras antara lembar #FFFFFF dan dasar #F4F3EF terlalu tipis atau hierarki baris melemah, halaman terasa seperti daftar teks biasa; butuh garis batas presisi dan bobot angka tabular yang tegas.",
+      "raised": [
+        {
+          "from": "challenger-drum-machine",
+          "raise": "Strip klaster dan filter utama dikunci dalam satu rel horizontal utuh (16-beat horizon) agar tidak meluber menjadi awan pill multi-baris."
+        },
+        {
+          "from": "challenger-racing",
+          "raise": "Memilih klaster atau baris loker langsung membanjiri panel bukti skor dengan rincian 45/35/20 secara instan (flood-on-focus)."
+        },
+        {
+          "from": "challenger-moon-bazaar",
+          "raise": "Setiap listing membawa tiket asal yang tak terpisahkan (portal sumber + jam sync + tautan lamar asli) agar atribusi selalu jelas."
+        },
+        {
+          "from": "challenger-tensegrity",
+          "raise": "Setiap skill gap (+ Docker) terhubung langsung ke bobot dampaknya pada rumus 35% Skill Overlap dan saran rewrite CV."
+        }
+      ],
+      "comp": ".impeccable/mocks/decision/assigned.webp"
+    },
+    {
+      "id": "model-pick",
+      "label": "Lembar Rubrik & Transkrip (Familjen + Work Sans)",
+      "kicker": "IMPECCABLE’S PICK",
+      "lineage": "KRS & Transkrip Evaluasi Kampus Indonesia · Familjen Grotesk + Work Sans",
+      "thesis": "Menjadikan penilaian kecocokan CV 45/35/20 seakrab membaca KRS dan rubrik mata kuliah: setiap klaster punya kode prasyarat dan tabel skor sejajar.",
+      "palette": ["#FAFAF8", "#0F3D3E", "#1D4ED8", "#111827", "#E5E7EB"],
+      "materials": ["Familjen Grotesk (default tabular)", "Work Sans", "ruled dossier grid", "teal-cobalt rubric"],
+      "viewport": "Header rubrik bobot 45/35/20 di atas tabel dua kolom: rail kiri berisi kode klaster (KLS-IT, KLS-DAT), pane kanan menampilkan matriks perbandingan lowongan dengan gaji Rp dan gap prasyarat rata kanan.",
+      "risk": "Merupakan kandidat teratas yang paling akrab dengan konteks mahasiswa Indonesia sehingga cenderung lebih konvensional dan bisa terasa formal seperti formulir akademik jika terlalu kaku.",
+      "comp": ".impeccable/mocks/decision/model-pick.webp"
+    },
+    {
+      "id": "challenger-dubois",
+      "label": "Du Bois Career Portraits (Bitter + Golos Text)",
+      "verdict": "competitive",
+      "lineage": "1900 W.E.B. Du Bois Data Portraits · Bitter Slab + Golos Text",
+      "thesis": "Menjadikan proporsi 45/35/20 dan peluang antar-portal sebagai argumen grafis bidang-warna datar tanpa bayangan atau sudut membulat generik.",
+      "palette": ["#F5EFE2", "#181818", "#A62626", "#1B4D3E", "#D18F1C"],
+      "materials": ["Bitter (slab display)", "Golos Text", "flat color fields", "2px ink rules"],
+      "viewport": "Banner bergaris tinta 2px memadukan headline Bitter dengan potret batang proporsional 45% crimson / 35% forest / 20% ochre plus spiral kecocokan 91%, diikuti indeks lowongan dengan bar data datar.",
+      "case": "Unggul di kejelasan visual rumus 45/35/20 dalam sekali lirik (axis product clarity), namun bahasa grafis 1900 terasa sedikit lebih berjarak dibanding portal karier harian.",
+      "risk": "Gaya historis bisa terkesan poster pameran bila tabel loker di bawahnya tidak dijaga tetap ringkas dan sangat mudah dipindai.",
+      "comp": ".impeccable/mocks/decision/challenger-dubois.webp",
+      "hero": ".impeccable/refs/dubois-hero.webp",
+      "board": ".impeccable/refs/dubois-board.webp"
+    },
+    {
+      "id": "challenger-exposure",
+      "label": "Exposure Record & Zone Sheet (Bricolage + Hanken)",
+      "verdict": "competitive",
+      "lineage": "Darkroom Exposure Record Sheet · Bricolage Grotesque + Hanken Grotesk",
+      "thesis": "Lembar evaluasi berlapis di atas skala 11-zona netral di mana kecocokan dan skill gap dibedakan oleh arsiran presisi, bukan hanya warna.",
+      "palette": ["#F2F2EC", "#D4D4CE", "#6E6E6A", "#141414", "#A21C5B"],
+      "materials": ["Bricolage Grotesque", "Hanken Grotesk (tabular)", "11-step zone ramp", "45-deg gap hatch"],
+      "viewport": "Strip kalibrasi Zona 0-X (0%-100%) di bawah header, diikuti lembar katalog beraturan di kiri dan kartu Rekam Eksposur Zona IX (91%) di kanan dengan skill gap berarsir 45 derajat + aksen magenta filtrasi.",
+      "case": "Menang telak di keterbacaan di bawah sinar terang/buta warna dan ketertiban data padat untuk CV Studio (axis product clarity), meski metafora darkroom perlu konteks ringan untuk mahasiswa.",
+      "risk": "Jika arsiran diagonal terlalu padat di layar HP 390px, teks label gap di atasnya bisa kehilangan kontras jika tidak diberi kotak penampung bersih.",
+      "comp": ".impeccable/mocks/decision/challenger-exposure.webp",
+      "hero": ".impeccable/refs/exposure-hero.webp",
+      "board": ".impeccable/refs/exposure-board.webp"
+    },
+    {
+      "id": "challenger-drum-machine",
+      "label": "16-Step Hardware Sequencer",
+      "verdict": "declined",
+      "lineage": "1980s Rhythm Machine Step Row",
+      "materials": ["charcoal panel", "LED step keys", "silkscreen caps"],
+      "case": "Kalah di identifikasi audiens & kejelasan produk: panel synthesizer gelap terasa asing bagi mahasiswa pencari magang dan menyulitkan pembacaan deskripsi kerja.",
+      "kept": "Disiplin rel horizontal tunggal tanpa membungkus pill filter menjadi banyak baris.",
+      "hero": ".impeccable/refs/signals-instruments-drum-machine-step-row-hero.webp"
+    },
+    {
+      "id": "challenger-racing",
+      "label": "Anti-Aliased Racing League",
+      "verdict": "declined",
+      "lineage": "Racing Livery & Telemetry Identity",
+      "materials": ["graphite track", "acid yellow livery", "stenciled numerals"],
+      "case": "Kalah di kejelasan produk: kemiringan kecepatan dan stiker balap mengganggu pemindaian gaji Rp, syarat magang, dan skill gap.",
+      "kept": "Pola flood-on-focus: klik klaster atau loker langsung membanjiri kartu ringkasan dengan skor 45/35/20.",
+      "hero": ".impeccable/refs/digital-design-canon-antialiased-racing-league-hero.webp"
+    },
+    {
+      "id": "challenger-moon-bazaar",
+      "label": "Moon-Shadow Bazaar",
+      "verdict": "declined",
+      "lineage": "Nocturnal Surreal Trade Lane",
+      "materials": ["moonlit navy", "signpainter script", "origin tickets"],
+      "case": "Kalah di kedua sumbu: suasana pasar malam puitis bertentangan dengan transparansi data karier dan keterbacaan kampus di siang hari.",
+      "kept": "Tiket asal tak terpisahkan (portal sumber + waktu sync + tautan asli) di tiap baris lowongan.",
+      "hero": ".impeccable/refs/dream-surreal-impossible-worlds-moon-shadow-bazaar-hero.webp"
+    },
+    {
+      "id": "challenger-tensegrity",
+      "label": "Tensegrity Breathing Column",
+      "verdict": "declined",
+      "lineage": "Carbon Rod & Tension Cord Sculpture",
+      "materials": ["matte carbon", "red cord", "leader lines"],
+      "case": "Kalah di identifikasi audiens & mobile 390px: jaringan gaya melayang lebih lambat dipindai daripada daftar loker terurut.",
+      "kept": "Keterlacakan beban-ke-sumber: tiap skill gap terikat ke dampak angka 35% Skill Overlap dan rewrite CV.",
+      "hero": ".impeccable/refs/kinetic-sculpture-automata-tensegrity-breathing-column-hero.webp"
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "buildPath": { "value": "comp", "toggle": true },
+  "canon": true,
+  "canonCard": {
+    "label": "Standar Portal Karier Indonesia",
+    "lineage": "Konvensi portal lokal (Glints / JobStreet / Dealls) · Work Sans",
+    "thesis": "Tampilan portal loker standar yang langsung dikenali pengguna tanpa perlu adaptasi, dieksekusi bersih tanpa kotak telemetry gelap.",
+    "palette": ["#FFFFFF", "#F8FAFC", "#0F172A", "#2563EB", "#059669"],
+    "materials": ["Work Sans", "clean white cards", "cobalt CTA", "sidebar filters"],
+    "viewport": "Search bar terpusat di atas, sidebar filter di kiri, daftar kartu lowongan ber-badge skor kecocokan dan tombol lamar biru di kanan.",
+    "risk": "Secara desain sengaja menyatu dengan kompetitor sehingga identitas unik LamarIn sebagai alat audit CV transparan kurang menonjol.",
+    "comp": ".impeccable/mocks/decision/canon.webp"
+  },
+  "steer": true
+}
