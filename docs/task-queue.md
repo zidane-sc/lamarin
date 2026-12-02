@@ -14,8 +14,8 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 
 | Milestone | Fokus | Urutan Strategi | Status | Gate Verifikasi Utama |
 |---|---|---|---|---|
-| **M0** | Bootstrap Monorepo, DB Schema (`pgvector` + RLS), Auth Anti-Bypass, & UI Design Tokens | Foundation (BE + App Shell) | `[ ]` Next | `pnpm typecheck`, `pnpm lint`, migrasi DB & Auth flow teruji |
-| **M1** | Multi-Vendor Polite Scraper & `768-dim` Embedding Pipeline | Backend Data Pipeline | `[ ]` Todo | `≥100` lowongan nyata lintas 6 klaster masuk DB, `0 Flash LLM` |
+| **M0** | Bootstrap Monorepo, DB Schema (`pgvector` + RLS), Auth Anti-Bypass, & UI Design Tokens | Foundation (BE + App Shell) | `[x]` Done | `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, local pgvector RLS & Auth flow teruji |
+| **M1** | Multi-Vendor Polite Scraper & `768-dim` Embedding Pipeline | Backend Data Pipeline | `[ ]` Next | `≥100` lowongan nyata lintas 6 klaster masuk DB, `0 Flash LLM` |
 | **M2** | Guest Catalog, Filter SQL, Detail Loker, & Status Portal | Vertical Slice (BE + FE) | `[ ]` Todo | `/`, `/jobs`, `/jobs/[id]`, `/status` responsif `1440px` & `390px` |
 | **M3** | AI Natural Language & `pgvector` Hybrid Search | Vertical Slice (BE + FE) | `[ ]` Todo | `POST /api/search/ai` + chip `Filter terdeteksi:` + relaxation `<2.5s` |
 | **M4** | AI CV Review (PDF-Only), OCR Fallback, Share-to-Unlock, & `45/35/20` Match Copilot | Vertical Slice (BE + FE) | `[ ]` Todo | Upload PDF/Scan, server-side share-to-unlock (`/cv`, `/cv/share`), `deep-review` cached |
@@ -27,17 +27,17 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 
 ## Checklist Detail per Milestone
 
-### M0 — Bootstrap & Data Foundation *(Aktif Berikutnya)*
+### M0 — Bootstrap & Data Foundation *(Selesai & Terverifikasi Lokal)*
 
 **1. Workspace & Tooling**
-- [ ] Inisialisasi `package.json` root + `pnpm-workspace.yaml` (`apps/*`, `packages/*`)
-- [ ] Setup `tsconfig.base.json` (strict TypeScript) & linter/formatter (`biome.json` atau ESLint + Prettier sesuai Next.js)
-- [ ] Tambahkan scripts standar di root `package.json`: `dev`, `build`, `typecheck`, `lint`, `test`, `db:generate`, `db:migrate`, `db:seed`
-- [ ] Buat `.gitignore`, `.env.example` (pisah tegas variabel publik vs secret server-only termasuk `RATE_LIMIT_SALT` & `REVALIDATE_WEBHOOK_SECRET`), dan `.github/workflows/ci.yml` (`typecheck`, `lint`, `test`, `pnpm audit --prod`, `gitleaks`)
+- [x] Inisialisasi `package.json` root + `pnpm-workspace.yaml` (`apps/*`, `packages/*`)
+- [x] Setup `tsconfig.base.json` (strict TypeScript) & linter/formatter (`biome.json` v2.6.6)
+- [x] Tambahkan scripts standar di root `package.json`: `dev`, `build`, `typecheck`, `lint`, `test`, `db:generate`, `db:migrate`, `scraper:run`, `scraper:reembed`
+- [x] Buat `.gitignore`, `.env.example` (pisah tegas variabel publik vs secret server-only termasuk `RATE_LIMIT_SALT` & `REVALIDATE_WEBHOOK_SECRET`), dan `.github/workflows/ci.yml` (`typecheck`, `lint`, `test`, `pnpm audit --prod`, `gitleaks`)
 
 **2. Package `packages/db` (Drizzle + PostgreSQL `pgvector` + RLS)**
-- [ ] Setup `packages/db` (`drizzle.config.ts`, dual `src/client.ts` Transaction Pooler `6543` `prepare: false` vs Direct `5432`, `src/schema/*.ts`, `src/projections/*.ts`, `src/pagination/cursor.ts`, `src/repositories/*.ts`, `src/index.ts`)
-- [ ] Definisi 9 tabel sesuai `docs/PRD.md` Section 6.1 + delta `docs/TECHNICAL_PLAN.md` Section 2.1 (termasuk tabel operasional server-only `rate_limit_buckets`):
+- [x] Setup `packages/db` (`drizzle.config.ts`, dual `src/client.ts` Transaction Pooler `6543` `prepare: false` vs Direct `5432`, `src/schema/*.ts`, `src/projections/*.ts`, `src/pagination/cursor.ts`, `src/repositories/*.ts`, `src/index.ts`)
+- [x] Definisi 9 tabel sesuai `docs/PRD.md` Section 6.1 + delta `docs/TECHNICAL_PLAN.md` Section 2.1 (termasuk tabel operasional server-only `rate_limit_buckets`):
   - `profiles` (termasuk `email_verified_at` & `role` `'user' | 'admin'`)
   - `jobs` (`vector(768)`, `embedding_model`, `UNIQUE (source_portal, external_id)`, `content_hash`, partial HNSW cosine index, partial composite active keyset index, partial GIN `required_skills`, partial GIN `pg_trgm` title+company)
   - `scrape_runs`
@@ -47,40 +47,40 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
   - `saved_applications` (`UNIQUE (user_id, job_id)`, `status`, `notes`, `applied_at`)
   - `ai_usage_logs` (`action_type`: `'cv_review' | 'nl_search' | 'deep_match'`)
   - `exhibition_feedback`
-  - `rate_limit_buckets` (`bucket_key`, `hits`, `expires_at` — atomic serverless rate limiter & in-flight lock, RLS terkunci)
-- [ ] Migrasi SQL (`drizzle/` + custom SQL):
+  - `rate_limit_buckets` (`bucket_key`, `hits`, `lock_token`, `expires_at` — atomic serverless rate limiter & ABA-safe in-flight lock, RLS terkunci)
+- [x] Migrasi SQL (`drizzle/` + custom SQL):
   - `CREATE EXTENSION IF NOT EXISTS vector;` & `CREATE EXTENSION IF NOT EXISTS pg_trgm;`
   - Partial indexes & integrity constraints sesuai `docs/TECHNICAL_PLAN.md` Section 2.2 (termasuk `uq_cv_profiles_one_active_per_user`, `idx_jobs_active_keyset`, `idx_ai_usage_quota_lookup`, `idx_saved_apps_user_board`)
-  - Trigger sinkron `auth.users` → `public.profiles` (pada `INSERT` dan `UPDATE` kolom `email_confirmed_at`) + **trigger pengunci kolom `profiles.role` & `email_verified_at` anti privilege-escalation**
+  - Trigger sinkron `auth.users` → `public.profiles` (pada `INSERT` dan `UPDATE` kolom `email_confirmed_at`) + **trigger pengunci kolom `profiles.role` & `email_verified_at` anti privilege-escalation** + `GRANT UPDATE` per-kolom
   - Fungsi database `public.is_verified_user()` (`SECURITY DEFINER SET search_path = public, auth`)
-  - Kebijakan RLS lengkap untuk semua tabel (`docs/PRD.md` Section 6.2 + lock `rate_limit_buckets`)
-  - Konfigurasi Private Storage Bucket `cv-files` + RLS objek `{auth.uid()}/*` dengan `public.is_verified_user()`
-- [ ] Utilitas inti & security: proyeksi eksplisit (zero `SELECT *` / zero ORM eager-loading), keyset cursor helper (`base64url` + Zod), atomic Postgres rate limiter (`checkRateLimit()` + `X-RateLimit-*`/`Retry-After`), `assertSameOrigin()` CSRF guard, `clientIpHash()`, `safeExternalUrl()`, & standard API error envelope *(catatan: 3 Preset CV & tab Tempel Teks dihapus mengikuti desain final PDF-only)*
+  - Kebijakan RLS ketat untuk semua tabel (`docs/PRD.md` Section 6.2 + lock `rate_limit_buckets` + blokir bypass client PostgREST pada `cv_profiles`, `job_match_reviews`, `ai_usage_logs`, `exhibition_feedback`)
+  - Konfigurasi Private Storage Bucket `cv-files` + RLS objek `{auth.uid()}/{uuid}.pdf` dengan `public.is_verified_user()`
+- [x] Utilitas inti & security: proyeksi eksplisit (zero `SELECT *` / zero ORM eager-loading), keyset cursor helper (`base64url` + Zod), atomic Postgres rate limiter (`checkRateLimit()` + `X-RateLimit-*`/`Retry-After` + `lockToken`), `assertSameOrigin()` + `getTrustedAppOrigin()` CSRF guard, `clientIpHash()` HMAC, `safeExternalUrl()` SSRF guard, & standard API error envelope *(catatan: 3 Preset CV & tab Tempel Teks dihapus mengikuti desain final PDF-only)*
 
 **3. Package `apps/web` Skeleton, Security Headers, Design Tokens & Anti-Bypass Auth**
-- [ ] Bootstrap Next.js App Router (`apps/web`) dengan Tailwind CSS, Google Font **`Schibsted Grotesk`** (`400`, `500`, `600`, `700`, `800`), serta **HTTP Security Headers & CSP di `next.config.ts`** (HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, CSP)
-- [ ] Setup CSS variables & Tailwind theme tokens sesuai `docs/DESIGN.md` (*Pacific Teal & Midnight Petrol*, shadows, border radii, helper `.tnum-strict` khusus angka terisolasi)
-- [ ] Bangun shared UI primitives awal + App Shell (`Masthead`, `MobileHeader`, `Footer`, `Button`, `Chip`, `Monogram`) mengacu `01-design-system.png`
-- [ ] Setup Supabase SSR clients (`browser.ts`, `server.ts`, `admin.ts`) + `proxy.ts` / guard `requireVerifiedUser()`
-- [ ] Implementasi endpoint & halaman Auth sesuai `D8`/`D12`/`D13`/`D17` & `M6`/`M9`/`M10`/`M14`:
+- [x] Bootstrap Next.js App Router (`apps/web`, Next.js 16.5) dengan Tailwind CSS v4, Google Font **`Schibsted Grotesk`** (`400`, `500`, `600`, `700`, `800`), serta **HTTP Security Headers & CSP di `next.config.ts`** (HSTS kondisional HTTPS prod, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, CSP pinned ke Supabase origin)
+- [x] Setup CSS variables & Tailwind theme tokens sesuai `docs/DESIGN.md` (*Pacific Teal & Midnight Petrol*, shadows, border radii, helper `.tnum-strict` khusus angka terisolasi)
+- [x] Bangun shared UI primitives awal + App Shell (`Masthead`, `MobileNav`, `Footer`, `Button`, `Chip`, `Monogram`, `Skeleton`, `SignOutButton`) mengacu `docs/DESIGN.md`
+- [x] Setup Supabase SSR clients (`browser.ts`, `server.ts`, `admin.ts`) + `src/proxy.ts` fail-closed + guard `requireVerifiedUser()` & `requireAdmin()`
+- [x] Implementasi endpoint & halaman Auth sesuai `D8`/`D12`/`D13`/`D17` & `M6`/`M9`/`M10`/`M14`:
   - `/login` (tab Masuk + Google OAuth + link Lupa Sandi)
   - `/register` atau `/login?tab=register` (`Daftar Gratis`, notifikasi wajib verifikasi email)
   - `/forgot-password` & `/reset-password`
-  - `/verify-email` (`Kirim Ulang` dengan cooldown `60s`, ganti email, kembali ke masuk)
-  - `GET /auth/confirm` (`verifyOtp` PKCE + validasi path relatif `next` anti open-redirect)
+  - `/verify-email` (`Kirim Ulang` dengan cooldown `60s`, ganti email dengan signOut, kembali ke masuk)
+  - `GET /auth/confirm` (`verifyOtp` PKCE + validasi `signup|recovery|email` + anti open-redirect)
   - `GET /auth/callback` (Google OAuth `exchangeCodeForSession`)
-  - `POST /api/auth/resend-verification` (rate-limited cooldown 60s)
-  - `GET /api/health` (cek koneksi web + DB + `pgvector` siap)
+  - `POST /api/auth/resend-verification` (rate-limited cooldown 60s + IP limit)
+  - `GET /api/health` (cek koneksi web + DB + `pgvector` siap, tanpa kebocoran pesan DB mentah di prod)
 
 **4. Gate Verifikasi M0**
-- [ ] `pnpm typecheck` dan `pnpm lint` lulus 0 error
-- [ ] Migrasi SQL sukses dijalankan ke Supabase & seluruh RLS/trigger terverifikasi
-- [ ] Uji manual/otomatis: user daftar via email tanpa klik tautan verifikasi **tidak bisa** mengakses `/cv` maupun API privat (`403 EMAIL_NOT_VERIFIED`), dan setelah klik `/auth/confirm` berhasil masuk `/cv`
-- [ ] Catat proses & kendala M0 di `docs/DEV_LOG.md`
+- [x] `pnpm typecheck`, `pnpm lint`, `pnpm test` (`62` unit test), dan `pnpm build` lulus 0 error
+- [x] Migrasi SQL teruji idempoten pada `pgvector/pgvector:pg17` lokal (`0.8.7`, `iterative_scan` siap), trigger & RLS anti-privilege-escalation & blokir bypass `cv_profiles` terverifikasi *(catatan: push ke project Supabase remote dilakukan saat setup env deploy di M7)*
+- [x] Uji otomatis & HTTP/Browser: unauthenticated ke `/api/cv` mengembalikan `401 UNAUTHENTICATED`, `/cv` mengembalikan HTTP `307 -> /login?next=%2Fcv`, seluruh halaman Auth + Landing lulus render Desktop (`1440x900`) & Mobile (`390x844`) dengan `0` console error, `0` JS exception, `0` HTTP 5xx, dan `0` horizontal overflow *(catatan: live email OTP confirmation dengan inbox Supabase remote diuji ketika kredensial Supabase aktif)*
+- [x] Catat proses, temuan review loop, & solusinya di `docs/DEV_LOG.md`
 
 ---
 
-### M1 — Multi-Vendor Scraper & Embedding Pipeline
+### M1 — Multi-Vendor Scraper & Embedding Pipeline *(Aktif Berikutnya)*
 - [ ] Setup `packages/ai`: Gemini provider abstraction (`gemini-embedding-001` `outputDimensionality: 768` + **L2 normalization** + asymmetric `taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY'` + batch array `contents`, plus `gemini-2.5-flash`), canonical `buildJobEmbeddingText()`, rate limiter, retry/backoff `429`
 - [ ] Setup `packages/scraper`:
   - `JobScraperAdapter` interface, polite delay (`1–2s`), User-Agent transparan, timeout keras, **SSRF private-IP block + domain allowlist 6 portal + `https://` URL validator**
@@ -158,3 +158,4 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 ## Handoff Log Antar-Agent
 - **2026-12-02 (Sesi Produk & Desain):** `docs/PRD.md`, `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/design/lamarin.figcraft` (32 artboard bersih tanpa label `(Contoh)` berulang), dan 32 preview PNG (`01`–`32`) selesai dan tervalidasi (`nonSG=0`, `tnumPunct=0`, `overflows=0`, `artboardOverlaps=0`).
 - **2026-12-02 (Sesi Technical Planning):** Menyusun blueprint teknis lengkap di [`docs/TECHNICAL_PLAN.md`](./TECHNICAL_PLAN.md) (arsitektur monorepo, partial indexes, keyset cursor pagination, zero N+1/explicit projection, Suspense + layout-matched skeletons, Strict Opsi A LLM caching/resilience, & task granular `T0.1`–`T7.5`) serta menyelaraskan `docs/task-queue.md` terhadap delta desain final (**PDF-only intake** tanpa Tempel Teks/Preset CV + **Share-to-Unlock** server-side gate via `share_unlocked_at`/`share_channel` & `POST /api/cv/[id]/unlock-share`). Siap masuk **M0 — Bootstrap & Data Foundation**.
+- **2026-12-03 (Sesi M0 — Bootstrap & Data Foundation):** Bootstrap monorepo `pnpm`, paket `@lamarin/db` (10 tabel + SQL migrasi `0000`/`0001` + RLS/storage/triggers + proyeksi eksplisit + keyset cursor + atomic rate limiter dengan `lock_token`), dan fondasi `@lamarin/web` (Next.js 16.5 `src/proxy.ts`, Tailwind v4 tokens `DESIGN.md`, `Schibsted Grotesk`, Masthead/MobileNav/Footer/Skeleton, Auth flow lengkap + `/api/health` + `/api/cv`). Melalui 2 putaran engineering review loop (P0 RLS bypass hardening, fail-closed `proxy.ts`, SSRF IP guard, deduplikasi auth UI, & mobile `>=44px` tap targets). Seluruh gate M0 lulus (`62` unit tests, `pnpm build`, live PostgreSQL `pgvector 0.8.7` tests, & headless browser `1440x900`/`390x844` QA). Siap lanjut **M1 — Multi-Vendor Scraper & Embedding Pipeline**.

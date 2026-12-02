@@ -1,0 +1,195 @@
+import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import postgres, { type Sql } from "postgres";
+import * as schema from "./schema/index";
+
+export const STATEMENT_TIMEOUT_MS = 8000 as const;
+
+export type DbSchema = typeof schema;
+export type Database = PostgresJsDatabase<DbSchema>;
+
+export interface DbHealthResult {
+  ok: boolean;
+  pgvectorVersion: string | null;
+  supportsIterativeScan: boolean;
+  latencyMs: number;
+  error?: string;
+}
+
+type DbClientCache = {
+  poolerSql?: Sql;
+  poolerDb?: Database;
+  directSql?: Sql;
+  directDb?: Database;
+};
+
+const globalForDb = globalThis as typeof globalThis & {
+  __lamarinDbCache?: DbClientCache;
+};
+
+function getCache(): DbClientCache {
+  if (!globalForDb.__lamarinDbCache) {
+    globalForDb.__lamarinDbCache = {};
+  }
+  return globalForDb.__lamarinDbCache;
+}
+
+interface CreatePgClientOptions {
+  max: number;
+  prepare: boolean;
+  statementTimeoutMs?: number;
+}
+
+function createPgClient(url: string, options: CreatePgClientOptions): Sql {
+  return postgres(url, {
+    prepare: options.prepare,
+    max: options.max,
+    idle_timeout: 20,
+    connect_timeout: 10,
+    onnotice: () => {},
+    ...(options.statementTimeoutMs !== undefined
+      ? {
+          connection: {
+            statement_timeout: options.statementTimeoutMs,
+          },
+        }
+      : {}),
+  });
+}
+
+export function getPgClient(mode: "pooler" | "direct" = "pooler"): Sql {
+  const cache = getCache();
+  if (mode === "direct") {
+    if (!cache.directSql) {
+      const url = process.env.DIRECT_URL ?? process.env.DATABASE_URL;
+      if (!url) {
+        throw new Error("Missing DIRECT_URL or DATABASE_URL environment variable");
+      }
+      const isPooler = url.includes("pgbouncer=true") || url.includes(":6543");
+      cache.directSql = createPgClient(url, {
+        max: 5,
+        prepare: !isPooler,
+        statementTimeoutMs: isPooler ? undefined : STATEMENT_TIMEOUT_MS,
+      });
+    }
+    return cache.directSql;
+  }
+
+  if (!cache.poolerSql) {
+    const url = process.env.DATABASE_URL;
+    if (!url) {
+      throw new Error("Missing DATABASE_URL environment variable");
+    }
+    const isProdOrServerless = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+    cache.poolerSql = createPgClient(url, {
+      max: isProdOrServerless ? 1 : 5,
+      prepare: false,
+    });
+  }
+  return cache.poolerSql;
+}
+
+export function getDb(): Database {
+  const cache = getCache();
+  if (!cache.poolerDb) {
+    cache.poolerDb = drizzle({ client: getPgClient("pooler"), schema });
+  }
+  return cache.poolerDb;
+}
+
+export function getDirectDb(): Database {
+  const cache = getCache();
+  if (!cache.directDb) {
+    cache.directDb = drizzle({ client: getPgClient("direct"), schema });
+  }
+  return cache.directDb;
+}
+
+function createLazyDbProxy(getter: () => Database): Database {
+  return new Proxy({} as Database, {
+    get(_target, prop) {
+      const instance = getter();
+      const value = Reflect.get(instance, prop, instance);
+      if (typeof value === "function") {
+        return value.bind(instance);
+      }
+      return value;
+    },
+    has(_target, prop) {
+      return prop in getter();
+    },
+  });
+}
+
+export const db: Database = createLazyDbProxy(getDb);
+export const directDb: Database = createLazyDbProxy(getDirectDb);
+
+export function isPgvectorIterativeScanSupported(version: string | null): boolean {
+  if (!version) {
+    return false;
+  }
+  const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(version.trim());
+  if (!match) {
+    return false;
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3] ?? "0");
+  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) {
+    return false;
+  }
+  if (major > 0) {
+    return true;
+  }
+  if (minor > 8) {
+    return true;
+  }
+  return minor === 8 && patch >= 0;
+}
+
+export async function checkDbHealth(): Promise<DbHealthResult> {
+  const start = performance.now();
+  try {
+    const client = getPgClient("pooler");
+    await client`SELECT 1 AS alive`;
+    const rows = await client<{ extversion: string }[]>`
+      SELECT extversion
+      FROM pg_extension
+      WHERE extname = 'vector'
+      LIMIT 1
+    `;
+    const pgvectorVersion = rows[0]?.extversion ?? null;
+    const latencyMs = Math.max(0, Math.round(performance.now() - start));
+
+    return {
+      ok: true,
+      pgvectorVersion,
+      supportsIterativeScan: isPgvectorIterativeScanSupported(pgvectorVersion),
+      latencyMs,
+    };
+  } catch (error) {
+    const latencyMs = Math.max(0, Math.round(performance.now() - start));
+    return {
+      ok: false,
+      pgvectorVersion: null,
+      supportsIterativeScan: false,
+      latencyMs,
+      error: error instanceof Error ? error.message : "Database health check failed",
+    };
+  }
+}
+
+export async function closeDbClients(): Promise<void> {
+  const cache = getCache();
+  const tasks: Promise<void>[] = [];
+  if (cache.poolerSql) {
+    tasks.push(cache.poolerSql.end({ timeout: 5 }));
+    cache.poolerSql = undefined;
+    cache.poolerDb = undefined;
+  }
+  if (cache.directSql) {
+    tasks.push(cache.directSql.end({ timeout: 5 }));
+    cache.directSql = undefined;
+    cache.directDb = undefined;
+  }
+  await Promise.all(tasks);
+}

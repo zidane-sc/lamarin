@@ -1,0 +1,35 @@
+import Link from "next/link";
+
+const FOOTER_LINKS = [
+  { label: "Cara Kerja AI", href: "/cara-kerja" },
+  { label: "Untuk Perusahaan & Kampus", href: "/partner" },
+  { label: "Tim Pembuat", href: "/tim" },
+  { label: "Beri Masukan", href: "/feedback" },
+] as const;
+
+export function Footer() {
+  return (
+    <footer className="border-t border-[#E5E7EB] bg-[#FFFFFF]">
+      <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-3 px-4 py-6 sm:flex-row sm:items-center sm:gap-4 sm:px-6 lg:px-[52px]">
+        <p className="min-w-0 text-xs leading-relaxed text-[#5B6779]">
+          LamarIn · Agregator Loker &amp; Analisis CV Gratis untuk Mahasiswa Indonesia
+        </p>
+
+        <nav
+          aria-label="Navigasi kaki halaman"
+          className="flex flex-wrap items-center gap-x-5 gap-y-1"
+        >
+          {FOOTER_LINKS.map((link) => (
+            <Link
+              key={link.href}
+              href={link.href}
+              className="inline-flex min-h-[44px] items-center text-xs font-medium text-[#334155] transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+            >
+              {link.label}
+            </Link>
+          ))}
+        </nav>
+      </div>
+    </footer>
+  );
+}

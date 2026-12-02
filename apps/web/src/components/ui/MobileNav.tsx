@@ -1,0 +1,253 @@
+"use client";
+
+import { Menu, ShieldCheck, Sparkles, X } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import type { AuthSessionContext } from "@/lib/auth";
+import { buttonVariants } from "./Button";
+import { Chip } from "./Chip";
+import { cn } from "./cn";
+import { Monogram } from "./Monogram";
+import { SignOutButton } from "./SignOutButton";
+
+export interface NavItem {
+  label: string;
+  href: string;
+  matchHome?: boolean;
+}
+
+export const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
+  { label: "Lowongan", href: "/jobs", matchHome: true },
+  { label: "Cari AI", href: "/ai-search" },
+  { label: "Cek CV", href: "/cv" },
+  { label: "Tracker", href: "/tracker" },
+  { label: "Cara Kerja", href: "/cara-kerja" },
+  { label: "Status", href: "/status" },
+] as const;
+
+export function isNavItemActive(pathname: string, item: NavItem): boolean {
+  if (item.matchHome && pathname === "/") {
+    return true;
+  }
+  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}
+
+export function getDisplayName(session: AuthSessionContext): string {
+  const fullName = session.fullName?.trim();
+  if (fullName && fullName.length > 0) {
+    return fullName;
+  }
+  return session.email;
+}
+
+export interface MobileNavProps {
+  session: AuthSessionContext | null;
+}
+
+export function MobileNav({ session }: MobileNavProps) {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const prevPathRef = useRef(pathname);
+
+  useEffect(() => {
+    if (prevPathRef.current !== pathname) {
+      prevPathRef.current = pathname;
+      setOpen(false);
+    }
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="shrink-0 lg:hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-controls="mobile-nav-drawer"
+        aria-label={open ? "Tutup menu navigasi" : "Buka menu navigasi"}
+        className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#334155] transition-colors hover:bg-[#F1F5F9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+      >
+        {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+      </button>
+
+      {open ? (
+        <div className="fixed inset-0 z-50 flex justify-end lg:hidden">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Tutup menu navigasi"
+            onClick={() => setOpen(false)}
+            className="fixed inset-0 bg-[#042F2E]/40 backdrop-blur-[1px]"
+          />
+
+          <nav
+            id="mobile-nav-drawer"
+            aria-label="Navigasi seluler"
+            className="relative z-10 flex h-full w-full max-w-[320px] flex-col bg-white shadow-proof"
+          >
+            <div className="flex h-16 items-center justify-between border-b border-[#E5E7EB] px-4">
+              <Link
+                href="/"
+                onClick={() => setOpen(false)}
+                className="flex min-h-[44px] items-center gap-2.5 rounded-lg"
+              >
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#0F766E] text-base font-extrabold text-white">
+                  L
+                </span>
+                <span className="text-base font-extrabold tracking-tight text-[#111827]">
+                  LamarIn
+                </span>
+                <Chip variant="teal">AI Karir</Chip>
+              </Link>
+
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="Tutup menu navigasi"
+                className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#334155] hover:bg-[#F1F5F9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-3 py-4">
+              <ul className="space-y-1">
+                {PRIMARY_NAV_ITEMS.map((item) => {
+                  const active = isNavItemActive(pathname, item);
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        onClick={() => setOpen(false)}
+                        className={cn(
+                          "flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm transition-colors",
+                          active
+                            ? "bg-[#F0FDFA] font-semibold text-[#0F766E]"
+                            : "font-medium text-[#334155] hover:bg-[#F1F5F9] hover:text-[#111827]",
+                        )}
+                      >
+                        <span>{item.label}</span>
+                        {active ? <span className="h-2 w-2 rounded-full bg-[#0F766E]" /> : null}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            <div className="border-t border-[#E5E7EB] bg-[#F9FAFB] p-4">
+              {!session ? (
+                <div className="flex flex-col gap-2.5">
+                  <Link
+                    href="/cv"
+                    onClick={() => setOpen(false)}
+                    className={buttonVariants({
+                      variant: "primary",
+                      size: "lg",
+                      className: "min-h-[44px] w-full",
+                    })}
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    <span>AI CV Review</span>
+                  </Link>
+                  <Link
+                    href="/login"
+                    onClick={() => setOpen(false)}
+                    className={buttonVariants({
+                      variant: "secondary",
+                      size: "lg",
+                      className: "min-h-[44px] w-full",
+                    })}
+                  >
+                    Masuk
+                  </Link>
+                </div>
+              ) : !session.isVerified ? (
+                <div className="space-y-2.5">
+                  <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#B45309]">
+                    Akun <span className="break-all font-semibold">{session.email}</span> belum
+                    terverifikasi.
+                  </div>
+                  <Link
+                    href="/verify-email"
+                    onClick={() => setOpen(false)}
+                    className={buttonVariants({
+                      variant: "primary",
+                      size: "lg",
+                      className: "min-h-[44px] w-full bg-[#B45309] hover:bg-[#92400E]",
+                    })}
+                  >
+                    Verifikasi Email
+                  </Link>
+                  <SignOutButton
+                    variant="secondary"
+                    size="lg"
+                    iconClassName="h-4 w-4"
+                    className="min-h-[44px] w-full"
+                    onAfterSignOut={() => setOpen(false)}
+                  />
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex min-h-[44px] items-center gap-3 rounded-lg border border-[#E5E7EB] bg-white p-2.5">
+                    <Monogram name={getDisplayName(session)} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-[#111827]">
+                        {getDisplayName(session)}
+                      </p>
+                      <p className="truncate text-xs text-[#5B6779]">{session.email}</p>
+                    </div>
+                  </div>
+
+                  {session.role === "admin" ? (
+                    <Link
+                      href="/admin/scraper"
+                      onClick={() => setOpen(false)}
+                      className={buttonVariants({
+                        variant: "soft",
+                        size: "lg",
+                        className: "min-h-[44px] w-full",
+                      })}
+                    >
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                      <span>Admin Kurasi</span>
+                    </Link>
+                  ) : null}
+
+                  <SignOutButton
+                    variant="secondary"
+                    size="lg"
+                    iconClassName="h-4 w-4"
+                    className="min-h-[44px] w-full"
+                    onAfterSignOut={() => setOpen(false)}
+                  />
+                </div>
+              )}
+            </div>
+          </nav>
+        </div>
+      ) : null}
+    </div>
+  );
+}

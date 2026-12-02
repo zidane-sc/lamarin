@@ -1,0 +1,505 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  smallint,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+  vector,
+} from "drizzle-orm/pg-core";
+import { authUsers } from "drizzle-orm/supabase";
+
+export const EMBEDDING_DIMENSIONS = 768 as const;
+export const DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001:768:v1" as const;
+
+export type ProfileRole = "user" | "admin";
+export type WorkMode = "remote" | "hybrid" | "onsite";
+export type EmploymentType = "internship" | "full_time" | "part_time" | "contract" | "freelance";
+export type CategoryCluster =
+  | "software-it"
+  | "data-analytics"
+  | "uiux-design"
+  | "digital-marketing"
+  | "product-ops"
+  | "finance-admin";
+export type ExperienceLevel = "intern" | "fresh_grad" | "junior" | "mid" | "senior";
+export type JobStatus = "active" | "archived";
+export type ScrapeTriggerSource = "cron" | "manual";
+export type ScrapeRunStatus = "queued" | "running" | "success" | "partial" | "failed";
+export type TargetRoleSource = "user" | "auto_detected";
+export type CvSourceType = "pdf" | "text" | "preset";
+export type ShareChannel = "png_download" | "linkedin" | "x" | "copy_text";
+export type CoverLetterTone = "formal" | "semi-formal" | "startup";
+export type CoverLetterLanguage = "id" | "en";
+export type ApplicationStatus = "saved" | "applied" | "interview" | "offer" | "rejected";
+export type AiActionType = "cv_review" | "nl_search" | "deep_match";
+export type AiUsageStatus = "success" | "fallback" | "rate_limited" | "error";
+
+export type JobRequirementsJson = Record<string, unknown>;
+
+export interface ScrapeLogEntry {
+  timestamp: string;
+  level: "info" | "warn" | "error";
+  message: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface CvIdentityProfile {
+  full_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  location?: string | null;
+}
+
+export interface CvWorkExperienceItem {
+  company?: string | null;
+  role?: string | null;
+  industry?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  skills?: string[];
+  description?: string | null;
+}
+
+export interface CvEducationItem {
+  institution?: string | null;
+  degree_major?: string | null;
+  start_year?: string | null;
+  end_year?: string | null;
+  achievements?: string | null;
+}
+
+export interface CvParsedProfile {
+  target_role_used?: string | null;
+  target_role_source?: TargetRoleSource;
+  identity?: CvIdentityProfile;
+  years_of_experience?: number | null;
+  primary_industry?: string | null;
+  work_experiences?: CvWorkExperienceItem[];
+  educations?: CvEducationItem[];
+  skills: string[];
+  headline?: string | null;
+  summary?: string | null;
+  inferred_level?: Exclude<ExperienceLevel, "senior"> | null;
+  inferred_clusters?: CategoryCluster[];
+  preferred_city?: string | null;
+}
+
+export interface CvReviewSection {
+  score: number;
+  positives: string[];
+  improvements: string[];
+}
+
+export interface CvReviewRewriteSuggestion {
+  section: string;
+  before: string;
+  after: string;
+  rationale?: string;
+}
+
+export interface CvReviewResult {
+  overall_score: number;
+  readiness_label: "Siap Melamar" | "Perlu Poles" | "Butuh Perbaikan";
+  general_review: string[];
+  sections: {
+    profile_contact: CvReviewSection;
+    work_experience: CvReviewSection;
+    education_achievements: CvReviewSection;
+    skills_target_fit: CvReviewSection;
+  };
+  rewrite_suggestions: CvReviewRewriteSuggestion[];
+}
+
+export interface DeepMatchAdvice {
+  why_fit: string[];
+  biggest_gap: string;
+  cv_highlights: string[];
+  interview_questions: string[];
+}
+
+export type AiUsageMetadata = Record<string, unknown>;
+
+export const profiles = pgTable(
+  "profiles",
+  {
+    id: uuid("id").primaryKey().notNull(),
+    email: text("email").notNull(),
+    fullName: text("full_name"),
+    avatarUrl: text("avatar_url"),
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    role: text("role").$type<ProfileRole>().notNull().default("user"),
+    preferredCity: text("preferred_city"),
+    preferredWorkMode: text("preferred_work_mode").$type<WorkMode>(),
+    preferredClusters: text("preferred_clusters")
+      .array()
+      .$type<CategoryCluster[]>()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.id],
+      foreignColumns: [authUsers.id],
+      name: "profiles_id_auth_users_fk",
+    }).onDelete("cascade"),
+    check("chk_profiles_role", sql`${table.role} IN ('user', 'admin')`),
+    check(
+      "chk_profiles_preferred_work_mode",
+      sql`${table.preferredWorkMode} IS NULL OR ${table.preferredWorkMode} IN ('remote', 'hybrid', 'onsite')`,
+    ),
+  ],
+);
+
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    sourcePortal: text("source_portal").notNull(),
+    externalId: text("external_id").notNull(),
+    sourceUrl: text("source_url").notNull().unique(),
+    contentHash: text("content_hash").notNull(),
+    title: text("title").notNull(),
+    companyName: text("company_name").notNull(),
+    companyLogoUrl: text("company_logo_url"),
+    locationRaw: text("location_raw"),
+    city: text("city"),
+    workMode: text("work_mode").$type<WorkMode>().notNull().default("onsite"),
+    employmentType: text("employment_type").$type<EmploymentType>().notNull().default("full_time"),
+    categoryCluster: text("category_cluster").$type<CategoryCluster>().notNull(),
+    experienceLevel: text("experience_level")
+      .$type<ExperienceLevel>()
+      .notNull()
+      .default("fresh_grad"),
+    salaryMin: integer("salary_min"),
+    salaryMax: integer("salary_max"),
+    salaryCurrency: text("salary_currency").notNull().default("IDR"),
+    descriptionRaw: text("description_raw").notNull(),
+    summaryShort: text("summary_short"),
+    requiredSkills: text("required_skills").array().notNull().default(sql`'{}'::text[]`),
+    preferredSkills: text("preferred_skills").array().notNull().default(sql`'{}'::text[]`),
+    requirementsJson: jsonb("requirements_json").$type<JobRequirementsJson>().notNull().default({}),
+    embedding: vector("embedding", { dimensions: EMBEDDING_DIMENSIONS }),
+    embeddingModel: text("embedding_model").notNull().default(DEFAULT_EMBEDDING_MODEL),
+    isFeatured: boolean("is_featured").notNull().default(false),
+    status: text("status").$type<JobStatus>().notNull().default("active"),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    scrapedAt: timestamp("scraped_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("uq_jobs_source_external").on(table.sourcePortal, table.externalId),
+    check("chk_jobs_work_mode", sql`${table.workMode} IN ('remote', 'hybrid', 'onsite')`),
+    check(
+      "chk_jobs_employment_type",
+      sql`${table.employmentType} IN ('internship', 'full_time', 'part_time', 'contract', 'freelance')`,
+    ),
+    check(
+      "chk_jobs_category_cluster",
+      sql`${table.categoryCluster} IN ('software-it', 'data-analytics', 'uiux-design', 'digital-marketing', 'product-ops', 'finance-admin')`,
+    ),
+    check(
+      "chk_jobs_experience_level",
+      sql`${table.experienceLevel} IN ('intern', 'fresh_grad', 'junior', 'mid', 'senior')`,
+    ),
+    check("chk_jobs_status", sql`${table.status} IN ('active', 'archived')`),
+    index("idx_jobs_active_keyset")
+      .on(table.isFeatured.desc(), table.lastSeenAt.desc(), table.id.desc())
+      .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_active_cluster_filters")
+      .on(
+        table.categoryCluster,
+        table.employmentType,
+        table.workMode,
+        table.isFeatured.desc(),
+        table.lastSeenAt.desc(),
+        table.id.desc(),
+      )
+      .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_active_embedding_hnsw")
+      .using("hnsw", table.embedding.op("vector_cosine_ops"))
+      .with({ m: 16, ef_construction: 64 })
+      .where(sql`${table.status} = 'active' AND ${table.embedding} IS NOT NULL`),
+    index("idx_jobs_active_skills_gin")
+      .using("gin", table.requiredSkills)
+      .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_active_search_trgm")
+      .using("gin", sql`(${table.title} || ' ' || ${table.companyName}) gin_trgm_ops`)
+      .where(sql`${table.status} = 'active'`),
+  ],
+);
+
+export const scrapeRuns = pgTable(
+  "scrape_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    triggeredBy: text("triggered_by").$type<ScrapeTriggerSource>().notNull(),
+    triggeredByUserId: uuid("triggered_by_user_id").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    githubRunId: text("github_run_id"),
+    sourcePortal: text("source_portal").notNull(),
+    status: text("status").$type<ScrapeRunStatus>().notNull(),
+    jobsFound: integer("jobs_found").notNull().default(0),
+    jobsInserted: integer("jobs_inserted").notNull().default(0),
+    jobsUpdated: integer("jobs_updated").notNull().default(0),
+    jobsArchived: integer("jobs_archived").notNull().default(0),
+    vectorIndexedCount: integer("vector_indexed_count").notNull().default(0),
+    errorSummary: text("error_summary"),
+    logsJson: jsonb("logs_json").$type<ScrapeLogEntry[]>().notNull().default([]),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (table) => [
+    check("chk_scrape_runs_triggered_by", sql`${table.triggeredBy} IN ('cron', 'manual')`),
+    check(
+      "chk_scrape_runs_status",
+      sql`${table.status} IN ('queued', 'running', 'success', 'partial', 'failed')`,
+    ),
+    index("idx_scrape_runs_portal_latest").on(table.sourcePortal, table.startedAt.desc()),
+  ],
+);
+
+export const cvProfiles = pgTable(
+  "cv_profiles",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    label: text("label").notNull().default("CV Utama"),
+    targetRole: text("target_role"),
+    targetRoleSource: text("target_role_source")
+      .$type<TargetRoleSource>()
+      .notNull()
+      .default("auto_detected"),
+    sourceType: text("source_type").$type<CvSourceType>().notNull().default("pdf"),
+    presetKey: text("preset_key"),
+    storagePath: text("storage_path"),
+    fileName: text("file_name"),
+    fileSizeBytes: integer("file_size_bytes"),
+    fileSha256: text("file_sha256"),
+    shareUnlockedAt: timestamp("share_unlocked_at", { withTimezone: true }),
+    shareChannel: text("share_channel").$type<ShareChannel>(),
+    rawText: text("raw_text").notNull(),
+    parsedJson: jsonb("parsed_json").$type<CvParsedProfile>().notNull(),
+    reviewJson: jsonb("review_json").$type<CvReviewResult>().notNull(),
+    embedding: vector("embedding", { dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+    embeddingModel: text("embedding_model").notNull().default(DEFAULT_EMBEDDING_MODEL),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "chk_cv_profiles_target_role_source",
+      sql`${table.targetRoleSource} IN ('user', 'auto_detected')`,
+    ),
+    check("chk_cv_profiles_source_type", sql`${table.sourceType} IN ('pdf', 'text', 'preset')`),
+    check(
+      "chk_cv_profiles_share_channel",
+      sql`${table.shareChannel} IS NULL OR ${table.shareChannel} IN ('png_download', 'linkedin', 'x', 'copy_text')`,
+    ),
+    index("idx_cv_profiles_user_active_created").on(
+      table.userId,
+      table.isActive.desc(),
+      table.createdAt.desc(),
+    ),
+    uniqueIndex("uq_cv_profiles_one_active_per_user")
+      .on(table.userId)
+      .where(sql`${table.isActive} = true`),
+    index("idx_cv_profiles_user_file_hash")
+      .on(table.userId, table.fileSha256)
+      .where(sql`${table.fileSha256} IS NOT NULL`),
+  ],
+);
+
+export const jobMatchReviews = pgTable(
+  "job_match_reviews",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    cvProfileId: uuid("cv_profile_id")
+      .notNull()
+      .references(() => cvProfiles.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    overallScore: smallint("overall_score").notNull(),
+    vectorScore: smallint("vector_score").notNull(),
+    skillScore: smallint("skill_score").notNull(),
+    fitScore: smallint("fit_score").notNull(),
+    matchedSkills: text("matched_skills").array().notNull().default(sql`'{}'::text[]`),
+    missingSkills: text("missing_skills").array().notNull().default(sql`'{}'::text[]`),
+    deepAdviceJson: jsonb("deep_advice_json").$type<DeepMatchAdvice | null>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("uq_job_match_reviews_cv_job").on(table.cvProfileId, table.jobId),
+    check("chk_job_match_reviews_overall_score", sql`${table.overallScore} BETWEEN 0 AND 100`),
+    check("chk_job_match_reviews_vector_score", sql`${table.vectorScore} BETWEEN 0 AND 100`),
+    check("chk_job_match_reviews_skill_score", sql`${table.skillScore} BETWEEN 0 AND 100`),
+    check("chk_job_match_reviews_fit_score", sql`${table.fitScore} BETWEEN 0 AND 100`),
+  ],
+);
+
+export const coverLetters = pgTable(
+  "cover_letters",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    cvProfileId: uuid("cv_profile_id").references(() => cvProfiles.id, {
+      onDelete: "set null",
+    }),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    tone: text("tone").$type<CoverLetterTone>().notNull().default("semi-formal"),
+    language: text("language").$type<CoverLetterLanguage>().notNull().default("id"),
+    content: text("content").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("chk_cover_letters_tone", sql`${table.tone} IN ('formal', 'semi-formal', 'startup')`),
+    check("chk_cover_letters_language", sql`${table.language} IN ('id', 'en')`),
+    index("idx_cover_letters_user_created").on(table.userId, table.createdAt.desc()),
+    index("idx_cover_letters_user_job").on(table.userId, table.jobId, table.createdAt.desc()),
+  ],
+);
+
+export const savedApplications = pgTable(
+  "saved_applications",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    status: text("status").$type<ApplicationStatus>().notNull().default("saved"),
+    notes: text("notes").notNull().default(""),
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("uq_saved_applications_user_job").on(table.userId, table.jobId),
+    check(
+      "chk_saved_applications_status",
+      sql`${table.status} IN ('saved', 'applied', 'interview', 'offer', 'rejected')`,
+    ),
+    index("idx_saved_apps_user_board").on(table.userId, table.status, table.updatedAt.desc()),
+  ],
+);
+
+export const aiUsageLogs = pgTable(
+  "ai_usage_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    actionType: text("action_type").$type<AiActionType>().notNull(),
+    status: text("status").$type<AiUsageStatus>().notNull(),
+    latencyMs: integer("latency_ms"),
+    metadataJson: jsonb("metadata_json").$type<AiUsageMetadata>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "chk_ai_usage_logs_action_type",
+      sql`${table.actionType} IN ('cv_review', 'nl_search', 'deep_match')`,
+    ),
+    check(
+      "chk_ai_usage_logs_status",
+      sql`${table.status} IN ('success', 'fallback', 'rate_limited', 'error')`,
+    ),
+    index("idx_ai_usage_quota_lookup").on(table.userId, table.actionType, table.createdAt.desc()),
+  ],
+);
+
+export const exhibitionFeedback = pgTable(
+  "exhibition_feedback",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id").references(() => profiles.id, { onDelete: "set null" }),
+    visitorName: text("visitor_name").notNull(),
+    visitorRole: text("visitor_role").notNull(),
+    ratingUsability: smallint("rating_usability").notNull(),
+    ratingUi: smallint("rating_ui").notNull(),
+    ratingBusinessValue: smallint("rating_business_value").notNull(),
+    comment: text("comment"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("chk_exhibition_feedback_usability", sql`${table.ratingUsability} BETWEEN 1 AND 5`),
+    check("chk_exhibition_feedback_ui", sql`${table.ratingUi} BETWEEN 1 AND 5`),
+    check(
+      "chk_exhibition_feedback_business_value",
+      sql`${table.ratingBusinessValue} BETWEEN 1 AND 5`,
+    ),
+  ],
+);
+
+export const rateLimitBuckets = pgTable(
+  "rate_limit_buckets",
+  {
+    bucketKey: text("bucket_key").primaryKey(),
+    hits: integer("hits").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lockToken: text("lock_token"),
+  },
+  (table) => [index("idx_rate_limit_buckets_expires_at").on(table.expiresAt)],
+);
+
+export const schema = {
+  profiles,
+  jobs,
+  scrapeRuns,
+  cvProfiles,
+  jobMatchReviews,
+  coverLetters,
+  savedApplications,
+  aiUsageLogs,
+  exhibitionFeedback,
+  rateLimitBuckets,
+};
+
+export type Profile = typeof profiles.$inferSelect;
+export type NewProfile = typeof profiles.$inferInsert;
+export type Job = typeof jobs.$inferSelect;
+export type NewJob = typeof jobs.$inferInsert;
+export type ScrapeRun = typeof scrapeRuns.$inferSelect;
+export type NewScrapeRun = typeof scrapeRuns.$inferInsert;
+export type CvProfile = typeof cvProfiles.$inferSelect;
+export type NewCvProfile = typeof cvProfiles.$inferInsert;
+export type JobMatchReview = typeof jobMatchReviews.$inferSelect;
+export type NewJobMatchReview = typeof jobMatchReviews.$inferInsert;
+export type CoverLetter = typeof coverLetters.$inferSelect;
+export type NewCoverLetter = typeof coverLetters.$inferInsert;
+export type SavedApplication = typeof savedApplications.$inferSelect;
+export type NewSavedApplication = typeof savedApplications.$inferInsert;
+export type AiUsageLog = typeof aiUsageLogs.$inferSelect;
+export type NewAiUsageLog = typeof aiUsageLogs.$inferInsert;
+export type ExhibitionFeedback = typeof exhibitionFeedback.$inferSelect;
+export type NewExhibitionFeedback = typeof exhibitionFeedback.$inferInsert;
+export type RateLimitBucket = typeof rateLimitBuckets.$inferSelect;
+export type NewRateLimitBucket = typeof rateLimitBuckets.$inferInsert;

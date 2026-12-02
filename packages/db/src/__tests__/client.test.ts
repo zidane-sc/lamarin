@@ -1,0 +1,94 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const postgresCalls = vi.hoisted(
+  () => [] as Array<{ url: string; options: Record<string, unknown> }>,
+);
+
+vi.mock("postgres", () => {
+  const factory = vi.fn((url: string, options: Record<string, unknown>) => {
+    postgresCalls.push({ url, options });
+    return Object.assign(async () => [], {
+      end: vi.fn(async () => undefined),
+    });
+  });
+  return { default: factory };
+});
+
+import {
+  closeDbClients,
+  getPgClient,
+  isPgvectorIterativeScanSupported,
+  STATEMENT_TIMEOUT_MS,
+} from "../client";
+
+describe("db client configuration", () => {
+  const originalDirectUrl = process.env.DIRECT_URL;
+  const originalDatabaseUrl = process.env.DATABASE_URL;
+
+  beforeEach(() => {
+    postgresCalls.length = 0;
+  });
+
+  afterEach(async () => {
+    await closeDbClients();
+    if (originalDirectUrl === undefined) {
+      delete process.env.DIRECT_URL;
+    } else {
+      process.env.DIRECT_URL = originalDirectUrl;
+    }
+    if (originalDatabaseUrl === undefined) {
+      delete process.env.DATABASE_URL;
+    } else {
+      process.env.DATABASE_URL = originalDatabaseUrl;
+    }
+  });
+
+  it("exports STATEMENT_TIMEOUT_MS = 8000", () => {
+    expect(STATEMENT_TIMEOUT_MS).toBe(8000);
+  });
+
+  it("sets connection.statement_timeout = 8000 on direct non-pooler connections and omits it on pooler connections", () => {
+    process.env.DIRECT_URL = "postgresql://postgres:secret@db.example.supabase.co:5432/postgres";
+    process.env.DATABASE_URL =
+      "postgresql://postgres:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true";
+
+    getPgClient("direct");
+    getPgClient("pooler");
+
+    expect(postgresCalls).toHaveLength(2);
+    expect(postgresCalls[0]?.options).toMatchObject({
+      prepare: true,
+      max: 5,
+      connection: {
+        statement_timeout: 8000,
+      },
+    });
+    expect(postgresCalls[1]?.options).toMatchObject({
+      prepare: false,
+    });
+    expect(postgresCalls[1]?.options).not.toHaveProperty("connection");
+  });
+
+  it("omits startup statement_timeout when direct falls back to a PgBouncer pooler URL", () => {
+    delete process.env.DIRECT_URL;
+    process.env.DATABASE_URL =
+      "postgresql://postgres:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true";
+
+    getPgClient("direct");
+
+    expect(postgresCalls).toHaveLength(1);
+    expect(postgresCalls[0]?.options).toMatchObject({
+      prepare: false,
+      max: 5,
+    });
+    expect(postgresCalls[0]?.options).not.toHaveProperty("connection");
+  });
+
+  it("detects pgvector iterative scan support for >= 0.8.0", () => {
+    expect(isPgvectorIterativeScanSupported("0.8.0")).toBe(true);
+    expect(isPgvectorIterativeScanSupported("0.8.1")).toBe(true);
+    expect(isPgvectorIterativeScanSupported("1.0.0")).toBe(true);
+    expect(isPgvectorIterativeScanSupported("0.7.4")).toBe(false);
+    expect(isPgvectorIterativeScanSupported(null)).toBe(false);
+  });
+});

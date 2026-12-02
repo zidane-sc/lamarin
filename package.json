@@ -17,14 +17,14 @@
     "test": "pnpm -r --if-present test",
     "db:generate": "pnpm --filter @lamarin/db db:generate",
     "db:migrate": "pnpm --filter @lamarin/db db:migrate",
-    "db:seed": "pnpm --filter @lamarin/db db:seed",
     "scraper:run": "pnpm --filter @lamarin/scraper run",
     "scraper:reembed": "pnpm --filter @lamarin/scraper reembed"
   },
   "devDependencies": {
-    "@biomejs/biome": "1.9.4",
+    "@biomejs/biome": "2.6.6",
     "@types/node": "^22.10.0",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
-  }
+  },
+  "packageManager": "pnpm@9.12.1+sha512.e5a7e52a4183a02d5931057f7a0dbff9d5e9ce3161e33fa68ae392125b79282a8a8a470a51dfc8a0ed86221442eb2fb57019b0990ed24fab519bf0e1bc5ccfc4"
 }

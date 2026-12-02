@@ -1,0 +1,54 @@
+import "server-only";
+
+import {
+  acquireInFlightLock,
+  type ConsumeRateLimitInput,
+  type ConsumeRateLimitResult,
+  consumeRateLimitBucket,
+  releaseInFlightLock,
+} from "@lamarin/db";
+import { apiError } from "@/lib/http/response";
+
+export type { ConsumeRateLimitInput, ConsumeRateLimitResult };
+export { acquireInFlightLock, releaseInFlightLock };
+
+export type CheckRateLimitResult = ConsumeRateLimitResult & {
+  headers: Record<string, string>;
+};
+
+export function buildRateLimitHeaders(result: ConsumeRateLimitResult): Record<string, string> {
+  const resetEpochSeconds = Math.ceil(result.resetAt.getTime() / 1000);
+  const headers: Record<string, string> = {
+    "X-RateLimit-Limit": String(result.limit),
+    "X-RateLimit-Remaining": String(Math.max(0, result.remaining)),
+    "X-RateLimit-Reset": String(resetEpochSeconds),
+  };
+
+  if (!result.allowed) {
+    headers["Retry-After"] = String(Math.max(1, result.retryAfterSeconds));
+  }
+
+  return headers;
+}
+
+export async function checkRateLimit(input: ConsumeRateLimitInput): Promise<CheckRateLimitResult> {
+  const result = await consumeRateLimitBucket(input);
+  return {
+    ...result,
+    headers: buildRateLimitHeaders(result),
+  };
+}
+
+export function rateLimitExceededResponse(
+  result: ConsumeRateLimitResult,
+  message: string,
+  requestId?: string,
+) {
+  return apiError({
+    code: "RATE_LIMITED",
+    status: 429,
+    message,
+    requestId,
+    headers: buildRateLimitHeaders(result),
+  });
+}

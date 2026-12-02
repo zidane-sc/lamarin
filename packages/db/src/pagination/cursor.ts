@@ -1,0 +1,123 @@
+import { z } from "zod";
+
+const MAX_CURSOR_LENGTH = 512;
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+const isoDatetimeSchema = z
+  .string()
+  .min(10)
+  .max(64)
+  .refine((value) => !Number.isNaN(Date.parse(value)), {
+    message: "Invalid ISO timestamp",
+  });
+
+export const jobsFeaturedRecentCursorSchema = z
+  .object({
+    sort: z.literal("featured_recent"),
+    isFeatured: z.boolean(),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsSalaryDescCursorSchema = z
+  .object({
+    sort: z.literal("salary_desc"),
+    salaryRank: z.number().int().min(0),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsMatchDescCursorSchema = z
+  .object({
+    sort: z.literal("match_desc"),
+    overallScore: z.number().int().min(0).max(100),
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsKeysetCursorSchema = z.discriminatedUnion("sort", [
+  jobsFeaturedRecentCursorSchema,
+  jobsSalaryDescCursorSchema,
+  jobsMatchDescCursorSchema,
+]);
+
+export const scrapeRunsCursorSchema = z
+  .object({
+    startedAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const trackerCursorSchema = z
+  .object({
+    updatedAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export type JobsKeysetCursor = z.infer<typeof jobsKeysetCursorSchema>;
+export type ScrapeRunsCursor = z.infer<typeof scrapeRunsCursorSchema>;
+export type TrackerCursor = z.infer<typeof trackerCursorSchema>;
+
+export class InvalidCursorError extends Error {
+  readonly code = "INVALID_CURSOR" as const;
+
+  constructor(message = "Invalid pagination cursor") {
+    super(message);
+    this.name = "InvalidCursorError";
+  }
+}
+
+export function encodeCursor<TSchema extends z.ZodTypeAny>(
+  payload: z.input<TSchema>,
+  schema?: TSchema,
+): string {
+  const validated = schema ? schema.parse(payload) : payload;
+  const serialized = JSON.stringify(validated);
+  return Buffer.from(serialized, "utf8").toString("base64url");
+}
+
+export function decodeCursor<TSchema extends z.ZodTypeAny>(
+  cursor: string,
+  schema: TSchema,
+): z.output<TSchema> | null {
+  if (typeof cursor !== "string") {
+    return null;
+  }
+  const trimmed = cursor.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_CURSOR_LENGTH) {
+    return null;
+  }
+  if (!BASE64URL_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  try {
+    const decoded = Buffer.from(trimmed, "base64url").toString("utf8");
+    // Ensure round-trip canonical base64url encoding so trailing-bit tampering is rejected
+    if (Buffer.from(decoded, "utf8").toString("base64url") !== trimmed) {
+      return null;
+    }
+    const parsedJson: unknown = JSON.parse(decoded);
+    const result = schema.safeParse(parsedJson);
+    if (!result.success) {
+      return null;
+    }
+    return result.data;
+  } catch {
+    return null;
+  }
+}
+
+export function decodeCursorOrThrow<TSchema extends z.ZodTypeAny>(
+  cursor: string,
+  schema: TSchema,
+): z.output<TSchema> {
+  const decoded = decodeCursor(cursor, schema);
+  if (decoded === null) {
+    throw new InvalidCursorError();
+  }
+  return decoded;
+}
