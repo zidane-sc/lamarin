@@ -1,0 +1,508 @@
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  decodeCursorOrThrow,
+  encodeCursor,
+  InvalidCursorError,
+  jobsKeysetCursorSchema,
+} from "../pagination/cursor";
+import { JOB_CARD_COLUMNS, JOB_DETAIL_COLUMNS } from "../projections/index";
+
+interface CapturedSelectCall {
+  projectionKeys: string[];
+  whereExpr: SQL | undefined;
+  leftJoins: Array<{ table: unknown; on: SQL | undefined }>;
+  limitRequested: number;
+}
+
+const mockState = vi.hoisted(() => ({
+  selectProjectionKeys: [] as string[],
+  selectRows: [] as Array<Record<string, unknown>>,
+  selectCalls: [] as CapturedSelectCall[],
+  limitRequested: 0,
+  pgCalls: 0,
+  pgQueries: [] as Array<{ sql: string; values: unknown[] }>,
+  pgResponses: [] as unknown[][],
+}));
+
+vi.mock("../client", () => {
+  const makeSelectChain = (projectionKeys: string[]) => {
+    let whereExpr: SQL | undefined;
+    const leftJoins: Array<{ table: unknown; on: SQL | undefined }> = [];
+
+    const chain = {
+      from: vi.fn(() => chain),
+      leftJoin: vi.fn((table: unknown, on?: SQL) => {
+        leftJoins.push({ table, on });
+        return chain;
+      }),
+      where: vi.fn((expr?: SQL) => {
+        whereExpr = expr;
+        return chain;
+      }),
+      orderBy: vi.fn(() => chain),
+      limit: vi.fn((n: number) => {
+        let isSubquery = false;
+        const resultPromise = Promise.resolve().then(() => {
+          if (isSubquery) {
+            return [];
+          }
+          mockState.limitRequested = n;
+          mockState.selectProjectionKeys = projectionKeys;
+          mockState.selectCalls.push({
+            projectionKeys,
+            whereExpr,
+            leftJoins,
+            limitRequested: n,
+          });
+          return mockState.selectRows;
+        });
+
+        return Object.assign(resultPromise, {
+          as: vi.fn((alias: string) => {
+            isSubquery = true;
+            return new Proxy(
+              {},
+              {
+                get(_target, prop) {
+                  return { alias, column: String(prop) };
+                },
+              },
+            );
+          }),
+        });
+      }),
+    };
+    return chain;
+  };
+
+  const db = {
+    select: vi.fn((projection: Record<string, unknown>) => {
+      const projectionKeys = Object.keys(projection);
+      mockState.selectProjectionKeys = projectionKeys;
+      return makeSelectChain(projectionKeys);
+    }),
+  };
+
+  const pgClient = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const idx = mockState.pgCalls;
+    mockState.pgCalls += 1;
+    mockState.pgQueries.push({
+      sql: strings.join("?"),
+      values,
+    });
+    return mockState.pgResponses[idx] ?? [];
+  });
+
+  return {
+    db,
+    getPgClient: vi.fn(() => pgClient),
+  };
+});
+
+import {
+  buildSkillSearchCandidates,
+  escapeLikePattern,
+  getCatalogFacets,
+  getJobDetailById,
+  isValidUuid,
+  listActiveJobs,
+} from "../repositories/jobs";
+import { CANONICAL_PORTALS, getPortalStatusSummary } from "../repositories/status";
+
+const dialect = new PgDialect();
+
+function buildSampleJobRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const t1 = new Date("2026-12-02T10:00:00.000Z");
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    sourcePortal: "dealls",
+    sourceUrl: "https://dealls.com/loker/backend-go-1",
+    title: "Backend Engineer Intern (Golang)",
+    companyName: "PT Nusantara Cloud",
+    companyLogoUrl: null,
+    locationRaw: "Jakarta",
+    city: "Jakarta",
+    workMode: "remote",
+    employmentType: "internship",
+    categoryCluster: "software-it",
+    experienceLevel: "intern",
+    salaryMin: 4000000,
+    salaryMax: 5500000,
+    salaryCurrency: "IDR",
+    summaryShort: "Membangun API Golang.",
+    requiredSkills: ["Golang", "PostgreSQL"],
+    preferredSkills: ["Docker"],
+    isFeatured: true,
+    status: "active",
+    postedAt: t1,
+    lastSeenAt: t1,
+    lastSeenAtExact: "2026-12-02T10:00:00.000000Z",
+    ...overrides,
+  };
+}
+
+describe("jobs & status repositories", () => {
+  beforeEach(() => {
+    mockState.selectProjectionKeys = [];
+    mockState.selectRows = [];
+    mockState.selectCalls = [];
+    mockState.limitRequested = 0;
+    mockState.pgCalls = 0;
+    mockState.pgQueries = [];
+    mockState.pgResponses = [];
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("validates UUIDs and escapes LIKE wildcards safely", () => {
+    expect(isValidUuid("550e8400-e29b-41d4-a716-446655440000")).toBe(true);
+    expect(isValidUuid("not-a-uuid")).toBe(false);
+    expect(isValidUuid("")).toBe(false);
+    expect(escapeLikePattern("100%_node\\go")).toBe("100\\%\\_node\\\\go");
+  });
+
+  it("uses JOB_CARD_COLUMNS plus internal lastSeenAtExact (stripped from DTO) and fetches limit + 1", async () => {
+    const t2 = new Date("2026-12-01T10:00:00.000Z");
+    mockState.selectRows = [
+      buildSampleJobRow(),
+      buildSampleJobRow({
+        id: "22222222-2222-4222-8222-222222222222",
+        sourcePortal: "kalibrr",
+        sourceUrl: "https://www.kalibrr.com/jobs/2",
+        title: "Frontend Engineer Intern",
+        companyName: "PT FinPay",
+        city: "Bandung",
+        workMode: "hybrid",
+        salaryMin: null,
+        salaryMax: null,
+        summaryShort: "Membangun UI React.",
+        requiredSkills: ["React", "TypeScript"],
+        preferredSkills: [],
+        isFeatured: false,
+        postedAt: t2,
+        lastSeenAt: t2,
+        lastSeenAtExact: "2026-12-01T10:00:00.000000Z",
+      }),
+    ];
+
+    const res = await listActiveJobs({ limit: 1, sort: "featured_recent" });
+
+    expect(mockState.limitRequested).toBe(2);
+    expect(mockState.selectProjectionKeys).toEqual([
+      ...Object.keys(JOB_CARD_COLUMNS),
+      "lastSeenAtExact",
+    ]);
+    expect(mockState.selectProjectionKeys).not.toContain("embedding");
+    expect(mockState.selectProjectionKeys).not.toContain("descriptionRaw");
+    expect(res.hasNextPage).toBe(true);
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]).not.toHaveProperty("lastSeenAtExact");
+    expect(Object.keys(res.items[0] ?? {})).not.toContain("lastSeenAtExact");
+    expect(res.items[0]?.matchSummary).toBeNull();
+    expect(res.nextCursor).toBeTruthy();
+  });
+
+  it("round-trips microsecond precision losslessly in featured_recent and salary_desc cursors", async () => {
+    const jsTruncatedDate = new Date("2026-12-02T10:15:30.123Z");
+    const pgMicrosecondIso = "2026-12-02T10:15:30.123789Z";
+
+    mockState.selectRows = [
+      buildSampleJobRow({
+        lastSeenAt: jsTruncatedDate,
+        lastSeenAtExact: pgMicrosecondIso,
+      }),
+      buildSampleJobRow({
+        id: "22222222-2222-4222-8222-222222222222",
+      }),
+    ];
+
+    const featuredPage = await listActiveJobs({ limit: 1, sort: "featured_recent" });
+    expect(featuredPage.items[0]).not.toHaveProperty("lastSeenAtExact");
+    const featuredDecoded = decodeCursorOrThrow(
+      featuredPage.nextCursor ?? "",
+      jobsKeysetCursorSchema,
+    );
+    expect(featuredDecoded).toEqual({
+      sort: "featured_recent",
+      isFeatured: true,
+      lastSeenAt: pgMicrosecondIso,
+      id: "11111111-1111-4111-8111-111111111111",
+    });
+
+    mockState.selectCalls = [];
+    await listActiveJobs({ limit: 1, sort: "featured_recent", cursor: featuredPage.nextCursor });
+    const featuredWhere = mockState.selectCalls[0]?.whereExpr;
+    expect(featuredWhere).toBeDefined();
+    if (featuredWhere) {
+      const compiled = dialect.sqlToQuery(featuredWhere);
+      expect(compiled.sql).toContain("::timestamptz");
+      expect(compiled.params).toContain(pgMicrosecondIso);
+      expect(compiled.params).not.toContain(jsTruncatedDate.toISOString());
+    }
+
+    const salaryPage = await listActiveJobs({ limit: 1, sort: "salary_desc" });
+    const salaryDecoded = decodeCursorOrThrow(salaryPage.nextCursor ?? "", jobsKeysetCursorSchema);
+    expect(salaryDecoded).toEqual({
+      sort: "salary_desc",
+      salaryRank: 5500000,
+      lastSeenAt: pgMicrosecondIso,
+      id: "11111111-1111-4111-8111-111111111111",
+    });
+
+    mockState.selectCalls = [];
+    await listActiveJobs({ limit: 1, sort: "salary_desc", cursor: salaryPage.nextCursor });
+    const salaryWhere = mockState.selectCalls[0]?.whereExpr;
+    expect(salaryWhere).toBeDefined();
+    if (salaryWhere) {
+      const compiled = dialect.sqlToQuery(salaryWhere);
+      expect(compiled.sql).toContain("::timestamptz");
+      expect(compiled.params).toContain(pgMicrosecondIso);
+      expect(compiled.params).not.toContain(jsTruncatedDate.toISOString());
+    }
+  });
+
+  it("uses GIN array overlap instead of unnest/ILIKE when filtering q across required_skills", async () => {
+    expect(buildSkillSearchCandidates("go")).toEqual(
+      expect.arrayContaining(["Golang", "go", "Go"]),
+    );
+    expect(buildSkillSearchCandidates("postgres")).toEqual(expect.arrayContaining(["PostgreSQL"]));
+    expect(buildSkillSearchCandidates("react typescript")).toEqual(
+      expect.arrayContaining(["React", "TypeScript"]),
+    );
+
+    await listActiveJobs({ q: "golang" });
+    const whereExpr = mockState.selectCalls[0]?.whereExpr;
+    expect(whereExpr).toBeDefined();
+    if (whereExpr) {
+      const compiled = dialect.sqlToQuery(whereExpr);
+      expect(compiled.sql).not.toMatch(/unnest/i);
+      expect(compiled.sql).toContain("&& ARRAY[");
+      expect(compiled.sql).toContain("::text[]");
+      expect(compiled.sql).toContain(`"jobs"."title" || ' ' || "jobs"."company_name"`);
+      expect(compiled.params).toContain("Golang");
+    }
+  });
+
+  it("enforces shareUnlockedAt IS NOT NULL on cv_profiles join in listActiveJobs", async () => {
+    const cvId = "44444444-4444-4444-8444-444444444444";
+    await listActiveJobs({ activeCvId: cvId, sort: "match_desc" });
+
+    const call = mockState.selectCalls[0];
+    expect(call?.leftJoins).toHaveLength(2);
+    const cvJoinSql = call?.leftJoins[0]?.on ? dialect.sqlToQuery(call.leftJoins[0].on) : null;
+    expect(cvJoinSql?.sql).toContain("share_unlocked_at");
+    expect(cvJoinSql?.sql.toLowerCase()).toContain("is not null");
+    expect(cvJoinSql?.params).toContain(cvId);
+  });
+
+  it("rejects mismatched cursor sort mode and falls back match_desc to featured_recent without activeCvId", async () => {
+    const salaryCursor = encodeCursor(
+      {
+        sort: "salary_desc",
+        salaryRank: 5000000,
+        lastSeenAt: "2026-12-01T00:00:00.000Z",
+        id: "11111111-1111-4111-8111-111111111111",
+      },
+      jobsKeysetCursorSchema,
+    );
+
+    await expect(listActiveJobs({ sort: "featured_recent", cursor: salaryCursor })).rejects.toThrow(
+      InvalidCursorError,
+    );
+
+    const res = await listActiveJobs({ sort: "match_desc", activeCvId: null });
+    expect(res.items).toEqual([]);
+    expect(res.hasNextPage).toBe(false);
+  });
+
+  it("returns null immediately for invalid job UUID in getJobDetailById", async () => {
+    const detail = await getJobDetailById("not-valid-uuid");
+    expect(detail).toBeNull();
+    expect(mockState.selectCalls).toHaveLength(0);
+  });
+
+  it("collapses verified user detail fetch into a single SQL query with share_unlocked_at guard", async () => {
+    const now = new Date("2026-12-03T01:00:00.000Z");
+    const jobId = "11111111-1111-4111-8111-111111111111";
+    const userId = "22222222-2222-4222-8222-222222222222";
+    const cvId = "33333333-3333-4333-8333-333333333333";
+
+    mockState.selectRows = [
+      {
+        ...buildSampleJobRow({ id: jobId }),
+        externalId: "dealls-1",
+        descriptionRaw: "Full job description",
+        requirementsJson: { minYears: 0 },
+        scrapedAt: now,
+        createdAt: now,
+        updatedAt: now,
+        savedId: "44444444-4444-4444-8444-444444444444",
+        savedStatus: "saved",
+        savedNotes: "Siap daftar",
+        savedAppliedAt: null,
+        savedUpdatedAt: now,
+        coverId: "55555555-5555-4555-8555-555555555555",
+        coverTone: "semi-formal",
+        coverLanguage: "id",
+        coverContent: "Halo tim rekrutmen...",
+        coverUpdatedAt: now,
+        matchOverallScore: 91,
+        matchVectorScore: 88,
+        matchSkillScore: 95,
+        matchFitScore: 90,
+        matchMatchedSkills: ["Golang", "PostgreSQL"],
+        matchMissingSkills: ["Docker"],
+        matchDeepAdviceJson: null,
+      },
+    ];
+
+    const detail = await getJobDetailById(jobId, {
+      userId,
+      activeCvId: cvId,
+      isCvShareUnlocked: true,
+    });
+
+    expect(mockState.selectCalls).toHaveLength(1);
+    expect(mockState.selectCalls[0]?.leftJoins).toHaveLength(4);
+    const cvJoinOn = mockState.selectCalls[0]?.leftJoins[2]?.on;
+    if (cvJoinOn) {
+      const compiled = dialect.sqlToQuery(cvJoinOn);
+      expect(compiled.sql).toContain("share_unlocked_at");
+      expect(compiled.sql.toLowerCase()).toContain("is not null");
+      expect(compiled.params).toEqual([cvId, userId]);
+    }
+
+    expect(detail).not.toBeNull();
+    expect(detail?.userContext).toEqual({
+      matchReview: {
+        overallScore: 91,
+        vectorScore: 88,
+        skillScore: 95,
+        fitScore: 90,
+        matchedSkills: ["Golang", "PostgreSQL"],
+        missingSkills: ["Docker"],
+        deepAdviceJson: null,
+      },
+      savedApplication: {
+        id: "44444444-4444-4444-8444-444444444444",
+        status: "saved",
+        notes: "Siap daftar",
+        appliedAt: null,
+        updatedAt: now,
+      },
+      latestCoverLetter: {
+        id: "55555555-5555-4555-8555-555555555555",
+        tone: "semi-formal",
+        language: "id",
+        content: "Halo tim rekrutmen...",
+        updatedAt: now,
+      },
+    });
+    expect(Object.keys(detail ?? {}).sort()).toEqual(
+      [...Object.keys(JOB_DETAIL_COLUMNS), "userContext"].sort(),
+    );
+
+    mockState.selectCalls = [];
+    const lockedDetail = await getJobDetailById(jobId, {
+      userId,
+      activeCvId: cvId,
+      isCvShareUnlocked: false,
+    });
+    expect(mockState.selectCalls).toHaveLength(1);
+    expect(mockState.selectCalls[0]?.leftJoins).toHaveLength(2);
+    expect(lockedDetail?.userContext?.matchReview).toBeNull();
+    expect(lockedDetail?.userContext?.savedApplication?.id).toBe(
+      "44444444-4444-4444-8444-444444444444",
+    );
+  });
+
+  it("parses single-pass facet aggregates and topCities cleanly", async () => {
+    mockState.pgResponses = [
+      [
+        {
+          totalActive: 42,
+          softwareIt: 18,
+          dataAnalytics: 8,
+          uiuxDesign: 6,
+          digitalMarketing: 4,
+          productOps: 3,
+          financeAdmin: 3,
+          internship: 15,
+          fullTime: 22,
+          partTime: 2,
+          contract: 2,
+          freelance: 1,
+          remote: 14,
+          hybrid: 10,
+          onsite: 18,
+          glints: 10,
+          karirhub: 12,
+          techinasia: 0,
+          kalibrr: 8,
+          dealls: 7,
+          remotive: 5,
+          topCitiesJson: JSON.stringify([{ city: "Jakarta", count: 20 }]),
+        },
+      ],
+    ];
+
+    const facets = await getCatalogFacets();
+    expect(facets.totalActive).toBe(42);
+    expect(facets.clusters["software-it"]).toBe(18);
+    expect(facets.workModes.remote).toBe(14);
+    expect(facets.topCities).toEqual([{ city: "Jakarta", count: 20 }]);
+  });
+
+  it("returns all 6 canonical portals in getPortalStatusSummary with a single scan of public.jobs", async () => {
+    mockState.pgResponses = [
+      [
+        {
+          totalActiveJobs: 25,
+          totalVectorReadyJobs: 25,
+          lastGlobalSyncAt: new Date("2026-12-03T00:01:00.000Z"),
+          portalsJson: [
+            {
+              sourcePortal: "remotive",
+              activeJobsCount: 25,
+              lastJobSeenAt: "2026-12-03T00:00:00.000Z",
+              runId: "33333333-3333-4333-8333-333333333333",
+              runStatus: "success",
+              triggeredBy: "cron",
+              jobsFound: 25,
+              jobsInserted: 25,
+              jobsUpdated: 0,
+              jobsArchived: 0,
+              vectorIndexedCount: 25,
+              errorSummary: null,
+              startedAt: "2026-12-03T00:00:00.000Z",
+              finishedAt: "2026-12-03T00:01:00.000Z",
+            },
+          ],
+          clustersJson: JSON.stringify([{ cluster: "software-it", count: 25 }]),
+        },
+      ],
+    ];
+    mockState.selectRows = [];
+
+    const summary = await getPortalStatusSummary();
+    expect(mockState.pgCalls).toBe(1);
+    const jobsTableMatches = mockState.pgQueries[0]?.sql.match(/FROM\s+public\.jobs\b/gi) ?? [];
+    expect(jobsTableMatches).toHaveLength(1);
+    expect(mockState.pgQueries[0]?.sql).toContain("WHERE status = 'active'");
+
+    expect(summary.totalActiveJobs).toBe(25);
+    expect(summary.totalVectorReadyJobs).toBe(25);
+    expect(summary.portals).toHaveLength(CANONICAL_PORTALS.length);
+    const remotive = summary.portals.find((p) => p.portal === "remotive");
+    const techinasia = summary.portals.find((p) => p.portal === "techinasia");
+    expect(remotive?.activeJobsCount).toBe(25);
+    expect(remotive?.latestRun?.status).toBe("success");
+    expect(techinasia?.activeJobsCount).toBe(0);
+    expect(techinasia?.latestRun).toBeNull();
+    expect(summary.clusters.find((c) => c.cluster === "software-it")?.count).toBe(25);
+  });
+});

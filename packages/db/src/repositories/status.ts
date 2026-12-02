@@ -1,0 +1,321 @@
+import { desc } from "drizzle-orm";
+import { db, getPgClient } from "../client";
+import { SCRAPE_RUN_SUMMARY_COLUMNS } from "../projections/index";
+import {
+  type CategoryCluster,
+  type ScrapeRunStatus,
+  type ScrapeTriggerSource,
+  scrapeRuns,
+} from "../schema/index";
+
+export const CANONICAL_PORTALS = [
+  { key: "glints", name: "Glints" },
+  { key: "karirhub", name: "Karirhub Kemnaker" },
+  { key: "techinasia", name: "Tech in Asia" },
+  { key: "kalibrr", name: "Kalibrr" },
+  { key: "dealls", name: "Dealls" },
+  { key: "remotive", name: "Remotive" },
+] as const;
+
+export interface PortalHealthDto {
+  portal: string;
+  displayName: string;
+  activeJobsCount: number;
+  lastJobSeenAt: string | null;
+  latestRun: {
+    id: string;
+    status: ScrapeRunStatus;
+    triggeredBy: ScrapeTriggerSource;
+    jobsFound: number;
+    jobsInserted: number;
+    jobsUpdated: number;
+    jobsArchived: number;
+    vectorIndexedCount: number;
+    errorSummary: string | null;
+    startedAt: string;
+    finishedAt: string | null;
+  } | null;
+}
+
+export interface ScrapeRunSummaryDto {
+  id: string;
+  triggeredBy: ScrapeTriggerSource;
+  triggeredByUserId: string | null;
+  githubRunId: string | null;
+  sourcePortal: string;
+  status: ScrapeRunStatus;
+  jobsFound: number;
+  jobsInserted: number;
+  jobsUpdated: number;
+  jobsArchived: number;
+  vectorIndexedCount: number;
+  errorSummary: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface ClusterDistributionDto {
+  cluster: CategoryCluster;
+  count: number;
+}
+
+export interface PortalStatusSummaryDto {
+  totalActiveJobs: number;
+  totalVectorReadyJobs: number;
+  lastGlobalSyncAt: string | null;
+  portals: PortalHealthDto[];
+  clusters: ClusterDistributionDto[];
+  recentRuns: ScrapeRunSummaryDto[];
+}
+
+interface RawPortalLatestRow {
+  sourcePortal: string;
+  activeJobsCount: number;
+  lastJobSeenAt: Date | string | null;
+  runId: string | null;
+  runStatus: ScrapeRunStatus | null;
+  triggeredBy: ScrapeTriggerSource | null;
+  jobsFound: number | null;
+  jobsInserted: number | null;
+  jobsUpdated: number | null;
+  jobsArchived: number | null;
+  vectorIndexedCount: number | null;
+  errorSummary: string | null;
+  startedAt: Date | string | null;
+  finishedAt: Date | string | null;
+}
+
+interface RawClusterRow {
+  cluster: CategoryCluster;
+  count: number;
+}
+
+interface RawStatusSummaryRow {
+  totalActiveJobs: number;
+  totalVectorReadyJobs: number;
+  lastGlobalSyncAt: Date | string | null;
+  portalsJson: RawPortalLatestRow[] | string;
+  clustersJson: RawClusterRow[] | string;
+}
+
+function parseJsonArray<T>(value: T[] | string | null | undefined): T[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function toIsoOrNull(value: Date | string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
+}
+
+export async function getPortalStatusSummary(): Promise<PortalStatusSummaryDto> {
+  const client = getPgClient("pooler");
+
+  const summaryPromise = client<RawStatusSummaryRow[]>`
+    WITH active_portal_cluster AS MATERIALIZED (
+      SELECT
+        source_portal,
+        category_cluster,
+        count(*)::int AS active_count,
+        count(*) FILTER (WHERE embedding IS NOT NULL)::int AS vector_ready_count,
+        max(last_seen_at) AS last_seen_at
+      FROM public.jobs
+      WHERE status = 'active'
+      GROUP BY source_portal, category_cluster
+    ),
+    totals AS (
+      SELECT
+        COALESCE(sum(active_count), 0)::int AS total_active_jobs,
+        COALESCE(sum(vector_ready_count), 0)::int AS total_vector_ready_jobs
+      FROM active_portal_cluster
+    ),
+    active_counts AS (
+      SELECT
+        source_portal,
+        sum(active_count)::int AS active_jobs,
+        max(last_seen_at) AS last_seen_at
+      FROM active_portal_cluster
+      GROUP BY source_portal
+    ),
+    cluster_counts AS (
+      SELECT
+        category_cluster AS cluster,
+        sum(active_count)::int AS count
+      FROM active_portal_cluster
+      GROUP BY category_cluster
+    ),
+    latest_runs AS (
+      SELECT DISTINCT ON (source_portal)
+        id,
+        source_portal,
+        status,
+        triggered_by,
+        jobs_found,
+        jobs_inserted,
+        jobs_updated,
+        jobs_archived,
+        vector_indexed_count,
+        error_summary,
+        started_at,
+        finished_at
+      FROM public.scrape_runs
+      ORDER BY source_portal, started_at DESC
+    ),
+    last_sync AS (
+      SELECT max(COALESCE(finished_at, started_at)) AS last_global_sync_at
+      FROM public.scrape_runs
+    ),
+    all_portals AS (
+      SELECT source_portal FROM latest_runs
+      UNION
+      SELECT source_portal FROM active_counts
+    )
+    SELECT
+      t.total_active_jobs AS "totalActiveJobs",
+      t.total_vector_ready_jobs AS "totalVectorReadyJobs",
+      ls.last_global_sync_at AS "lastGlobalSyncAt",
+      COALESCE(
+        (
+          SELECT jsonb_agg(
+            jsonb_build_object(
+              'sourcePortal', p.source_portal,
+              'activeJobsCount', COALESCE(ac.active_jobs, 0),
+              'lastJobSeenAt', ac.last_seen_at,
+              'runId', lr.id,
+              'runStatus', lr.status,
+              'triggeredBy', lr.triggered_by,
+              'jobsFound', lr.jobs_found,
+              'jobsInserted', lr.jobs_inserted,
+              'jobsUpdated', lr.jobs_updated,
+              'jobsArchived', lr.jobs_archived,
+              'vectorIndexedCount', lr.vector_indexed_count,
+              'errorSummary', lr.error_summary,
+              'startedAt', lr.started_at,
+              'finishedAt', lr.finished_at
+            )
+          )
+          FROM all_portals p
+          LEFT JOIN latest_runs lr ON lr.source_portal = p.source_portal
+          LEFT JOIN active_counts ac ON ac.source_portal = p.source_portal
+        ),
+        '[]'::jsonb
+      ) AS "portalsJson",
+      COALESCE(
+        (
+          SELECT jsonb_agg(
+            jsonb_build_object(
+              'cluster', cc.cluster,
+              'count', cc.count
+            )
+          )
+          FROM cluster_counts cc
+        ),
+        '[]'::jsonb
+      ) AS "clustersJson"
+    FROM totals t
+    CROSS JOIN last_sync ls
+  `;
+
+  const recentRunsPromise = db
+    .select(SCRAPE_RUN_SUMMARY_COLUMNS)
+    .from(scrapeRuns)
+    .orderBy(desc(scrapeRuns.startedAt), desc(scrapeRuns.id))
+    .limit(15);
+
+  const [summaryRows, recentRunRows] = await Promise.all([summaryPromise, recentRunsPromise]);
+
+  const summaryRow = summaryRows[0];
+  const portalRows = parseJsonArray<RawPortalLatestRow>(summaryRow?.portalsJson);
+  const clusterRows = parseJsonArray<RawClusterRow>(summaryRow?.clustersJson);
+
+  const byPortal = new Map<string, RawPortalLatestRow>();
+  for (const row of portalRows) {
+    byPortal.set(row.sourcePortal, row);
+  }
+
+  const portals: PortalHealthDto[] = CANONICAL_PORTALS.map((portalMeta) => {
+    const row = byPortal.get(portalMeta.key);
+    return {
+      portal: portalMeta.key,
+      displayName: portalMeta.name,
+      activeJobsCount: row?.activeJobsCount ?? 0,
+      lastJobSeenAt: toIsoOrNull(row?.lastJobSeenAt),
+      latestRun:
+        row?.runId && row.runStatus && row.triggeredBy && row.startedAt
+          ? {
+              id: row.runId,
+              status: row.runStatus,
+              triggeredBy: row.triggeredBy,
+              jobsFound: row.jobsFound ?? 0,
+              jobsInserted: row.jobsInserted ?? 0,
+              jobsUpdated: row.jobsUpdated ?? 0,
+              jobsArchived: row.jobsArchived ?? 0,
+              vectorIndexedCount: row.vectorIndexedCount ?? 0,
+              errorSummary: row.errorSummary ?? null,
+              startedAt: toIsoOrNull(row.startedAt) ?? new Date(0).toISOString(),
+              finishedAt: toIsoOrNull(row.finishedAt),
+            }
+          : null,
+    };
+  });
+
+  const clusterOrder: CategoryCluster[] = [
+    "software-it",
+    "data-analytics",
+    "uiux-design",
+    "digital-marketing",
+    "product-ops",
+    "finance-admin",
+  ];
+  const clusterCountMap = new Map<CategoryCluster, number>();
+  for (const row of clusterRows) {
+    clusterCountMap.set(row.cluster, row.count);
+  }
+
+  const clusters: ClusterDistributionDto[] = clusterOrder.map((cluster) => ({
+    cluster,
+    count: clusterCountMap.get(cluster) ?? 0,
+  }));
+
+  const recentRuns: ScrapeRunSummaryDto[] = recentRunRows.map((run) => ({
+    id: run.id,
+    triggeredBy: run.triggeredBy,
+    triggeredByUserId: run.triggeredByUserId,
+    githubRunId: run.githubRunId,
+    sourcePortal: run.sourcePortal,
+    status: run.status,
+    jobsFound: run.jobsFound,
+    jobsInserted: run.jobsInserted,
+    jobsUpdated: run.jobsUpdated,
+    jobsArchived: run.jobsArchived,
+    vectorIndexedCount: run.vectorIndexedCount,
+    errorSummary: run.errorSummary,
+    startedAt: run.startedAt.toISOString(),
+    finishedAt: run.finishedAt ? run.finishedAt.toISOString() : null,
+  }));
+
+  return {
+    totalActiveJobs: summaryRow?.totalActiveJobs ?? 0,
+    totalVectorReadyJobs: summaryRow?.totalVectorReadyJobs ?? 0,
+    lastGlobalSyncAt: toIsoOrNull(summaryRow?.lastGlobalSyncAt),
+    portals,
+    clusters,
+    recentRuns,
+  };
+}

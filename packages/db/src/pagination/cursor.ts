@@ -7,6 +7,7 @@ const isoDatetimeSchema = z
   .string()
   .min(10)
   .max(64)
+  .datetime({ offset: true, message: "Invalid ISO timestamp" })
   .refine((value) => !Number.isNaN(Date.parse(value)), {
     message: "Invalid ISO timestamp",
   });

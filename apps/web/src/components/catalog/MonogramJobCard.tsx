@@ -1,0 +1,270 @@
+import Link from "next/link";
+import { buttonVariants } from "@/components/ui/Button";
+import { Chip } from "@/components/ui/Chip";
+import { cn } from "@/components/ui/cn";
+import { Monogram } from "@/components/ui/Monogram";
+import {
+  type CatalogJobCardItem,
+  CLUSTER_META,
+  EMPLOYMENT_TYPE_LABELS,
+  formatRelativeAgeId,
+  formatSalaryRangeText,
+  getPortalDisplayLabel,
+  WORK_MODE_LABELS,
+} from "@/lib/catalog/format";
+import { safeExternalUrl } from "@/lib/security/url";
+
+export interface MonogramJobCardProps {
+  job: CatalogJobCardItem;
+  nowMs?: number;
+  className?: string;
+}
+
+interface CardSkillBadge {
+  label: string;
+  variant: "neutral" | "match" | "amber";
+}
+
+const MAX_SKILL_PILLS = 2;
+
+function formatMissingSkillLabel(skill: string): string {
+  return /^perlu\s*:/i.test(skill) ? skill : `Perlu: ${skill}`;
+}
+
+export function buildSkillBadges(job: CatalogJobCardItem): CardSkillBadge[] {
+  const seen = new Set<string>();
+  const badges: CardSkillBadge[] = [];
+
+  const pushBadge = (
+    rawLabel: string,
+    variant: CardSkillBadge["variant"],
+    formatLabel?: (clean: string) => string,
+  ): boolean => {
+    if (badges.length >= MAX_SKILL_PILLS) {
+      return false;
+    }
+    const clean = rawLabel.trim();
+    const key = clean.toLowerCase();
+    if (!clean || seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    badges.push({
+      label: formatLabel ? formatLabel(clean) : clean,
+      variant,
+    });
+    return true;
+  };
+
+  if (job.matchSummary) {
+    const { matchedSkills, missingSkills } = job.matchSummary;
+
+    if (matchedSkills.length > 0 && missingSkills.length > 0) {
+      for (const label of matchedSkills) {
+        if (pushBadge(label, "match")) {
+          break;
+        }
+      }
+      for (const label of missingSkills) {
+        if (pushBadge(label, "amber", formatMissingSkillLabel)) {
+          break;
+        }
+      }
+    }
+
+    for (const label of matchedSkills) {
+      if (badges.length >= MAX_SKILL_PILLS) {
+        break;
+      }
+      pushBadge(label, "match");
+    }
+
+    for (const label of missingSkills) {
+      if (badges.length >= MAX_SKILL_PILLS) {
+        break;
+      }
+      pushBadge(label, "amber", formatMissingSkillLabel);
+    }
+
+    if (badges.length > 0) {
+      return badges;
+    }
+  }
+
+  for (const label of job.requiredSkills) {
+    if (badges.length >= MAX_SKILL_PILLS) {
+      break;
+    }
+    pushBadge(label, "neutral");
+  }
+
+  if (badges.length > 0) {
+    return badges;
+  }
+
+  const clusterLabel = CLUSTER_META[job.categoryCluster]?.label ?? "Karier Umum";
+  return [{ label: clusterLabel, variant: "neutral" }];
+}
+
+export function MonogramJobCard({ job, nowMs, className }: MonogramJobCardProps) {
+  const portalLabel = getPortalDisplayLabel(job.sourcePortal);
+  const relativeAge = formatRelativeAgeId(job.postedAt ?? job.lastSeenAt, nowMs);
+  const workModeLabel = WORK_MODE_LABELS[job.workMode] ?? job.workMode;
+  const employmentLabel = EMPLOYMENT_TYPE_LABELS[job.employmentType] ?? job.employmentType;
+  const salaryText = formatSalaryRangeText(job.salaryMin, job.salaryMax, job.salaryCurrency);
+  const hasExplicitSalary = job.salaryMin !== null || job.salaryMax !== null;
+  const cityText = job.city?.trim();
+  const locationFact = cityText ? `${workModeLabel} · ${cityText}` : workModeLabel;
+  const skillBadges = buildSkillBadges(job);
+  const safeUrl = safeExternalUrl(job.sourceUrl);
+  const matchScore = job.matchSummary ? Math.round(job.matchSummary.overallScore) : null;
+
+  return (
+    <article
+      className={cn(
+        "flex h-full flex-col justify-between rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card transition hover:border-[#99F6E4] hover:shadow-[0_4px_14px_rgba(15,118,110,0.08)]",
+        className,
+      )}
+    >
+      <div>
+        {/* Line 1: Monogram + Portal/Age/Featured/Company + Optional Match Badge */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <Monogram name={job.companyName} size="md" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-medium text-[#5B6779]">
+                <span className="truncate">
+                  {portalLabel} · {relativeAge}
+                </span>
+                {job.isFeatured ? (
+                  <Chip variant="amber" className="px-2 py-0 text-[11px] leading-4">
+                    Unggulan
+                  </Chip>
+                ) : null}
+              </div>
+              <p
+                title={job.companyName}
+                className="mt-0.5 truncate text-[12.5px] font-medium text-[#5B6779]"
+              >
+                {job.companyName}
+              </p>
+            </div>
+          </div>
+
+          {matchScore !== null ? (
+            <div
+              className={cn(
+                "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold",
+                matchScore >= 70
+                  ? "border-[#86EFAC] bg-[#DCFCE7] text-[#15803D]"
+                  : "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]",
+              )}
+            >
+              <span className="tnum-strict font-extrabold">{matchScore}%</span>
+              <span>Cocok</span>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Line 2: 1-line Title */}
+        <h3 className="mt-3.5 min-w-0">
+          <Link
+            href={`/jobs/${job.id}`}
+            title={job.title}
+            className="block truncate rounded text-[15.5px] font-bold leading-snug text-[#111827] transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+          >
+            {job.title}
+          </Link>
+        </h3>
+
+        {/* Line 3: Compact Fact Strip */}
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-[#334155]">
+          <span>{locationFact}</span>
+          <span aria-hidden="true" className="text-[#94A3B8]">
+            ·
+          </span>
+          <span>{employmentLabel}</span>
+          <span aria-hidden="true" className="text-[#94A3B8]">
+            ·
+          </span>
+          <span
+            className={cn(
+              hasExplicitSalary ? "font-semibold text-[#0F766E]" : "font-medium text-[#5B6779]",
+            )}
+          >
+            {salaryText}
+          </span>
+        </div>
+
+        {/* Line 4: Skill Pills (max 2) */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {skillBadges.map((badge) => (
+            <Chip
+              key={`${badge.variant}-${badge.label}`}
+              variant={badge.variant}
+              title={badge.label}
+              className="max-w-[148px] truncate text-[11.5px]"
+            >
+              <span className="truncate">{badge.label}</span>
+            </Chip>
+          ))}
+        </div>
+      </div>
+
+      {/* Line 5: Footer Row */}
+      <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#F1F5F9] pt-3.5">
+        <span
+          className={cn(
+            "min-w-0 truncate text-xs",
+            job.matchSummary ? "font-medium text-[#15803D]" : "text-[#5B6779]",
+          )}
+        >
+          {job.matchSummary
+            ? "Cocok dengan profilmu"
+            : safeUrl
+              ? "Lamar langsung di portal asli"
+              : "Terverifikasi · Sumber asli"}
+        </span>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Link
+            href={`/jobs/${job.id}`}
+            className={buttonVariants({
+              variant: "ghost",
+              size: "sm",
+              className: "min-h-[44px] px-2.5 text-[#334155] hover:text-[#111827] lg:min-h-[36px]",
+            })}
+          >
+            Cek Detail
+          </Link>
+
+          {safeUrl ? (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({
+                variant: "soft",
+                size: "sm",
+                className: "min-h-[44px] lg:min-h-[36px]",
+              })}
+            >
+              Lamar ↗
+            </a>
+          ) : (
+            <Link
+              href={`/jobs/${job.id}`}
+              className={buttonVariants({
+                variant: "soft",
+                size: "sm",
+                className: "min-h-[44px] lg:min-h-[36px]",
+              })}
+            >
+              Lihat Info
+            </Link>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}

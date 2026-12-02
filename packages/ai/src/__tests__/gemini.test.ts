@@ -1,0 +1,359 @@
+import { EMBEDDING_DIMENSIONS } from "@lamarin/db";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { InvalidEmbeddingVectorError, vectorL2Norm } from "../embedding/normalize";
+import {
+  createGeminiClient,
+  embedSingleText,
+  embedTexts,
+  GEMINI_EMBEDDING_MODEL,
+  GEMINI_FLASH_MODEL,
+  type GeminiClientLike,
+  type GeminiEmbedContentParams,
+  type GeminiGenerateContentParams,
+  generateStructuredJson,
+} from "../provider/gemini";
+import { createTokenPacer, isRetryableGeminiError, withRetry } from "../provider/retry";
+
+function makeUnnormalizedVector(seed: number, length = EMBEDDING_DIMENSIONS): number[] {
+  return Array.from({ length }, (_, idx) => ((idx + seed) % 7) + 1);
+}
+
+describe("Gemini provider & retry resilience", () => {
+  const originalApiKey = process.env.GEMINI_API_KEY;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalApiKey === undefined) {
+      delete process.env.GEMINI_API_KEY;
+    } else {
+      process.env.GEMINI_API_KEY = originalApiKey;
+    }
+    vi.restoreAllMocks();
+  });
+
+  it("throws lazily from createGeminiClient when GEMINI_API_KEY is missing", () => {
+    delete process.env.GEMINI_API_KEY;
+
+    expect(() => createGeminiClient()).toThrow(/GEMINI_API_KEY/);
+    expect(() => createGeminiClient("   ")).toThrow(/GEMINI_API_KEY/);
+
+    const client = createGeminiClient("test-key-123");
+    const typedClient: GeminiClientLike = client;
+    expect(typedClient.models).toBeDefined();
+  });
+
+  it("returns [] immediately for empty or whitespace-only inputs without calling Gemini API", async () => {
+    delete process.env.GEMINI_API_KEY;
+
+    const embedSpy = vi.fn();
+    const client: GeminiClientLike = {
+      models: {
+        embedContent: embedSpy,
+        generateContent: vi.fn(),
+      },
+    };
+
+    expect(await embedTexts([], { taskType: "RETRIEVAL_DOCUMENT", client })).toEqual([]);
+    expect(await embedTexts(["   ", "\n\t"], { taskType: "RETRIEVAL_QUERY", client })).toEqual([]);
+    expect(await embedTexts([], { taskType: "RETRIEVAL_DOCUMENT" })).toEqual([]);
+    await expect(
+      embedTexts(["Backend Golang", "   "], { taskType: "RETRIEVAL_DOCUMENT", client }),
+    ).rejects.toThrow(InvalidEmbeddingVectorError);
+    expect(embedSpy).not.toHaveBeenCalled();
+  });
+
+  it("chunks >32 inputs into multiple batches, forwards taskType/timeout, and L2-normalizes vectors", async () => {
+    const recordedCalls: GeminiEmbedContentParams[] = [];
+
+    const client: GeminiClientLike = {
+      models: {
+        embedContent: vi.fn(async (params: GeminiEmbedContentParams) => {
+          recordedCalls.push(params);
+          return {
+            embeddings: params.contents.map((_, idx) => ({
+              values: makeUnnormalizedVector(idx + 1),
+            })),
+          };
+        }),
+        generateContent: vi.fn(),
+      },
+    };
+
+    const inputs = Array.from({ length: 70 }, (_, idx) => `  Job description ${idx}  `);
+    const vectors = await embedTexts(inputs, {
+      taskType: "RETRIEVAL_DOCUMENT",
+      timeoutMs: 15_000,
+      client,
+    });
+
+    expect(recordedCalls).toHaveLength(3);
+    expect(recordedCalls.map((call) => call.contents.length)).toEqual([32, 32, 6]);
+    expect(recordedCalls[0]?.contents[0]).toBe("Job description 0");
+    expect(recordedCalls[0]).toMatchObject({
+      model: GEMINI_EMBEDDING_MODEL,
+      config: {
+        outputDimensionality: EMBEDDING_DIMENSIONS,
+        taskType: "RETRIEVAL_DOCUMENT",
+        httpOptions: { timeout: 15_000 },
+      },
+    });
+
+    expect(vectors).toHaveLength(70);
+    for (const vector of vectors) {
+      expect(vector).toHaveLength(EMBEDDING_DIMENSIONS);
+      expect(vectorL2Norm(vector)).toBeCloseTo(1.0, 6);
+    }
+  });
+
+  it("clamps oversized batchSize to 50 and forwards RETRIEVAL_QUERY in embedSingleText", async () => {
+    const recordedCalls: GeminiEmbedContentParams[] = [];
+
+    const client: GeminiClientLike = {
+      models: {
+        embedContent: vi.fn(async (params: GeminiEmbedContentParams) => {
+          recordedCalls.push(params);
+          return {
+            embeddings: params.contents.map((_, idx) => ({
+              values: makeUnnormalizedVector(idx + 3),
+            })),
+          };
+        }),
+        generateContent: vi.fn(),
+      },
+    };
+
+    const batchInputs = Array.from({ length: 55 }, (_, idx) => `doc-${idx}`);
+    await embedTexts(batchInputs, {
+      taskType: "RETRIEVAL_DOCUMENT",
+      batchSize: 120,
+      client,
+    });
+
+    expect(recordedCalls.map((call) => call.contents.length)).toEqual([50, 5]);
+
+    const single = await embedSingleText("  backend golang jakarta remote  ", {
+      taskType: "RETRIEVAL_QUERY",
+      client,
+    });
+
+    expect(single).toHaveLength(EMBEDDING_DIMENSIONS);
+    expect(vectorL2Norm(single)).toBeCloseTo(1.0, 6);
+    expect(recordedCalls[2]?.contents).toEqual(["backend golang jakarta remote"]);
+    expect(recordedCalls[2]?.config?.taskType).toBe("RETRIEVAL_QUERY");
+
+    await expect(embedSingleText("   ", { taskType: "RETRIEVAL_QUERY", client })).rejects.toThrow(
+      /empty/i,
+    );
+  });
+
+  it("retries 429/503 with exponential backoff and retry-delay hints, while failing fast on 400", async () => {
+    const sleepDurations: number[] = [];
+    let attempt = 0;
+
+    const flakyResult = await withRetry(
+      async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          throw Object.assign(new Error("429 RESOURCE_EXHAUSTED"), {
+            status: 429,
+            retryAfterMs: 120,
+          });
+        }
+        if (attempt === 2) {
+          throw Object.assign(new Error("503 Service Unavailable"), {
+            status: 503,
+          });
+        }
+        return "ok";
+      },
+      {
+        maxRetries: 3,
+        baseDelayMs: 50,
+        maxDelayMs: 500,
+        sleepFn: async (ms) => {
+          sleepDurations.push(ms);
+        },
+      },
+    );
+
+    expect(flakyResult).toBe("ok");
+    expect(attempt).toBe(3);
+    expect(sleepDurations).toHaveLength(2);
+    expect(sleepDurations[0]).toBeGreaterThanOrEqual(120);
+
+    const fastFailFn = vi.fn(async () => {
+      throw Object.assign(new Error("400 INVALID_ARGUMENT"), { status: 400 });
+    });
+
+    await expect(
+      withRetry(fastFailFn, {
+        maxRetries: 3,
+        baseDelayMs: 50,
+        sleepFn: async () => undefined,
+      }),
+    ).rejects.toThrow(/400/);
+    expect(fastFailFn).toHaveBeenCalledTimes(1);
+
+    expect(isRetryableGeminiError(Object.assign(new Error("401"), { status: 401 }))).toBe(false);
+    expect(isRetryableGeminiError(Object.assign(new Error("403"), { status: 403 }))).toBe(false);
+    expect(isRetryableGeminiError(Object.assign(new Error("404"), { status: 404 }))).toBe(false);
+    expect(isRetryableGeminiError(Object.assign(new Error("reset"), { code: "ECONNRESET" }))).toBe(
+      true,
+    );
+  });
+
+  it("retries 429 inside embedTexts and rejects zero-vector responses from Gemini", async () => {
+    vi.useFakeTimers();
+
+    let embedCalls = 0;
+    const clientWith429Recovery: GeminiClientLike = {
+      models: {
+        embedContent: vi.fn(async () => {
+          embedCalls += 1;
+          if (embedCalls === 1) {
+            throw Object.assign(new Error("Too Many Requests"), { status: 429 });
+          }
+          return {
+            embeddings: [{ values: makeUnnormalizedVector(5) }],
+          };
+        }),
+        generateContent: vi.fn(),
+      },
+    };
+
+    const recoveryPromise = embedTexts(["hello world"], {
+      taskType: "RETRIEVAL_DOCUMENT",
+      client: clientWith429Recovery,
+      maxRetries: 2,
+    });
+    await vi.runAllTimersAsync();
+    const recovered = await recoveryPromise;
+    expect(embedCalls).toBe(2);
+    expect(vectorL2Norm(recovered[0] ?? [])).toBeCloseTo(1.0, 6);
+
+    const zeroVectorClient: GeminiClientLike = {
+      models: {
+        embedContent: vi.fn(async () => ({
+          embeddings: [{ values: Array.from({ length: EMBEDDING_DIMENSIONS }, () => 0) }],
+        })),
+        generateContent: vi.fn(),
+      },
+    };
+
+    await expect(
+      embedTexts(["zero test"], {
+        taskType: "RETRIEVAL_DOCUMENT",
+        client: zeroVectorClient,
+      }),
+    ).rejects.toThrow(InvalidEmbeddingVectorError);
+  });
+
+  it("parses markdown-fenced JSON and validates Zod schema in generateStructuredJson", async () => {
+    const schema = z.object({
+      overall_score: z.number().int().min(0).max(100),
+      skills: z.array(z.string()),
+      ready: z.boolean().default(true),
+    });
+
+    const generateCalls: GeminiGenerateContentParams[] = [];
+
+    const client: GeminiClientLike = {
+      models: {
+        embedContent: vi.fn(),
+        generateContent: vi.fn(async (params: GeminiGenerateContentParams) => {
+          generateCalls.push(params);
+          return {
+            text: '```json\n{\n  "overall_score": 84,\n  "skills": ["TypeScript", "SQL"]\n}\n```',
+          };
+        }),
+      },
+    };
+
+    const parsed = await generateStructuredJson({
+      contents: "Review this CV",
+      schema,
+      systemInstruction: "Return JSON only.",
+      temperature: 0.2,
+      maxOutputTokens: 1024,
+      timeoutMs: 18_000,
+      client,
+    });
+
+    expect(parsed).toEqual({
+      overall_score: 84,
+      skills: ["TypeScript", "SQL"],
+      ready: true,
+    });
+    expect(generateCalls[0]).toMatchObject({
+      model: GEMINI_FLASH_MODEL,
+      contents: "Review this CV",
+      config: {
+        responseMimeType: "application/json",
+        systemInstruction: "Return JSON only.",
+        temperature: 0.2,
+        maxOutputTokens: 1024,
+        httpOptions: { timeout: 18_000 },
+      },
+    });
+  });
+
+  it("throws crisp errors on malformed JSON or Zod schema failure in generateStructuredJson", async () => {
+    const schema = z.object({
+      score: z.number().min(0).max(100),
+    });
+
+    const malformedClient: GeminiClientLike = {
+      models: {
+        embedContent: vi.fn(),
+        generateContent: vi.fn(async () => ({
+          text: "{not valid json",
+        })),
+      },
+    };
+
+    await expect(
+      generateStructuredJson({
+        contents: "test",
+        schema,
+        client: malformedClient,
+      }),
+    ).rejects.toThrow(/malformed JSON/i);
+
+    const schemaFailClient: GeminiClientLike = {
+      models: {
+        embedContent: vi.fn(),
+        generateContent: vi.fn(async () => ({
+          text: '{"score": 150}',
+        })),
+      },
+    };
+
+    await expect(
+      generateStructuredJson({
+        contents: "test",
+        schema,
+        client: schemaFailClient,
+      }),
+    ).rejects.toThrow(z.ZodError);
+  });
+
+  it("paces concurrent calls with createTokenPacer without stalling on failure", async () => {
+    const sleepCalls: number[] = [];
+    const pacer = createTokenPacer(50, async (ms) => {
+      sleepCalls.push(ms);
+    });
+
+    const first = pacer.schedule(async () => "first");
+    const second = pacer
+      .schedule(async () => {
+        throw new Error("boom");
+      })
+      .catch((err: Error) => err.message);
+    const third = pacer.schedule(async () => "third");
+
+    const results = await Promise.all([first, second, third]);
+    expect(results).toEqual(["first", "boom", "third"]);
+    expect(sleepCalls.length).toBeGreaterThanOrEqual(1);
+  });
+});

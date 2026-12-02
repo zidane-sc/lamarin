@@ -1,0 +1,901 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type * as DbModule from "@lamarin/db";
+import { DEFAULT_EMBEDDING_MODEL, EMBEDDING_DIMENSIONS } from "@lamarin/db";
+import { describe, expect, it, vi } from "vitest";
+import { normalizeJob } from "../normalizer/index";
+import {
+  cleanupOrphanCvFiles,
+  computeArchiveThreshold,
+  createPgPipelineStore,
+  createRevalidateSignatureHeaders,
+  DEFAULT_ARCHIVE_STALE_DAYS,
+  deduplicateNormalizedJobs,
+  type ExistingJobState,
+  type PipelineStore,
+  type ReembedJobRow,
+  reembedJobs,
+  runHousekeeping,
+  runScraperPipeline,
+  shouldArchivePortal,
+  triggerRevalidation,
+} from "../pipeline";
+import type { JobScraperAdapter, PortalKey, RawScrapedJob } from "../types";
+
+const mockPgState = vi.hoisted(() => ({
+  queries: [] as string[],
+  customHandler: null as null | ((sqlText: string) => unknown[]),
+}));
+
+vi.mock("@lamarin/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof DbModule>();
+  const mockSql = (strings: TemplateStringsArray) => {
+    const queryText = strings.join(" ").replace(/\s+/g, " ").trim();
+    mockPgState.queries.push(queryText);
+    if (mockPgState.customHandler) {
+      return Promise.resolve(mockPgState.customHandler(queryText));
+    }
+    return Promise.resolve([]);
+  };
+  return {
+    ...actual,
+    getPgClient: vi.fn(() => mockSql),
+  };
+});
+
+const NOOP_LOGGER = {
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+function makeVector(seed = 1): number[] {
+  const vec = new Array<number>(EMBEDDING_DIMENSIONS).fill(0);
+  vec[0] = seed;
+  return vec;
+}
+
+function makeRawJob(index: number, overrides: Partial<RawScrapedJob> = {}): RawScrapedJob {
+  const portal = overrides.sourcePortal ?? "dealls";
+  const externalId = overrides.externalId ?? `job-${index}`;
+  return {
+    sourcePortal: portal,
+    externalId,
+    sourceUrl: overrides.sourceUrl ?? `https://dealls.com/loker/${externalId}`,
+    title: overrides.title ?? `Software Engineer TypeScript #${index}`,
+    companyName: overrides.companyName ?? `PT Teknologi ${index}`,
+    locationRaw: overrides.locationRaw ?? "Jakarta Selatan",
+    descriptionRaw:
+      overrides.descriptionRaw ??
+      "Mengembangkan aplikasi web menggunakan TypeScript, React, Next.js, dan PostgreSQL.",
+    rawSkills: overrides.rawSkills ?? ["typescript", "react", "pg"],
+    ...overrides,
+  };
+}
+
+function createMockStore(overrides: Partial<PipelineStore> = {}): PipelineStore {
+  let runSeq = 0;
+  return {
+    createScrapeRun: vi.fn(async () => {
+      runSeq += 1;
+      return `run-${runSeq}`;
+    }),
+    finishScrapeRun: vi.fn(async () => undefined),
+    findExistingJobs: vi.fn(async () => []),
+    upsertJobs: vi.fn(async (records) => ({
+      insertedCount: records.length,
+      updatedCount: 0,
+    })),
+    countActiveJobs: vi.fn(async () => 20),
+    archiveStaleJobs: vi.fn(async () => 0),
+    cleanupExpiredRateLimits: vi.fn(async () => 0),
+    listReferencedCvPaths: vi.fn(async () => []),
+    queryJobsToReembed: vi.fn(async () => []),
+    updateJobEmbeddings: vi.fn(async (updates) => updates.length),
+    ...overrides,
+  };
+}
+
+function makeAdapter(
+  portal: PortalKey,
+  handler: JobScraperAdapter["fetchJobs"],
+): JobScraperAdapter {
+  return {
+    portal,
+    displayName: portal,
+    allowedHosts: ["dealls.com"],
+    fetchJobs: handler,
+  };
+}
+
+function verifyHmacLikeServer(
+  rawBody: string,
+  signatureHeader: string,
+  timestampHeader: string,
+  secret: string,
+): boolean {
+  const ts = timestampHeader.trim();
+  const sig = signatureHeader
+    .trim()
+    .replace(/^sha256=/i, "")
+    .toLowerCase();
+  const expected = createHmac("sha256", secret).update(ts).update(".").update(rawBody).digest();
+  const actual = Buffer.from(sig, "hex");
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+describe("scraper pipeline & deduplication", () => {
+  it("deduplicates batch records in memory by both externalId and sourceUrl", () => {
+    const jobA = normalizeJob(
+      makeRawJob(1, {
+        externalId: "ext-1",
+        sourceUrl: "https://dealls.com/loker/role-a",
+      }),
+    );
+    const dupExternalId = normalizeJob(
+      makeRawJob(2, {
+        externalId: "ext-1",
+        sourceUrl: "https://dealls.com/loker/role-b",
+      }),
+    );
+    const dupSourceUrl = normalizeJob(
+      makeRawJob(3, {
+        externalId: "ext-3",
+        sourceUrl: "https://dealls.com/loker/role-a",
+      }),
+    );
+    const jobUnique = normalizeJob(
+      makeRawJob(4, {
+        externalId: "ext-4",
+        sourceUrl: "https://dealls.com/loker/role-c",
+      }),
+    );
+
+    const result = deduplicateNormalizedJobs([jobA, dupExternalId, dupSourceUrl, jobUnique]);
+
+    expect(result.unique.map((j) => j.externalId)).toEqual(["ext-1", "ext-4"]);
+    expect(result.deduplicatedCount).toBe(2);
+    expect(result.logs).toHaveLength(2);
+  });
+
+  it("skips cross-owner sourceUrl collisions from existing DB state during pipeline upsert", async () => {
+    const store = createMockStore({
+      findExistingJobs: vi.fn(
+        async (): Promise<ExistingJobState[]> => [
+          {
+            id: "db-1",
+            sourcePortal: "kalibrr",
+            externalId: "other-ext",
+            sourceUrl: "https://dealls.com/loker/shared-url",
+            contentHash: "hash-other",
+            embeddingModel: DEFAULT_EMBEDDING_MODEL,
+            hasEmbedding: true,
+          },
+        ],
+      ),
+    });
+    const embedFn = vi.fn(
+      async (
+        texts: readonly string[],
+        _opts: { taskType: "RETRIEVAL_DOCUMENT"; batchSize?: number },
+      ) => texts.map((_, idx) => makeVector(idx + 1)),
+    );
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["dealls"],
+        limit: 10,
+        logger: NOOP_LOGGER,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        embedFn,
+        adapters: {
+          dealls: makeAdapter("dealls", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: [
+              makeRawJob(1, {
+                externalId: "dealls-1",
+                sourceUrl: "https://dealls.com/loker/shared-url",
+              }),
+              makeRawJob(2, {
+                externalId: "dealls-2",
+                sourceUrl: "https://dealls.com/loker/clean-url",
+              }),
+            ],
+          })),
+        },
+      },
+    );
+
+    expect(summary.portals[0]?.deduplicatedCount).toBe(1);
+    expect(embedFn).toHaveBeenCalledTimes(1);
+    expect(embedFn.mock.calls[0]?.[0]).toHaveLength(1);
+    expect(store.upsertJobs).toHaveBeenCalledTimes(1);
+    const upsertedRecords = vi.mocked(store.upsertJobs).mock.calls[0]?.[0] ?? [];
+    expect(upsertedRecords.map((r) => r.externalId)).toEqual(["dealls-2"]);
+  });
+
+  it("skips embedding when contentHash, embeddingModel, and vector already exist, and embeds only changed/missing jobs", async () => {
+    const unchangedRaw = makeRawJob(1, { externalId: "unchanged-1" });
+    const unchangedNorm = normalizeJob(unchangedRaw);
+    const changedRaw = makeRawJob(2, { externalId: "changed-2" });
+    const missingVecRaw = makeRawJob(3, { externalId: "missing-vec-3" });
+    const missingVecNorm = normalizeJob(missingVecRaw);
+
+    const store = createMockStore({
+      findExistingJobs: vi.fn(
+        async (): Promise<ExistingJobState[]> => [
+          {
+            id: "id-1",
+            sourcePortal: "dealls",
+            externalId: "unchanged-1",
+            sourceUrl: unchangedNorm.sourceUrl,
+            contentHash: unchangedNorm.contentHash,
+            embeddingModel: DEFAULT_EMBEDDING_MODEL,
+            hasEmbedding: true,
+          },
+          {
+            id: "id-2",
+            sourcePortal: "dealls",
+            externalId: "changed-2",
+            sourceUrl: "https://dealls.com/loker/changed-2",
+            contentHash: "stale-hash-from-yesterday",
+            embeddingModel: DEFAULT_EMBEDDING_MODEL,
+            hasEmbedding: true,
+          },
+          {
+            id: "id-3",
+            sourcePortal: "dealls",
+            externalId: "missing-vec-3",
+            sourceUrl: missingVecNorm.sourceUrl,
+            contentHash: missingVecNorm.contentHash,
+            embeddingModel: DEFAULT_EMBEDDING_MODEL,
+            hasEmbedding: false,
+          },
+        ],
+      ),
+      upsertJobs: vi.fn(async () => ({ insertedCount: 0, updatedCount: 3 })),
+    });
+
+    const embedFn = vi.fn(
+      async (
+        texts: readonly string[],
+        _opts: { taskType: "RETRIEVAL_DOCUMENT"; batchSize?: number },
+      ) => texts.map((_, idx) => makeVector(idx + 1)),
+    );
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["dealls"],
+        limit: 10,
+        logger: NOOP_LOGGER,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        embedFn,
+        adapters: {
+          dealls: makeAdapter("dealls", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: [unchangedRaw, changedRaw, missingVecRaw],
+          })),
+        },
+      },
+    );
+
+    const portalSummary = summary.portals[0];
+    expect(portalSummary?.skippedUnchangedCount).toBe(1);
+    expect(portalSummary?.vectorIndexedCount).toBe(2);
+    expect(embedFn).toHaveBeenCalledTimes(1);
+    expect(embedFn.mock.calls[0]?.[0]).toHaveLength(2);
+    expect(embedFn.mock.calls[0]?.[1]).toMatchObject({ taskType: "RETRIEVAL_DOCUMENT" });
+
+    const upsertedRecords = vi.mocked(store.upsertJobs).mock.calls[0]?.[0] ?? [];
+    expect(upsertedRecords).toHaveLength(3);
+    expect(upsertedRecords[0]?.embedding).toBeUndefined();
+    expect(upsertedRecords[1]?.embedding).toHaveLength(EMBEDDING_DIMENSIONS);
+    expect(upsertedRecords[2]?.embedding).toHaveLength(EMBEDDING_DIMENSIONS);
+  });
+
+  it("makes zero embedFn calls when all fetched jobs are unchanged", async () => {
+    const raw = makeRawJob(1, { externalId: "same-1" });
+    const norm = normalizeJob(raw);
+
+    const store = createMockStore({
+      findExistingJobs: vi.fn(
+        async (): Promise<ExistingJobState[]> => [
+          {
+            id: "id-1",
+            sourcePortal: "dealls",
+            externalId: "same-1",
+            sourceUrl: norm.sourceUrl,
+            contentHash: norm.contentHash,
+            embeddingModel: DEFAULT_EMBEDDING_MODEL,
+            hasEmbedding: true,
+          },
+        ],
+      ),
+      upsertJobs: vi.fn(async () => ({ insertedCount: 0, updatedCount: 1 })),
+    });
+    const embedFn = vi.fn(async () => []);
+
+    const summary = await runScraperPipeline(
+      { portals: ["dealls"], limit: 10, logger: NOOP_LOGGER, requestDelayMs: 0 },
+      {
+        store,
+        embedFn,
+        adapters: {
+          dealls: makeAdapter("dealls", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: [raw],
+          })),
+        },
+      },
+    );
+
+    expect(embedFn).not.toHaveBeenCalled();
+    expect(summary.portals[0]?.skippedUnchangedCount).toBe(1);
+    expect(summary.portals[0]?.vectorIndexedCount).toBe(0);
+  });
+
+  it("enforces Snapshot-Guarded auto-archive across failed, empty, partial, activeCount=0, and healthy runs", async () => {
+    expect(computeArchiveThreshold(30, 100)).toBe(9);
+    expect(computeArchiveThreshold(30, 20)).toBe(6);
+    expect(computeArchiveThreshold(10, 50)).toBe(5);
+    expect(
+      shouldArchivePortal({ status: "failed", jobsFound: 25, limit: 30, activeCount: 100 }),
+    ).toBe(false);
+    expect(
+      shouldArchivePortal({ status: "partial", jobsFound: 25, limit: 30, activeCount: 100 }),
+    ).toBe(false);
+    expect(
+      shouldArchivePortal({ status: "success", jobsFound: 0, limit: 30, activeCount: 100 }),
+    ).toBe(false);
+    expect(
+      shouldArchivePortal({ status: "success", jobsFound: 10, limit: 30, activeCount: 0 }),
+    ).toBe(false);
+    expect(
+      shouldArchivePortal({ status: "success", jobsFound: 8, limit: 30, activeCount: 100 }),
+    ).toBe(false);
+    expect(
+      shouldArchivePortal({ status: "success", jobsFound: 9, limit: 30, activeCount: 100 }),
+    ).toBe(true);
+    expect(
+      shouldArchivePortal({ status: "success", jobsFound: 6, limit: 30, activeCount: 20 }),
+    ).toBe(true);
+
+    const archiveCalls: Array<{ portal: PortalKey; days: number }> = [];
+    const activeCountByPortal: Record<PortalKey, number> = {
+      remotive: 50,
+      karirhub: 50,
+      kalibrr: 50,
+      glints: 0,
+      techinasia: 100,
+      dealls: 20,
+    };
+    const store = createMockStore({
+      countActiveJobs: vi.fn(async (portal: PortalKey) => activeCountByPortal[portal]),
+      archiveStaleJobs: vi.fn(async (portal: PortalKey, days: number) => {
+        archiveCalls.push({ portal, days });
+        return 4;
+      }),
+    });
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["remotive", "karirhub", "kalibrr", "glints", "techinasia", "dealls"],
+        limit: 20,
+        skipEmbedding: true,
+        logger: NOOP_LOGGER,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        adapters: {
+          // 1. Failed -> MUST NOT archive
+          remotive: makeAdapter("remotive", async () => ({
+            status: "failed",
+            warnings: ["Upstream 500"],
+            errorSummary: "HTTP 500",
+            jobs: [],
+          })),
+          // 2. Empty success -> MUST NOT archive
+          karirhub: makeAdapter("karirhub", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: [],
+          })),
+          // 3. Partial -> MUST NOT archive
+          kalibrr: makeAdapter("kalibrr", async () => ({
+            status: "partial",
+            warnings: ["Only partial page"],
+            jobs: Array.from({ length: 8 }, (_, idx) =>
+              makeRawJob(idx + 1, {
+                sourcePortal: "kalibrr",
+                sourceUrl: `https://www.kalibrr.com/jobs/${idx + 1}`,
+              }),
+            ),
+          })),
+          // 4. activeCount === 0 -> MUST NOT archive (nothing active in DB yet)
+          glints: makeAdapter("glints", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: Array.from({ length: 10 }, (_, idx) =>
+              makeRawJob(idx + 1, {
+                sourcePortal: "glints",
+                sourceUrl: `https://glints.com/id/opportunities/jobs/role/${idx + 1}`,
+              }),
+            ),
+          })),
+          // 5. Healthy success below ceil(min(20, 100) * 0.3) = 6 -> MUST NOT archive
+          techinasia: makeAdapter("techinasia", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: Array.from({ length: 5 }, (_, idx) =>
+              makeRawJob(idx + 1, {
+                sourcePortal: "techinasia",
+                sourceUrl: `https://www.techinasia.com/jobs/${idx + 1}`,
+              }),
+            ),
+          })),
+          // 6. Healthy success meeting threshold (6 >= ceil(min(20, 20) * 0.3) = 6) -> MUST archive
+          dealls: makeAdapter("dealls", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: Array.from({ length: 6 }, (_, idx) =>
+              makeRawJob(idx + 1, { sourcePortal: "dealls" }),
+            ),
+          })),
+        },
+      },
+    );
+
+    expect(archiveCalls).toEqual([{ portal: "dealls", days: DEFAULT_ARCHIVE_STALE_DAYS }]);
+    expect(summary.totalArchived).toBe(4);
+  });
+
+  it("clears stale embedding when contentHash changes and embedFn throws so --reembed picks it up", async () => {
+    const oldRaw = makeRawJob(1, {
+      externalId: "changed-job-1",
+      descriptionRaw: "Initial description for Software Engineer.",
+    });
+    const oldNorm = normalizeJob(oldRaw);
+
+    const updatedRaw = makeRawJob(1, {
+      externalId: "changed-job-1",
+      descriptionRaw: "Completely revised Staff Backend Golang and Kubernetes architecture role.",
+    });
+    const updatedNorm = normalizeJob(updatedRaw);
+    expect(updatedNorm.contentHash).not.toBe(oldNorm.contentHash);
+
+    const dbRow = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      sourcePortal: "dealls" as const,
+      externalId: "changed-job-1",
+      sourceUrl: oldNorm.sourceUrl,
+      contentHash: oldNorm.contentHash,
+      embeddingModel: DEFAULT_EMBEDDING_MODEL,
+      embedding: makeVector(9) as number[] | null,
+      title: oldNorm.title,
+      categoryCluster: oldNorm.categoryCluster,
+      experienceLevel: oldNorm.experienceLevel,
+      employmentType: oldNorm.employmentType,
+      workMode: oldNorm.workMode,
+      city: oldNorm.city,
+      requiredSkills: oldNorm.requiredSkills,
+      preferredSkills: oldNorm.preferredSkills,
+      summaryShort: oldNorm.summaryShort,
+      descriptionRaw: oldNorm.descriptionRaw,
+    };
+
+    const store = createMockStore({
+      findExistingJobs: vi.fn(
+        async (): Promise<ExistingJobState[]> => [
+          {
+            id: dbRow.id,
+            sourcePortal: dbRow.sourcePortal,
+            externalId: dbRow.externalId,
+            sourceUrl: dbRow.sourceUrl,
+            contentHash: dbRow.contentHash,
+            embeddingModel: dbRow.embeddingModel,
+            hasEmbedding: dbRow.embedding !== null,
+          },
+        ],
+      ),
+      upsertJobs: vi.fn(async (records) => {
+        for (const rec of records) {
+          // Mirrors ON CONFLICT ... DO UPDATE CASE logic in createPgPipelineStore().upsertJobs
+          const sameContentAndModel =
+            dbRow.contentHash === rec.contentHash && dbRow.embeddingModel === rec.embeddingModel;
+          dbRow.embedding = rec.embedding ?? (sameContentAndModel ? dbRow.embedding : null);
+          if (rec.embedding) {
+            dbRow.embeddingModel = rec.embeddingModel;
+          }
+          dbRow.contentHash = rec.contentHash;
+          dbRow.descriptionRaw = rec.descriptionRaw;
+          dbRow.summaryShort = rec.summaryShort;
+        }
+        return { insertedCount: 0, updatedCount: records.length };
+      }),
+      queryJobsToReembed: vi.fn(async () =>
+        dbRow.embedding === null
+          ? [
+              {
+                id: dbRow.id,
+                title: dbRow.title,
+                categoryCluster: dbRow.categoryCluster,
+                experienceLevel: dbRow.experienceLevel,
+                employmentType: dbRow.employmentType,
+                workMode: dbRow.workMode,
+                city: dbRow.city,
+                requiredSkills: dbRow.requiredSkills,
+                preferredSkills: dbRow.preferredSkills,
+                summaryShort: dbRow.summaryShort,
+                descriptionRaw: dbRow.descriptionRaw,
+              },
+            ]
+          : [],
+      ),
+      updateJobEmbeddings: vi.fn(async (updates) => {
+        for (const upd of updates) {
+          if (upd.id === dbRow.id) {
+            dbRow.embedding = upd.embedding;
+            dbRow.embeddingModel = upd.embeddingModel;
+          }
+        }
+        return updates.length;
+      }),
+    });
+
+    const failingEmbedFn = vi.fn(async () => {
+      throw new Error("Gemini 429 rate limited");
+    });
+
+    const scrapeSummary = await runScraperPipeline(
+      { portals: ["dealls"], limit: 10, logger: NOOP_LOGGER, requestDelayMs: 0 },
+      {
+        store,
+        embedFn: failingEmbedFn,
+        adapters: {
+          dealls: makeAdapter("dealls", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: [updatedRaw],
+          })),
+        },
+      },
+    );
+
+    expect(scrapeSummary.portals[0]?.status).toBe("partial");
+    expect(scrapeSummary.portals[0]?.jobsUpdated).toBe(1);
+    expect(scrapeSummary.portals[0]?.vectorIndexedCount).toBe(0);
+    expect(dbRow.contentHash).toBe(updatedNorm.contentHash);
+    expect(dbRow.embedding).toBeNull();
+
+    const recoveryEmbedFn = vi.fn(async () => [makeVector(42)]);
+    const reembedRes = await reembedJobs(
+      { limit: 50, force: false, logger: NOOP_LOGGER },
+      { store, embedFn: recoveryEmbedFn },
+    );
+
+    expect(reembedRes).toEqual({ scanned: 1, updated: 1, failed: 0 });
+    expect(dbRow.embedding).toEqual(makeVector(42));
+  });
+
+  it("emits safe ON CONFLICT embedding CASE and countActiveJobs SQL in createPgPipelineStore", async () => {
+    mockPgState.queries = [];
+    mockPgState.customHandler = (sqlText) => {
+      if (sqlText.includes("SELECT count(*)::int AS count FROM public.jobs")) {
+        return [{ count: 14 }];
+      }
+      if (sqlText.includes("ON CONFLICT (source_portal, external_id) DO UPDATE")) {
+        return [{ id: "id-1", inserted: false }];
+      }
+      return [];
+    };
+
+    try {
+      const pgStore = createPgPipelineStore();
+      const activeCount = await pgStore.countActiveJobs("dealls");
+      expect(activeCount).toBe(14);
+
+      const norm = normalizeJob(makeRawJob(1, { externalId: "sql-check-1" }));
+      const upsertRes = await pgStore.upsertJobs([norm]);
+      expect(upsertRes).toEqual({ insertedCount: 0, updatedCount: 1 });
+
+      const upsertSql = mockPgState.queries.find((q) =>
+        q.includes("ON CONFLICT (source_portal, external_id) DO UPDATE"),
+      );
+      expect(upsertSql).toBeDefined();
+      expect(upsertSql).toContain(
+        "embedding = CASE WHEN EXCLUDED.embedding IS NOT NULL THEN EXCLUDED.embedding WHEN public.jobs.content_hash = EXCLUDED.content_hash AND public.jobs.embedding_model = EXCLUDED.embedding_model THEN public.jobs.embedding ELSE NULL END",
+      );
+      expect(upsertSql).not.toContain("COALESCE(EXCLUDED.embedding, public.jobs.embedding)");
+    } finally {
+      mockPgState.customHandler = null;
+    }
+  });
+
+  it("isolates failing adapters without aborting healthy portals", async () => {
+    const store = createMockStore();
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["glints", "remotive"],
+        limit: 10,
+        skipEmbedding: true,
+        logger: NOOP_LOGGER,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        adapters: {
+          glints: makeAdapter("glints", async () => {
+            throw new Error("Network exploded");
+          }),
+          remotive: makeAdapter("remotive", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: [
+              makeRawJob(1, {
+                sourcePortal: "remotive",
+                sourceUrl: "https://remotive.com/remote-jobs/dev/1",
+              }),
+            ],
+          })),
+        },
+      },
+    );
+
+    expect(summary.portals[0]?.portal).toBe("glints");
+    expect(summary.portals[0]?.status).toBe("failed");
+    expect(summary.portals[0]?.errorSummary).toContain("Network exploded");
+    expect(summary.portals[1]?.portal).toBe("remotive");
+    expect(summary.portals[1]?.status).toBe("success");
+    expect(summary.totalInserted).toBe(1);
+    expect(store.finishScrapeRun).toHaveBeenCalledTimes(2);
+  });
+
+  it("supports dryRun without mutating DB or triggering housekeeping", async () => {
+    const store = createMockStore();
+    const embedFn = vi.fn(async () => [makeVector(1)]);
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["dealls"],
+        limit: 10,
+        dryRun: true,
+        logger: NOOP_LOGGER,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        embedFn,
+        adapters: {
+          dealls: makeAdapter("dealls", async () => ({
+            status: "success",
+            warnings: [],
+            jobs: [makeRawJob(1)],
+          })),
+        },
+      },
+    );
+
+    expect(summary.dryRun).toBe(true);
+    expect(summary.totalFound).toBe(1);
+    expect(store.createScrapeRun).not.toHaveBeenCalled();
+    expect(store.upsertJobs).not.toHaveBeenCalled();
+    expect(store.archiveStaleJobs).not.toHaveBeenCalled();
+    expect(store.cleanupExpiredRateLimits).not.toHaveBeenCalled();
+    expect(embedFn).not.toHaveBeenCalled();
+  });
+
+  it("reembeds active jobs missing embeddings or with outdated embedding models", async () => {
+    const rows: ReembedJobRow[] = [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        title: "Backend Engineer Golang",
+        categoryCluster: "software-it",
+        experienceLevel: "junior",
+        employmentType: "full_time",
+        workMode: "hybrid",
+        city: "Jakarta",
+        requiredSkills: ["Golang", "PostgreSQL"],
+        preferredSkills: ["Docker"],
+        summaryShort: "Membangun API backend Golang.",
+        descriptionRaw: "Mengembangkan microservices Golang dan PostgreSQL.",
+      },
+    ];
+
+    const store = createMockStore({
+      queryJobsToReembed: vi.fn(async () => rows),
+      updateJobEmbeddings: vi.fn(async (updates) => updates.length),
+    });
+    const embedFn = vi.fn(
+      async (
+        texts: readonly string[],
+        _opts: { taskType: "RETRIEVAL_DOCUMENT"; batchSize?: number },
+      ) => texts.map((_, idx) => makeVector(idx + 2)),
+    );
+
+    const res = await reembedJobs(
+      { limit: 50, force: false, portal: "dealls", logger: NOOP_LOGGER },
+      { store, embedFn },
+    );
+
+    expect(res).toEqual({ scanned: 1, updated: 1, failed: 0 });
+    expect(embedFn).toHaveBeenCalledTimes(1);
+    expect(embedFn.mock.calls[0]?.[1]).toMatchObject({ taskType: "RETRIEVAL_DOCUMENT" });
+    expect(store.updateJobEmbeddings).toHaveBeenCalledWith([
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        embedding: makeVector(2),
+        embeddingModel: DEFAULT_EMBEDDING_MODEL,
+      },
+    ]);
+  });
+
+  it("supports dryRun in reembedJobs without calling embedFn or mutating DB", async () => {
+    const store = createMockStore({
+      queryJobsToReembed: vi.fn(
+        async (): Promise<ReembedJobRow[]> => [
+          {
+            id: "22222222-2222-4222-8222-222222222222",
+            title: "Frontend React Engineer",
+            categoryCluster: "software-it",
+            experienceLevel: "junior",
+            employmentType: "full_time",
+            workMode: "remote",
+            city: null,
+            requiredSkills: ["React"],
+            preferredSkills: [],
+            summaryShort: "React engineer.",
+            descriptionRaw: "Build React UI.",
+          },
+        ],
+      ),
+    });
+    const embedFn = vi.fn(async () => [makeVector(3)]);
+
+    const res = await reembedJobs(
+      { limit: 10, dryRun: true, logger: NOOP_LOGGER },
+      { store, embedFn },
+    );
+
+    expect(res).toEqual({ scanned: 1, updated: 0, failed: 0 });
+    expect(store.queryJobsToReembed).toHaveBeenCalledTimes(1);
+    expect(embedFn).not.toHaveBeenCalled();
+    expect(store.updateJobEmbeddings).not.toHaveBeenCalled();
+  });
+
+  it("runs standalone housekeeping (cleanupExpiredRateLimits + cleanupOrphanCvFiles) without scraping", async () => {
+    const store = createMockStore({
+      cleanupExpiredRateLimits: vi.fn(async () => 7),
+      listReferencedCvPaths: vi.fn(async () => []),
+    });
+    const dryRes = await runHousekeeping({ dryRun: true, logger: NOOP_LOGGER }, { store });
+    expect(dryRes).toEqual({ rateLimitsCleaned: 0, orphanCvsDeleted: 0, dryRun: true });
+    expect(store.cleanupExpiredRateLimits).not.toHaveBeenCalled();
+
+    const realRes = await runHousekeeping({ logger: NOOP_LOGGER }, { store });
+    expect(realRes).toEqual({ rateLimitsCleaned: 7, orphanCvsDeleted: 0, dryRun: false });
+    expect(store.cleanupExpiredRateLimits).toHaveBeenCalledTimes(1);
+  });
+
+  it("cleans up orphan cv-files older than 24h while keeping referenced and recent files", async () => {
+    const nowMs = Date.parse("2026-12-03T12:00:00.000Z");
+    const store = createMockStore({
+      listReferencedCvPaths: vi.fn(async () => ["user-1/keep-referenced.pdf"]),
+    });
+
+    const deletedBodies: unknown[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      if (target.endsWith("/object/list/cv-files")) {
+        const parsed = JSON.parse(String(init?.body)) as { prefix: string };
+        if (parsed.prefix === "") {
+          return new Response(JSON.stringify([{ name: "user-1", id: null }]), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              name: "keep-referenced.pdf",
+              id: "obj-1",
+              created_at: "2026-12-01T00:00:00.000Z",
+            },
+            {
+              name: "keep-recent.pdf",
+              id: "obj-2",
+              created_at: "2026-12-03T06:00:00.000Z",
+            },
+            {
+              name: "delete-orphan.pdf",
+              id: "obj-3",
+              created_at: "2026-12-01T00:00:00.000Z",
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (target.endsWith("/object/cv-files") && init?.method === "DELETE") {
+        deletedBodies.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ deleted: 1 }), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    const deletedCount = await cleanupOrphanCvFiles({
+      store,
+      supabaseUrl: "https://abcxyz.supabase.co",
+      serviceRoleKey: "service-role-test-key",
+      fetchImpl: fetchMock,
+      nowMs,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(deletedCount).toBe(1);
+    expect(deletedBodies).toEqual([{ prefixes: ["user-1/delete-orphan.pdf"] }]);
+  });
+
+  it("generates HMAC headers compatible with verifyHmacSignature and dispatches revalidate POST", async () => {
+    const secret = "test-webhook-secret-64-chars-example";
+    const nowMs = 1_796_256_000_123;
+    const rawBody = JSON.stringify({ tags: ["jobs-catalog", "portal-status"] });
+    const sigHeaders = createRevalidateSignatureHeaders(rawBody, secret, nowMs);
+
+    expect(sigHeaders["x-lamarin-timestamp"]).toBe("1796256000");
+    expect(sigHeaders["x-lamarin-signature"]).toMatch(/^sha256=[a-f0-9]{64}$/);
+    expect(
+      verifyHmacLikeServer(
+        rawBody,
+        sigHeaders["x-lamarin-signature"],
+        sigHeaders["x-lamarin-timestamp"],
+        secret,
+      ),
+    ).toBe(true);
+    expect(
+      verifyHmacLikeServer(
+        rawBody,
+        sigHeaders["x-lamarin-signature"],
+        sigHeaders["x-lamarin-timestamp"],
+        "wrong-secret",
+      ),
+    ).toBe(false);
+
+    const capturedRequests: Array<{ url: string; headers: Headers; body: string }> = [];
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      capturedRequests.push({
+        url: String(url),
+        headers: new Headers(init?.headers),
+        body: String(init?.body ?? ""),
+      });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const ok = await triggerRevalidation({
+      url: "https://lamarin.id/api/internal/revalidate",
+      secret,
+      fetchImpl: fetchMock,
+      nowMs,
+      logger: NOOP_LOGGER,
+    });
+
+    const capturedRequest = capturedRequests[0];
+    expect(ok).toBe(true);
+    expect(capturedRequest).toBeDefined();
+    expect(capturedRequest?.url).toBe("https://lamarin.id/api/internal/revalidate");
+    expect(capturedRequest?.body).toBe(rawBody);
+    expect(
+      verifyHmacLikeServer(
+        capturedRequest?.body ?? "",
+        capturedRequest?.headers.get("x-lamarin-signature") ?? "",
+        capturedRequest?.headers.get("x-lamarin-timestamp") ?? "",
+        secret,
+      ),
+    ).toBe(true);
+  });
+});

@@ -1,0 +1,276 @@
+import { z } from "zod";
+import { PORTAL_HOST_ALLOWLIST, politeFetch } from "../polite-http";
+import type {
+  AdapterFetchOptions,
+  AdapterFetchResult,
+  JobScraperAdapter,
+  RawScrapedJob,
+} from "../types";
+import {
+  clampAdapterLimit,
+  firstFiniteNumber,
+  firstIdString,
+  firstNonEmpty,
+  normalizeSkillEntries,
+  sanitizeSlugSegment,
+} from "./shared";
+
+const kalibrrCompanySchema = z
+  .object({
+    name: z.string().optional().nullable(),
+    url_slug: z.string().optional().nullable(),
+    code: z.string().optional().nullable(),
+    slug: z.string().optional().nullable(),
+    logo: z.string().optional().nullable(),
+    logo_120x120: z.string().optional().nullable(),
+    logo_small: z.string().optional().nullable(),
+  })
+  .passthrough();
+
+const kalibrrGoogleLocationSchema = z
+  .object({
+    formatted_address: z.string().optional().nullable(),
+    city: z.string().optional().nullable(),
+    address_components: z
+      .object({
+        city: z.string().optional().nullable(),
+        region: z.string().optional().nullable(),
+        country: z.string().optional().nullable(),
+      })
+      .passthrough()
+      .optional()
+      .nullable(),
+  })
+  .passthrough();
+
+const kalibrrSkillSchema = z.union([
+  z.string(),
+  z
+    .object({
+      name: z.string().optional().nullable(),
+      title: z.string().optional().nullable(),
+      label: z.string().optional().nullable(),
+      skill: z.string().optional().nullable(),
+      value: z.string().optional().nullable(),
+    })
+    .passthrough(),
+]);
+
+const kalibrrJobSchema = z
+  .object({
+    id: z.union([z.string(), z.number()]).optional().nullable(),
+    slug: z.string().optional().nullable(),
+    name: z.string().optional().nullable(),
+    title: z.string().optional().nullable(),
+    company_name: z.string().optional().nullable(),
+    company_logo: z.string().optional().nullable(),
+    company_info: kalibrrCompanySchema.optional().nullable(),
+    company: kalibrrCompanySchema.optional().nullable(),
+    location: z.string().optional().nullable(),
+    city_name: z.string().optional().nullable(),
+    city: z.string().optional().nullable(),
+    google_location: kalibrrGoogleLocationSchema.optional().nullable(),
+    description: z.string().optional().nullable(),
+    qualifications: z.string().optional().nullable(),
+    work_from_home: z.boolean().optional().nullable(),
+    is_work_from_home: z.boolean().optional().nullable(),
+    is_hybrid: z.boolean().optional().nullable(),
+    work_setup: z.string().optional().nullable(),
+    work_mode: z.string().optional().nullable(),
+    tenure: z.string().optional().nullable(),
+    employment_type: z.string().optional().nullable(),
+    function: z.string().optional().nullable(),
+    job_function: z.string().optional().nullable(),
+    category: z.string().optional().nullable(),
+    base_salary: z.union([z.number(), z.string()]).optional().nullable(),
+    salary_min: z.union([z.number(), z.string()]).optional().nullable(),
+    maximum_salary: z.union([z.number(), z.string()]).optional().nullable(),
+    salary_max: z.union([z.number(), z.string()]).optional().nullable(),
+    salary_currency: z.string().optional().nullable(),
+    skills: z.array(kalibrrSkillSchema).optional().nullable(),
+    activation_date: z.string().optional().nullable(),
+    created_at: z.string().optional().nullable(),
+    updated_at: z.string().optional().nullable(),
+  })
+  .passthrough();
+
+const kalibrrEnvelopeSchema = z
+  .object({
+    jobs: z.array(z.unknown()),
+  })
+  .passthrough();
+
+function extractKalibrrLocation(item: z.infer<typeof kalibrrJobSchema>): string | null {
+  const direct = firstNonEmpty(item.location, item.city_name, item.city);
+  if (direct) {
+    return direct;
+  }
+
+  const googleLoc = item.google_location;
+  if (!googleLoc) {
+    return null;
+  }
+
+  const components = googleLoc.address_components;
+  if (components) {
+    const formatted = [
+      firstNonEmpty(components.city, components.region),
+      firstNonEmpty(components.country),
+    ]
+      .filter(Boolean)
+      .join(", ");
+    if (formatted) {
+      return formatted;
+    }
+  }
+
+  return firstNonEmpty(googleLoc.formatted_address, googleLoc.city);
+}
+
+function buildKalibrrSourceUrl(
+  companySlug: string | null,
+  id: string,
+  jobSlug: string | null,
+): string {
+  const safeId = encodeURIComponent(id);
+  const safeCompany = companySlug ? sanitizeSlugSegment(companySlug) : "";
+  const safeJobSlug = jobSlug ? sanitizeSlugSegment(jobSlug) : "";
+
+  if (safeCompany && safeJobSlug) {
+    return `https://www.kalibrr.com/c/${encodeURIComponent(safeCompany)}/jobs/${safeId}/${encodeURIComponent(safeJobSlug)}`;
+  }
+  return `https://www.kalibrr.com/jobs/${safeId}`;
+}
+
+export const kalibrrAdapter: JobScraperAdapter = {
+  portal: "kalibrr",
+  displayName: "Kalibrr",
+  allowedHosts: PORTAL_HOST_ALLOWLIST.kalibrr,
+
+  async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
+    const limit = clampAdapterLimit(options.limit);
+    const warnings: string[] = [];
+    const endpoint = `https://www.kalibrr.com/kjs/job_board/search?limit=${limit}&offset=0&country=Indonesia`;
+
+    try {
+      const response = await politeFetch(endpoint, {
+        allowedHosts: this.allowedHosts,
+        timeoutMs: options.timeoutMs,
+        delayMs: options.requestDelayMs,
+        fetchImpl: options.fetchImpl,
+        dnsLookup: options.dnsLookup,
+        logger: options.logger,
+      });
+
+      if (!response.ok) {
+        return {
+          jobs: [],
+          warnings: [`Kalibrr returned HTTP ${response.status}`],
+          status: "failed",
+          errorSummary: `HTTP ${response.status}`,
+        };
+      }
+
+      const json: unknown = await response.json();
+      const envelope = kalibrrEnvelopeSchema.safeParse(json);
+      if (!envelope.success || envelope.data.jobs.length === 0) {
+        return {
+          jobs: [],
+          warnings: ["Kalibrr search returned 0 jobs"],
+          status: "partial",
+          errorSummary: "Empty Kalibrr jobs list",
+        };
+      }
+
+      const jobs: RawScrapedJob[] = [];
+      for (const rawEntry of envelope.data.jobs) {
+        if (jobs.length >= limit) {
+          break;
+        }
+        const parsed = kalibrrJobSchema.safeParse(rawEntry);
+        if (!parsed.success) {
+          warnings.push("Skipped malformed Kalibrr entry");
+          continue;
+        }
+        const item = parsed.data;
+
+        const externalId = firstIdString(item.id);
+        const title = firstNonEmpty(item.name, item.title);
+        if (!externalId || !title) {
+          warnings.push("Skipped Kalibrr entry missing id or title");
+          continue;
+        }
+
+        const companyInfo = item.company_info ?? item.company;
+        const companyName = firstNonEmpty(item.company_name, companyInfo?.name) ?? "Perusahaan";
+        const companySlug = firstNonEmpty(
+          companyInfo?.url_slug,
+          companyInfo?.code,
+          companyInfo?.slug,
+        );
+        const companyLogoUrl = firstNonEmpty(
+          item.company_logo,
+          companyInfo?.logo,
+          companyInfo?.logo_120x120,
+          companyInfo?.logo_small,
+        );
+
+        const sourceUrl = buildKalibrrSourceUrl(companySlug, externalId, firstNonEmpty(item.slug));
+
+        const isHybrid = item.is_hybrid === true;
+        const isWfh = item.work_from_home === true || item.is_work_from_home === true;
+        const workModeHint = isHybrid
+          ? "hybrid"
+          : isWfh
+            ? "remote"
+            : firstNonEmpty(item.work_setup, item.work_mode);
+
+        const descriptionRaw = firstNonEmpty(item.description) ?? `${title} at ${companyName}.`;
+        const qualificationsText = firstNonEmpty(item.qualifications);
+
+        const salaryMin = firstFiniteNumber(item.base_salary, item.salary_min);
+        const salaryMax = firstFiniteNumber(item.maximum_salary, item.salary_max);
+        const salaryCurrency = firstNonEmpty(item.salary_currency) ?? "IDR";
+
+        const rawSkills = normalizeSkillEntries(item.skills);
+        const functionHint = firstNonEmpty(item.function, item.job_function, item.category);
+
+        jobs.push({
+          sourcePortal: "kalibrr",
+          externalId,
+          sourceUrl,
+          title,
+          companyName,
+          companyLogoUrl,
+          locationRaw: extractKalibrrLocation(item) ?? "Indonesia",
+          descriptionRaw,
+          qualificationsText,
+          rawSkills,
+          workModeHint,
+          employmentTypeHint: firstNonEmpty(item.tenure, item.employment_type),
+          categoryHint: functionHint,
+          salaryMin,
+          salaryMax,
+          salaryCurrency,
+          postedAt: firstNonEmpty(item.activation_date, item.created_at, item.updated_at),
+        });
+      }
+
+      return {
+        jobs,
+        warnings,
+        status: jobs.length === 0 ? "partial" : "success",
+        ...(jobs.length === 0 ? { errorSummary: "No valid Kalibrr job items extracted" } : {}),
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown Kalibrr error";
+      options.logger?.error("Kalibrr adapter failed", { error: message });
+      return {
+        jobs: [],
+        warnings: [message],
+        status: "failed",
+        errorSummary: message,
+      };
+    }
+  },
+};

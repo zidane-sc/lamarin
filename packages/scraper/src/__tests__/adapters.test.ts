@@ -1,0 +1,312 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  ADAPTERS,
+  deallsAdapter,
+  glintsAdapter,
+  kalibrrAdapter,
+  karirhubAdapter,
+  parsePortalList,
+  remotiveAdapter,
+  techinasiaAdapter,
+} from "../adapters/index";
+import { PORTAL_KEYS } from "../types";
+
+const PUBLIC_DNS = async () => [{ address: "93.184.216.34", family: 4 }];
+const NOOP_LOGGER = {
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+describe("portal adapters & registry", () => {
+  it("registers all 6 portals and validates portal list parsing", () => {
+    expect(Object.keys(ADAPTERS).sort()).toEqual([...PORTAL_KEYS].sort());
+    expect(parsePortalList(undefined)).toEqual([...PORTAL_KEYS]);
+    expect(parsePortalList("remotive, dealls, remotive")).toEqual(["remotive", "dealls"]);
+    expect(() => parsePortalList("remotive,unknown_portal")).toThrow(/Unknown portal key/);
+  });
+
+  it("remotiveAdapter parses jobs and strips query params on canonical sourceUrl", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 9988,
+                url: "https://remotive.com/remote-jobs/software-dev/backend-go-9988?utm_source=api",
+                title: "Backend Go Engineer",
+                company_name: "Global Remote Labs",
+                category: "Software Development",
+                tags: ["golang", "postgresql"],
+                job_type: "full_time",
+                candidate_required_location: "Worldwide",
+                salary: "$4k - $6k",
+                description: "<p>Build backend services in Go and PostgreSQL.</p>",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const res = await remotiveAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0]?.externalId).toBe("9988");
+    expect(res.jobs[0]?.sourceUrl).toBe(
+      "https://remotive.com/remote-jobs/software-dev/backend-go-9988",
+    );
+  });
+
+  it("karirhubAdapter builds canonical URL and synthesizes description when missing", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: "kh-777",
+                title: "Staff Akuntansi",
+                company_name: "PT Nusantara Sejahtera",
+                city_name: "Kota Bandung",
+                province_name: "Jawa Barat",
+                job_function_name: "Finance & Accounting",
+                industry_name: "Manufaktur",
+                description: null,
+                skills: [{ name: "Accounting" }, { name: "Taxation" }],
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const res = await karirhubAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs[0]?.sourceUrl).toBe(
+      "https://karirhub.kemnaker.go.id/lowongan-dalam-negeri/lowongan/kh-777",
+    );
+    expect(res.jobs[0]?.descriptionRaw).toContain("Staff Akuntansi");
+    expect(res.jobs[0]?.descriptionRaw).toContain("Bandung");
+  });
+
+  it("kalibrrAdapter builds canonical Kalibrr job URL and maps salary & work mode", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 551122,
+                slug: "ui-ux-designer",
+                name: "UI/UX Designer",
+                company_info: { name: "PT Desain Pintar", url_slug: "desain-pintar" },
+                google_location: { address_components: { city: "Jakarta", country: "Indonesia" } },
+                is_hybrid: true,
+                base_salary: 8_000_000,
+                maximum_salary: 12_000_000,
+                description: "Design intuitive user flows in Figma.",
+                qualifications: "Portfolio of Figma wireframes and prototypes.",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const res = await kalibrrAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs[0]?.sourceUrl).toBe(
+      "https://www.kalibrr.com/c/desain-pintar/jobs/551122/ui-ux-designer",
+    );
+    expect(res.jobs[0]?.workModeHint).toBe("hybrid");
+    expect(res.jobs[0]?.salaryMin).toBe(8_000_000);
+  });
+
+  it("deallsAdapter parses docs envelope and canonicalizes dealls.com/loker URL", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              docs: [
+                {
+                  id: "dl-100",
+                  slug: "frontend-intern-100",
+                  role: "Frontend Engineer Intern",
+                  company: { name: "PT Karya Digital" },
+                  workplaceType: "Remote",
+                  employmentTypes: ["internship"],
+                  city: { name: "Yogyakarta" },
+                  skills: ["React", "Next.js", "TypeScript"],
+                  description: "Build React and Next.js features.",
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const res = await deallsAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs[0]?.sourceUrl).toBe("https://dealls.com/loker/frontend-intern-100");
+    expect(res.jobs[0]?.rawSkills).toEqual(["React", "Next.js", "TypeScript"]);
+  });
+
+  it("glintsAdapter extracts job cards with cheerio and strips tracking query params", async () => {
+    const html = `
+      <html><body>
+        <div class="CompactJobCard_container">
+          <a href="/id/opportunities/jobs/backend-developer/11111111-2222-3333-4444-555555555555?utm_source=explore">
+            <h2>Backend Developer</h2>
+          </a>
+          <span data-cy="company_name_job_card">PT Awan Nusantara</span>
+          <span data-cy="location_job_card">Jakarta Selatan</span>
+          <div class="SalaryTag">Rp 8 - 12 jt</div>
+          <span class="SkillTag">Golang</span>
+          <span class="SkillTag">PostgreSQL</span>
+        </div>
+      </body></html>
+    `;
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(html, { status: 200 }));
+
+    const res = await glintsAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0]?.externalId).toBe("11111111-2222-3333-4444-555555555555");
+    expect(res.jobs[0]?.sourceUrl).toBe(
+      "https://glints.com/id/opportunities/jobs/backend-developer/11111111-2222-3333-4444-555555555555",
+    );
+    expect(res.jobs[0]?.companyName).toBe("PT Awan Nusantara");
+  });
+
+  it("glintsAdapter does not concatenate location_raw onto companyName across wrapper DOM or glued spans", async () => {
+    const html = `
+      <html><body>
+        <div class="CompactJobCard_container">
+          <a href="/id/opportunities/jobs/finance-staff/aaaa1111-2222-3333-4444-555555555555">
+            <h2>Finance Staff</h2>
+          </a>
+          <div class="CompanyLinkWrapper">
+            <a href="/id/companies/pt-puriasri-bhaktikarya/123">PT Puriasri Bhaktikarya<span>Bandung, Jawa Barat</span></a>
+            <span class="CompactJobCard_Location">Bandung, Jawa Barat</span>
+          </div>
+        </div>
+        <div class="CompactJobCard_container">
+          <a href="/id/opportunities/jobs/analyst/bbbb1111-2222-3333-4444-555555555555">
+            <h2>Data Analyst</h2>
+          </a>
+          <span data-cy="company_name_job_card">PT Bank Indonesia</span>
+        </div>
+      </body></html>
+    `;
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(html, { status: 200 }));
+
+    const res = await glintsAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(2);
+    expect(res.jobs[0]?.companyName).toBe("PT Puriasri Bhaktikarya");
+    expect(res.jobs[0]?.locationRaw).toBe("Bandung, Jawa Barat");
+    expect(res.jobs[1]?.companyName).toBe("PT Bank Indonesia");
+    expect(res.jobs[1]?.locationRaw).toBe("Indonesia");
+  });
+
+  it("techinasiaAdapter handles Cloudflare JS challenge politely without throwing", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () => new Response("<html><title>Just a moment...</title></html>", { status: 403 }),
+    );
+
+    const res = await techinasiaAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("partial");
+    expect(res.jobs).toEqual([]);
+    expect(res.warnings[0]).toContain("Tech in Asia protected by JS challenge");
+    expect(res.errorSummary).toBe("JS challenge / HTTP 403");
+  });
+
+  it("techinasiaAdapter reports accurate summary on empty HTTP 200 and returns failed in catch", async () => {
+    const empty200Fetch = vi.fn<typeof fetch>(
+      async () =>
+        new Response("<html><body><h1>Tech in Asia Jobs</h1></body></html>", { status: 200 }),
+    );
+
+    const emptyRes = await techinasiaAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: empty200Fetch,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(emptyRes.status).toBe("partial");
+    expect(emptyRes.jobs).toEqual([]);
+    expect(emptyRes.errorSummary).toBe("No valid Tech in Asia job items extracted");
+    expect(emptyRes.warnings[0]).not.toContain("JS challenge");
+
+    const throwingFetch = vi.fn<typeof fetch>(async () => {
+      throw new Error("Socket hang up");
+    });
+
+    const failedRes = await techinasiaAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: throwingFetch,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(failedRes.status).toBe("failed");
+    expect(failedRes.jobs).toEqual([]);
+    expect(failedRes.errorSummary).toBe("Socket hang up");
+  });
+});

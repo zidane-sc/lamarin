@@ -40,19 +40,34 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
 
 ---
 
-## M1 — Multi-Vendor Scraper & Embedding Pipeline *(Menunggu Eksekusi)*
-- **Tanggal / Agent:** —
-- **Ringkasan Implementasi:** —
-- **Kendala & Solusi:** —
-- **Hasil Uji & Verifikasi:** —
+## M1 — Multi-Vendor Scraper & Embedding Pipeline *(Selesai — `2026-12-03`)*
+- **Tanggal / Agent:** `2026-12-03` (Orchestrator + Sub-agents `packages/ai`, `packages/scraper`, Review Loop `m1-m2-review-*` & `m1-fix-scraper`)
+- **Ringkasan Implementasi:**
+  - **`@lamarin/ai`:** Provider Gemini (`gemini-embedding-001` `outputDimensionality: 768` + L2 normalization + `RETRIEVAL_DOCUMENT`/`RETRIEVAL_QUERY` + batch chunking, `gemini-2.5-flash` wrapper, retry/backoff 429) dan `buildJobEmbeddingText()` deterministik (`19` unit tests).
+  - **`@lamarin/scraper`:** `polite-http.ts` (SSRF IPv4/IPv6/CGNAT block, DNS validation tiap redirect hop maks 5, 5 MB response byte cap, rate pacing), normalizer 0-LLM (`skills`, `classifier`, `salary`), 6 vendor adapters (`glints`, `karirhub`, `techinasia`, `kalibrr`, `dealls`, `remotive`), batch upsert 50-row, CLI (`--portal`, `--limit`, `--dry-run`, `--reembed`, `--housekeeping`), housekeeping cleanup, HMAC-signed revalidate trigger, dan `.github/workflows/scrape-jobs.yml` (`65` unit tests).
+- **Kendala & Solusi (Review Loop):**
+  1. *P0 Stale-embedding poisoning:* Upsert `COALESCE(EXCLUDED.embedding, public.jobs.embedding)` sebelumnya menyimpan vektor lama jika `content_hash` berubah namun embedding gagal. Diperbaiki dengan `CASE WHEN` agar `embedding` di-reset ke `NULL` bila hash/model berubah tanpa vektor baru sehingga `--reembed` otomatis memulihkannya.
+  2. *P1 Archive guard & SSRF byte cap:* Archive threshold dipindah dari `0.25 * limit` ke basis `activeCount` DB sebenarnya (`>= max(5, ceil(min(limit, activeCount) * 0.3))`); ditambah stream byte cap `5 MB` + `ResponseTooLargeError`.
+  3. *Glints company+location concatenation:* Selector Glints sebelumnya menggabungkan `location_raw` di belakang `company_name` (`PT Puriasri BhaktikaryaBandung, Jawa Barat`). Diperbaiki dengan urutan ekstraksi & `cleanGlintsCompanyName`, lalu diverifikasi lewat re-scrape live Glints (`30` rows bersih).
+  4. *Tech in Asia adapter:* Mengubah catch exception dari `"partial"` ke `"failed"` serta membedakan HTTP 200 kosong vs HTTP 403/JS challenge.
+- **Hasil Uji & Verifikasi:**
+  - Scrape live terhadap 6 portal menghasilkan **`153` lowongan aktif nyata lintas seluruh 6 klaster** (`kalibrr` 37, `dealls` 35, `karirhub` 35, `glints` 30, `remotive` 16; `techinasia` fail-isolated).
+  - `@lamarin/ai` (`19` tests) + `@lamarin/scraper` (`65` tests) + `cli.ts --housekeeping --dry-run`: seluruhnya lulus.
 
 ---
 
-## M2 — Guest Catalog & DB Filter *(Menunggu Eksekusi)*
-- **Tanggal / Agent:** —
-- **Ringkasan Implementasi:** —
-- **Kendala & Solusi:** —
-- **Hasil Uji & Verifikasi:** —
+## M2 — Guest Catalog & DB Filter *(Selesai — `2026-12-03`)*
+- **Tanggal / Agent:** `2026-12-03` (Orchestrator + Sub-agents `m2-db`, `m2-web`, Review Loop `m1-m2-review-*`, `m2-fix-db`, `m2-fix-web`)
+- **Ringkasan Implementasi:**
+  - **`@lamarin/db`:** `listActiveJobs` (keyset cursor presisi mikrodetik, proyeksi ringan tanpa `embedding`/`description_raw`, GIN `required_skills && ARRAY[...]`, join `cv_profiles.share_unlocked_at IS NOT NULL`), `getCatalogFacets` (single-pass `COUNT FILTER`), `getJobDetailById` (1 query `LEFT JOIN` gabungan), dan `getPortalStatusSummary` (1 scan CTE `public.jobs` + `DISTINCT ON` `scrape_runs`).
+  - **`@lamarin/web`:** API `GET /api/jobs`, `GET /api/jobs/facets`, `GET /api/jobs/[id]`, `GET /api/status`, `POST /api/internal/revalidate` (HMAC-SHA256 + replay window + IP rate-limit) lengkap dengan `Server-Timing` & `Cache-Control`; UI `/`, `/jobs`, `/jobs/[id]`, `/status` dengan `MonogramJobCard` (maks 2 skill pill + `Perlu:`), sidebar filter `272px` + portal pills, streaming Copilot via `<Suspense>`, serta `loading.tsx`/`error.tsx` per rute.
+- **Kendala & Solusi (Review Loop):**
+  1. *P0 Keyset pagination microsecond truncation:* `last_seen_at = now()` pada batch upsert membuat 50 baris berbagi timestamp mikrodetik identik; `Date.toISOString()` memotong mikrodetik menjadi milidetik sehingga halaman 2+ bisa melompati baris. Diperbaiki dengan `to_char(last_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')` dan binding `::timestamptz` langsung. Terverifikasi lewat walk penuh `7` halaman = `153/153` job (0 drop, 0 duplikat).
+  2. *P1 Query efficiency & UI parity:* Menghapus `unnest(required_skills) ILIKE`, menggabungkan 3 query user detail ke 1 query `LEFT JOIN`, membatasi `MonogramJobCard` maks 2 pill agar identik dengan skeleton, serta deduplikasi `lib/catalog/query.ts` -> `format.ts`.
+- **Hasil Uji & Verifikasi:**
+  - `pnpm typecheck`, `pnpm lint` (`145` file), `pnpm test` (`174` tests: `db` 33, `web` 57, `ai` 19, `scraper` 65), dan `pnpm build`: **semua lulus 0 error**.
+  - `EXPLAIN ANALYZE` `idx_jobs_active_keyset`: `Index Scan` **`0.081 ms`**; payload `GET /api/jobs?limit=24` **`20.5 KB`** (0 kolom berat bocor).
+  - Headless Chromium QA Desktop (`1440x900`) & Mobile (`390x844`) pada `/`, `/jobs`, `/jobs/[id]`, `/status`: **`0` console error, `0` JS exception, `0` HTTP 5xx, `0` horizontal overflow, `0` dev jargon**.
 
 ---
 

@@ -1,0 +1,1363 @@
+import { createHmac } from "node:crypto";
+import { buildJobEmbeddingText, DEFAULT_EMBEDDING_MODEL, embedTexts } from "@lamarin/ai";
+import {
+  type CategoryCluster,
+  cleanupExpiredRateLimits,
+  closeDbClients,
+  type EmploymentType,
+  type ExperienceLevel,
+  getPgClient,
+  type ScrapeLogEntry,
+  type ScrapeRunStatus,
+  type ScrapeTriggerSource,
+  type WorkMode,
+} from "@lamarin/db";
+import { ADAPTERS } from "./adapters/index";
+import { normalizeJob } from "./normalizer/index";
+import {
+  type DnsLookupFn,
+  type JobScraperAdapter,
+  type Logger,
+  type NormalizedJobRecord,
+  type PipelineRunOptions,
+  type PipelineRunSummary,
+  PORTAL_KEYS,
+  type PortalKey,
+  type PortalSyncSummary,
+  type ReembedOptions,
+  type ReembedResult,
+} from "./types";
+
+export const DEFAULT_PIPELINE_LIMIT = 30;
+export const DEFAULT_ARCHIVE_STALE_DAYS = 30;
+export const DEFAULT_EMBED_BATCH_SIZE = 25;
+export const DEFAULT_UPSERT_CHUNK_SIZE = 50;
+export const DEFAULT_REEMBED_LIMIT = 200;
+export const ORPHAN_CV_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export interface ExistingJobState {
+  id: string;
+  sourcePortal: string;
+  externalId: string;
+  sourceUrl: string;
+  contentHash: string;
+  embeddingModel: string;
+  hasEmbedding: boolean;
+}
+
+export interface UpsertBatchResult {
+  insertedCount: number;
+  updatedCount: number;
+}
+
+export interface ReembedJobRow {
+  id: string;
+  title: string;
+  categoryCluster: CategoryCluster;
+  experienceLevel: ExperienceLevel;
+  employmentType: EmploymentType;
+  workMode: WorkMode;
+  city: string | null;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  summaryShort: string | null;
+  descriptionRaw: string;
+}
+
+export interface PipelineStore {
+  createScrapeRun(input: {
+    triggeredBy: ScrapeTriggerSource;
+    triggeredByUserId: string | null;
+    githubRunId: string | null;
+    sourcePortal: PortalKey;
+  }): Promise<string>;
+  finishScrapeRun(input: {
+    runId: string;
+    status: ScrapeRunStatus;
+    jobsFound: number;
+    jobsInserted: number;
+    jobsUpdated: number;
+    jobsArchived: number;
+    vectorIndexedCount: number;
+    errorSummary: string | null;
+    logs: ScrapeLogEntry[];
+  }): Promise<void>;
+  findExistingJobs(
+    portal: PortalKey,
+    externalIds: readonly string[],
+    sourceUrls: readonly string[],
+  ): Promise<ExistingJobState[]>;
+  upsertJobs(records: readonly NormalizedJobRecord[]): Promise<UpsertBatchResult>;
+  countActiveJobs(portal: PortalKey): Promise<number>;
+  archiveStaleJobs(portal: PortalKey, olderThanDays: number): Promise<number>;
+  cleanupExpiredRateLimits(): Promise<number>;
+  listReferencedCvPaths(): Promise<string[]>;
+  queryJobsToReembed(options: {
+    limit: number;
+    force: boolean;
+    portal?: PortalKey;
+    portals?: readonly PortalKey[];
+  }): Promise<ReembedJobRow[]>;
+  updateJobEmbeddings(
+    updates: ReadonlyArray<{ id: string; embedding: number[]; embeddingModel: string }>,
+  ): Promise<number>;
+}
+
+export interface PipelineDependencies {
+  adapters?: Readonly<Partial<Record<PortalKey, JobScraperAdapter>>>;
+  store?: PipelineStore;
+  embedFn?: (
+    texts: readonly string[],
+    options: { taskType: "RETRIEVAL_DOCUMENT"; batchSize?: number },
+  ) => Promise<number[][]>;
+  fetchImpl?: typeof fetch;
+  dnsLookup?: DnsLookupFn;
+  now?: () => Date;
+}
+
+export interface ReembedDependencies {
+  store?: PipelineStore;
+  embedFn?: (
+    texts: readonly string[],
+    options: { taskType: "RETRIEVAL_DOCUMENT"; batchSize?: number },
+  ) => Promise<number[][]>;
+}
+
+const defaultLogger: Logger = {
+  info(message, meta) {
+    console.info(JSON.stringify({ level: "info", message, ...(meta ?? {}) }));
+  },
+  warn(message, meta) {
+    console.warn(JSON.stringify({ level: "warn", message, ...(meta ?? {}) }));
+  },
+  error(message, meta) {
+    console.error(JSON.stringify({ level: "error", message, ...(meta ?? {}) }));
+  },
+};
+
+function createLogEntry(
+  level: ScrapeLogEntry["level"],
+  message: string,
+  meta?: Record<string, unknown>,
+  now: () => Date = () => new Date(),
+): ScrapeLogEntry {
+  return {
+    timestamp: now().toISOString(),
+    level,
+    message,
+    ...(meta ? { meta } : {}),
+  };
+}
+
+export function formatPgVectorLiteral(values: readonly number[]): string {
+  return `[${values.map((v) => (Number.isFinite(v) ? v : 0)).join(",")}]`;
+}
+
+export function computeArchiveThreshold(limit: number, activeCount?: number): number {
+  const safeLimit =
+    Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_PIPELINE_LIMIT;
+  const baseCount =
+    activeCount !== undefined && Number.isFinite(activeCount) && activeCount >= 0
+      ? Math.min(safeLimit, Math.floor(activeCount))
+      : safeLimit;
+  return Math.max(5, Math.ceil(baseCount * 0.3));
+}
+
+export function shouldArchivePortal(input: {
+  status: ScrapeRunStatus;
+  jobsFound: number;
+  limit: number;
+  activeCount: number;
+}): boolean {
+  if (input.status !== "success") {
+    return false;
+  }
+  if (!Number.isFinite(input.activeCount) || input.activeCount <= 0) {
+    return false;
+  }
+  return input.jobsFound >= computeArchiveThreshold(input.limit, input.activeCount);
+}
+
+export function deduplicateNormalizedJobs(
+  jobs: readonly NormalizedJobRecord[],
+  now: () => Date = () => new Date(),
+): {
+  unique: NormalizedJobRecord[];
+  deduplicatedCount: number;
+  logs: ScrapeLogEntry[];
+} {
+  const seenExternalIds = new Set<string>();
+  const seenSourceUrls = new Set<string>();
+  const unique: NormalizedJobRecord[] = [];
+  const logs: ScrapeLogEntry[] = [];
+  let deduplicatedCount = 0;
+
+  for (const job of jobs) {
+    if (seenExternalIds.has(job.externalId)) {
+      deduplicatedCount += 1;
+      logs.push(
+        createLogEntry(
+          "warn",
+          `Deduplicated batch item with duplicate externalId=${job.externalId}`,
+          { sourcePortal: job.sourcePortal, externalId: job.externalId },
+          now,
+        ),
+      );
+      continue;
+    }
+
+    if (seenSourceUrls.has(job.sourceUrl)) {
+      deduplicatedCount += 1;
+      logs.push(
+        createLogEntry(
+          "warn",
+          `Deduplicated batch item with duplicate sourceUrl=${job.sourceUrl}`,
+          { sourcePortal: job.sourcePortal, sourceUrl: job.sourceUrl },
+          now,
+        ),
+      );
+      continue;
+    }
+
+    seenExternalIds.add(job.externalId);
+    seenSourceUrls.add(job.sourceUrl);
+    unique.push(job);
+  }
+
+  return { unique, deduplicatedCount, logs };
+}
+
+export function createPgPipelineStore(): PipelineStore {
+  return {
+    async createScrapeRun(input) {
+      const sql = getPgClient("direct");
+      const rows = await sql<{ id: string }[]>`
+        INSERT INTO public.scrape_runs (
+          triggered_by,
+          triggered_by_user_id,
+          github_run_id,
+          source_portal,
+          status
+        )
+        VALUES (
+          ${input.triggeredBy},
+          ${input.triggeredByUserId},
+          ${input.githubRunId},
+          ${input.sourcePortal},
+          'running'
+        )
+        RETURNING id
+      `;
+      const row = rows[0];
+      if (!row) {
+        throw new Error(`Failed to create scrape_runs record for ${input.sourcePortal}`);
+      }
+      return row.id;
+    },
+
+    async finishScrapeRun(input) {
+      const sql = getPgClient("direct");
+      const logsJson = JSON.stringify(input.logs.slice(0, 200));
+      await sql`
+        UPDATE public.scrape_runs
+        SET
+          status = ${input.status},
+          jobs_found = ${input.jobsFound},
+          jobs_inserted = ${input.jobsInserted},
+          jobs_updated = ${input.jobsUpdated},
+          jobs_archived = ${input.jobsArchived},
+          vector_indexed_count = ${input.vectorIndexedCount},
+          error_summary = ${input.errorSummary},
+          logs_json = ${logsJson}::jsonb,
+          finished_at = now()
+        WHERE id = ${input.runId}::uuid
+      `;
+    },
+
+    async findExistingJobs(portal, externalIds, sourceUrls) {
+      if (externalIds.length === 0 && sourceUrls.length === 0) {
+        return [];
+      }
+
+      const sql = getPgClient("direct");
+      const extArray = [...externalIds];
+      const urlArray = [...sourceUrls];
+
+      if (extArray.length > 0 && urlArray.length > 0) {
+        return sql<ExistingJobState[]>`
+          SELECT
+            id,
+            source_portal AS "sourcePortal",
+            external_id AS "externalId",
+            source_url AS "sourceUrl",
+            content_hash AS "contentHash",
+            embedding_model AS "embeddingModel",
+            (embedding IS NOT NULL) AS "hasEmbedding"
+          FROM public.jobs
+          WHERE (source_portal = ${portal} AND external_id = ANY(${extArray}::text[]))
+             OR source_url = ANY(${urlArray}::text[])
+        `;
+      }
+
+      if (extArray.length > 0) {
+        return sql<ExistingJobState[]>`
+          SELECT
+            id,
+            source_portal AS "sourcePortal",
+            external_id AS "externalId",
+            source_url AS "sourceUrl",
+            content_hash AS "contentHash",
+            embedding_model AS "embeddingModel",
+            (embedding IS NOT NULL) AS "hasEmbedding"
+          FROM public.jobs
+          WHERE source_portal = ${portal} AND external_id = ANY(${extArray}::text[])
+        `;
+      }
+
+      return sql<ExistingJobState[]>`
+        SELECT
+          id,
+          source_portal AS "sourcePortal",
+          external_id AS "externalId",
+          source_url AS "sourceUrl",
+          content_hash AS "contentHash",
+          embedding_model AS "embeddingModel",
+          (embedding IS NOT NULL) AS "hasEmbedding"
+        FROM public.jobs
+        WHERE source_url = ANY(${urlArray}::text[])
+      `;
+    },
+
+    async upsertJobs(records) {
+      if (records.length === 0) {
+        return { insertedCount: 0, updatedCount: 0 };
+      }
+
+      const sql = getPgClient("direct");
+      let insertedCount = 0;
+      let updatedCount = 0;
+
+      for (let i = 0; i < records.length; i += DEFAULT_UPSERT_CHUNK_SIZE) {
+        const chunk = records.slice(i, i + DEFAULT_UPSERT_CHUNK_SIZE);
+        const payload = chunk.map((job) => ({
+          source_portal: job.sourcePortal,
+          external_id: job.externalId,
+          source_url: job.sourceUrl,
+          content_hash: job.contentHash,
+          title: job.title,
+          company_name: job.companyName,
+          company_logo_url: job.companyLogoUrl,
+          location_raw: job.locationRaw,
+          city: job.city,
+          work_mode: job.workMode,
+          employment_type: job.employmentType,
+          category_cluster: job.categoryCluster,
+          experience_level: job.experienceLevel,
+          salary_min: job.salaryMin,
+          salary_max: job.salaryMax,
+          salary_currency: job.salaryCurrency,
+          description_raw: job.descriptionRaw,
+          summary_short: job.summaryShort,
+          required_skills_json: job.requiredSkills,
+          preferred_skills_json: job.preferredSkills,
+          requirements_json: job.requirementsJson,
+          embedding_text: job.embedding ? formatPgVectorLiteral(job.embedding) : null,
+          embedding_model: job.embeddingModel,
+          is_featured: job.isFeatured,
+          posted_at: job.postedAt ? job.postedAt.toISOString() : null,
+        }));
+
+        const payloadJson = JSON.stringify(payload);
+        const returned = await sql<{ id: string; inserted: boolean }[]>`
+          WITH incoming AS (
+            SELECT *
+            FROM jsonb_to_recordset((${payloadJson}::text)::jsonb) AS r(
+              source_portal text,
+              external_id text,
+              source_url text,
+              content_hash text,
+              title text,
+              company_name text,
+              company_logo_url text,
+              location_raw text,
+              city text,
+              work_mode text,
+              employment_type text,
+              category_cluster text,
+              experience_level text,
+              salary_min integer,
+              salary_max integer,
+              salary_currency text,
+              description_raw text,
+              summary_short text,
+              required_skills_json jsonb,
+              preferred_skills_json jsonb,
+              requirements_json jsonb,
+              embedding_text text,
+              embedding_model text,
+              is_featured boolean,
+              posted_at timestamptz
+            )
+          )
+          INSERT INTO public.jobs (
+            source_portal,
+            external_id,
+            source_url,
+            content_hash,
+            title,
+            company_name,
+            company_logo_url,
+            location_raw,
+            city,
+            work_mode,
+            employment_type,
+            category_cluster,
+            experience_level,
+            salary_min,
+            salary_max,
+            salary_currency,
+            description_raw,
+            summary_short,
+            required_skills,
+            preferred_skills,
+            requirements_json,
+            embedding,
+            embedding_model,
+            is_featured,
+            status,
+            posted_at,
+            last_seen_at,
+            scraped_at
+          )
+          SELECT
+            r.source_portal,
+            r.external_id,
+            r.source_url,
+            r.content_hash,
+            r.title,
+            r.company_name,
+            r.company_logo_url,
+            r.location_raw,
+            r.city,
+            r.work_mode,
+            r.employment_type,
+            r.category_cluster,
+            r.experience_level,
+            r.salary_min,
+            r.salary_max,
+            r.salary_currency,
+            r.description_raw,
+            r.summary_short,
+            COALESCE(ARRAY(SELECT jsonb_array_elements_text(r.required_skills_json)), '{}'::text[]),
+            COALESCE(ARRAY(SELECT jsonb_array_elements_text(r.preferred_skills_json)), '{}'::text[]),
+            COALESCE(r.requirements_json, '{}'::jsonb),
+            CASE WHEN r.embedding_text IS NULL THEN NULL ELSE r.embedding_text::vector(768) END,
+            r.embedding_model,
+            COALESCE(r.is_featured, false),
+            'active',
+            r.posted_at,
+            now(),
+            now()
+          FROM incoming r
+          ON CONFLICT (source_portal, external_id) DO UPDATE
+          SET
+            source_url = EXCLUDED.source_url,
+            content_hash = EXCLUDED.content_hash,
+            title = EXCLUDED.title,
+            company_name = EXCLUDED.company_name,
+            company_logo_url = EXCLUDED.company_logo_url,
+            location_raw = EXCLUDED.location_raw,
+            city = EXCLUDED.city,
+            work_mode = EXCLUDED.work_mode,
+            employment_type = EXCLUDED.employment_type,
+            category_cluster = EXCLUDED.category_cluster,
+            experience_level = EXCLUDED.experience_level,
+            salary_min = EXCLUDED.salary_min,
+            salary_max = EXCLUDED.salary_max,
+            salary_currency = EXCLUDED.salary_currency,
+            description_raw = EXCLUDED.description_raw,
+            summary_short = EXCLUDED.summary_short,
+            required_skills = EXCLUDED.required_skills,
+            preferred_skills = EXCLUDED.preferred_skills,
+            requirements_json = EXCLUDED.requirements_json,
+            embedding = CASE
+              WHEN EXCLUDED.embedding IS NOT NULL THEN EXCLUDED.embedding
+              WHEN public.jobs.content_hash = EXCLUDED.content_hash
+                AND public.jobs.embedding_model = EXCLUDED.embedding_model
+              THEN public.jobs.embedding
+              ELSE NULL
+            END,
+            embedding_model = CASE
+              WHEN EXCLUDED.embedding IS NOT NULL THEN EXCLUDED.embedding_model
+              ELSE public.jobs.embedding_model
+            END,
+            status = 'active',
+            posted_at = COALESCE(EXCLUDED.posted_at, public.jobs.posted_at),
+            last_seen_at = now(),
+            scraped_at = now(),
+            updated_at = now()
+          RETURNING id, (xmax = 0) AS inserted
+        `;
+
+        for (const row of returned) {
+          if (row.inserted) {
+            insertedCount += 1;
+          } else {
+            updatedCount += 1;
+          }
+        }
+      }
+
+      return { insertedCount, updatedCount };
+    },
+
+    async countActiveJobs(portal) {
+      const sql = getPgClient("direct");
+      const rows = await sql<{ count: number }[]>`
+        SELECT count(*)::int AS count
+        FROM public.jobs
+        WHERE source_portal = ${portal}
+          AND status = 'active'
+      `;
+      return rows[0]?.count ?? 0;
+    },
+
+    async archiveStaleJobs(portal, olderThanDays) {
+      const sql = getPgClient("direct");
+      const rows = await sql<{ count: number }[]>`
+        WITH archived AS (
+          UPDATE public.jobs
+          SET status = 'archived', updated_at = now()
+          WHERE source_portal = ${portal}
+            AND status = 'active'
+            AND last_seen_at < now() - make_interval(days => ${olderThanDays})
+          RETURNING id
+        )
+        SELECT count(*)::int AS count FROM archived
+      `;
+      return rows[0]?.count ?? 0;
+    },
+
+    async cleanupExpiredRateLimits() {
+      return cleanupExpiredRateLimits();
+    },
+
+    async listReferencedCvPaths() {
+      const sql = getPgClient("direct");
+      const rows = await sql<{ storagePath: string }[]>`
+        SELECT storage_path AS "storagePath"
+        FROM public.cv_profiles
+        WHERE storage_path IS NOT NULL
+      `;
+      return rows.map((row) => row.storagePath);
+    },
+
+    async queryJobsToReembed(options) {
+      const sql = getPgClient("direct");
+      const safeLimit = Math.max(1, Math.min(options.limit, 1000));
+      const portalList =
+        options.portals && options.portals.length > 0
+          ? [...options.portals]
+          : options.portal
+            ? [options.portal]
+            : [];
+      const hasPortalFilter = portalList.length > 0;
+
+      return sql<ReembedJobRow[]>`
+        SELECT
+          id,
+          title,
+          category_cluster AS "categoryCluster",
+          experience_level AS "experienceLevel",
+          employment_type AS "employmentType",
+          work_mode AS "workMode",
+          city,
+          required_skills AS "requiredSkills",
+          preferred_skills AS "preferredSkills",
+          summary_short AS "summaryShort",
+          description_raw AS "descriptionRaw"
+        FROM public.jobs
+        WHERE status = 'active'
+          AND (${!hasPortalFilter}::boolean OR source_portal = ANY(${portalList}::text[]))
+          AND (${options.force}::boolean OR embedding IS NULL OR embedding_model <> ${DEFAULT_EMBEDDING_MODEL})
+        ORDER BY last_seen_at DESC
+        LIMIT ${safeLimit}
+      `;
+    },
+
+    async updateJobEmbeddings(updates) {
+      if (updates.length === 0) {
+        return 0;
+      }
+      const sql = getPgClient("direct");
+      let totalUpdated = 0;
+
+      for (let i = 0; i < updates.length; i += DEFAULT_UPSERT_CHUNK_SIZE) {
+        const chunk = updates.slice(i, i + DEFAULT_UPSERT_CHUNK_SIZE);
+        const payloadJson = JSON.stringify(
+          chunk.map((item) => ({
+            id: item.id,
+            embedding_text: formatPgVectorLiteral(item.embedding),
+            embedding_model: item.embeddingModel,
+          })),
+        );
+
+        const rows = await sql<{ count: number }[]>`
+          WITH updated AS (
+            UPDATE public.jobs AS j
+            SET
+              embedding = v.embedding_text::vector(768),
+              embedding_model = v.embedding_model,
+              updated_at = now()
+            FROM jsonb_to_recordset((${payloadJson}::text)::jsonb) AS v(
+              id uuid,
+              embedding_text text,
+              embedding_model text
+            )
+            WHERE j.id = v.id
+            RETURNING j.id
+          )
+          SELECT count(*)::int AS count FROM updated
+        `;
+        totalUpdated += rows[0]?.count ?? 0;
+      }
+
+      return totalUpdated;
+    },
+  };
+}
+
+export function createRevalidateSignatureHeaders(
+  rawBody: string,
+  secret: string,
+  nowMs: number = Date.now(),
+): {
+  "x-lamarin-timestamp": string;
+  "x-lamarin-signature": string;
+} {
+  const timestamp = Math.floor(nowMs / 1000).toString();
+  const signatureHex = createHmac("sha256", secret)
+    .update(timestamp)
+    .update(".")
+    .update(rawBody)
+    .digest("hex");
+
+  return {
+    "x-lamarin-timestamp": timestamp,
+    "x-lamarin-signature": `sha256=${signatureHex}`,
+  };
+}
+
+export async function triggerRevalidation(
+  options: {
+    url?: string;
+    secret?: string;
+    tags?: readonly ("jobs-catalog" | "portal-status")[];
+    fetchImpl?: typeof fetch;
+    nowMs?: number;
+    logger?: Logger;
+  } = {},
+): Promise<boolean> {
+  const url = options.url ?? process.env.APP_REVALIDATE_URL;
+  const secret = options.secret ?? process.env.REVALIDATE_WEBHOOK_SECRET;
+  const logger = options.logger ?? defaultLogger;
+
+  if (!url?.trim() || !secret?.trim()) {
+    return false;
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url.trim());
+  } catch {
+    logger.warn("Invalid APP_REVALIDATE_URL; skipping webhook", { url });
+    return false;
+  }
+
+  const isLocalHttp =
+    parsedUrl.protocol === "http:" &&
+    (parsedUrl.hostname === "localhost" || parsedUrl.hostname === "127.0.0.1");
+  if (parsedUrl.protocol !== "https:" && !isLocalHttp) {
+    logger.warn("APP_REVALIDATE_URL must use https:; skipping webhook", { url });
+    return false;
+  }
+
+  const rawBody = JSON.stringify({
+    tags: options.tags ?? ["jobs-catalog", "portal-status"],
+  });
+  const sigHeaders = createRevalidateSignatureHeaders(rawBody, secret, options.nowMs);
+  const fetchFn = options.fetchImpl ?? fetch;
+
+  try {
+    const response = await fetchFn(parsedUrl.toString(), {
+      method: "POST",
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        "Content-Type": "application/json",
+        ...sigHeaders,
+      },
+      body: rawBody,
+    });
+
+    if (!response.ok) {
+      logger.warn("Revalidate webhook returned non-OK status", { status: response.status });
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    logger.warn("Revalidate webhook failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+}
+
+interface SupabaseStorageObject {
+  name: string;
+  id: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+function isConfiguredSupabaseEnv(url: string | undefined, key: string | undefined): boolean {
+  if (!url?.trim() || !key?.trim()) {
+    return false;
+  }
+  if (url.includes("your-project-ref") || key.includes("your-supabase")) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export async function cleanupOrphanCvFiles(options: {
+  store: Pick<PipelineStore, "listReferencedCvPaths">;
+  supabaseUrl?: string;
+  serviceRoleKey?: string;
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+  logger?: Logger;
+}): Promise<number> {
+  const supabaseUrl = options.supabaseUrl ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceRoleKey = options.serviceRoleKey ?? process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const logger = options.logger ?? defaultLogger;
+
+  if (!isConfiguredSupabaseEnv(supabaseUrl, serviceRoleKey) || !supabaseUrl || !serviceRoleKey) {
+    return 0;
+  }
+
+  const fetchFn = options.fetchImpl ?? fetch;
+  const nowMs = options.nowMs ?? Date.now();
+  const baseUrl = supabaseUrl.replace(/\/+$/, "");
+
+  const headers = {
+    Authorization: `Bearer ${serviceRoleKey}`,
+    apikey: serviceRoleKey,
+    "Content-Type": "application/json",
+  };
+
+  async function listPrefix(prefix: string): Promise<SupabaseStorageObject[]> {
+    const collected: SupabaseStorageObject[] = [];
+    for (let offset = 0; offset < 1000; offset += 100) {
+      const response = await fetchFn(`${baseUrl}/storage/v1/object/list/cv-files`, {
+        method: "POST",
+        signal: AbortSignal.timeout(10_000),
+        headers,
+        body: JSON.stringify({
+          prefix,
+          limit: 100,
+          offset,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(`Storage list failed with HTTP ${response.status}`);
+      }
+      const items = (await response.json()) as SupabaseStorageObject[];
+      if (!Array.isArray(items) || items.length === 0) {
+        break;
+      }
+      collected.push(...items);
+      if (items.length < 100) {
+        break;
+      }
+    }
+    return collected;
+  }
+
+  try {
+    const referencedPaths = new Set(
+      (await options.store.listReferencedCvPaths()).map((path) => path.replace(/^\/+/, "")),
+    );
+    const topLevel = await listPrefix("");
+    const orphanPaths: string[] = [];
+
+    const checkObject = (fullPath: string, item: SupabaseStorageObject) => {
+      const normalizedPath = fullPath.replace(/^\/+/, "");
+      if (referencedPaths.has(normalizedPath)) {
+        return;
+      }
+      const timestampStr = item.created_at ?? item.updated_at;
+      if (!timestampStr) {
+        return;
+      }
+      const createdMs = Date.parse(timestampStr);
+      if (!Number.isFinite(createdMs)) {
+        return;
+      }
+      if (nowMs - createdMs > ORPHAN_CV_MAX_AGE_MS) {
+        orphanPaths.push(normalizedPath);
+      }
+    };
+
+    for (const entry of topLevel) {
+      if (!entry.name) {
+        continue;
+      }
+      if (entry.id === null) {
+        // Folder prefix (<userId>)
+        const children = await listPrefix(`${entry.name}/`);
+        for (const child of children) {
+          if (child.id !== null && child.name) {
+            checkObject(`${entry.name}/${child.name}`, child);
+          }
+        }
+      } else {
+        checkObject(entry.name, entry);
+      }
+    }
+
+    if (orphanPaths.length === 0) {
+      return 0;
+    }
+
+    const deleteResponse = await fetchFn(`${baseUrl}/storage/v1/object/cv-files`, {
+      method: "DELETE",
+      signal: AbortSignal.timeout(10_000),
+      headers,
+      body: JSON.stringify({ prefixes: orphanPaths }),
+    });
+    if (!deleteResponse.ok) {
+      logger.warn("Orphan CV delete returned non-OK status", {
+        status: deleteResponse.status,
+      });
+      return 0;
+    }
+
+    return orphanPaths.length;
+  } catch (error) {
+    logger.warn("Orphan CV cleanup skipped due to error", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return 0;
+  }
+}
+
+export async function runScraperPipeline(
+  options: PipelineRunOptions = {},
+  deps: PipelineDependencies = {},
+): Promise<PipelineRunSummary> {
+  const logger = options.logger ?? defaultLogger;
+  const now = deps.now ?? (() => new Date());
+  const dryRun = options.dryRun ?? false;
+  const skipEmbedding = options.skipEmbedding ?? false;
+  const limit =
+    Number.isFinite(options.limit) && (options.limit ?? 0) > 0
+      ? Math.floor(options.limit ?? DEFAULT_PIPELINE_LIMIT)
+      : DEFAULT_PIPELINE_LIMIT;
+  const triggeredBy = options.triggeredBy ?? "cron";
+  const triggeredByUserId = options.triggeredByUserId ?? null;
+  const githubRunId = options.githubRunId ?? process.env.GITHUB_RUN_ID ?? null;
+  const portalsToRun =
+    options.portals && options.portals.length > 0 ? [...options.portals] : [...PORTAL_KEYS];
+  const store = deps.store ?? createPgPipelineStore();
+  const usingDefaultStore = !deps.store;
+  const embedFn =
+    deps.embedFn ??
+    ((texts, embedOpts) =>
+      embedTexts(texts, {
+        taskType: embedOpts.taskType,
+        batchSize: embedOpts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE,
+      }));
+
+  const portalSummaries: PortalSyncSummary[] = [];
+
+  try {
+    for (const portal of portalsToRun) {
+      const adapter = deps.adapters?.[portal] ?? ADAPTERS[portal];
+      const logs: ScrapeLogEntry[] = [];
+      let runId: string | null = null;
+
+      if (!adapter) {
+        const message = `No adapter registered for portal "${portal}"`;
+        logs.push(createLogEntry("error", message, undefined, now));
+        portalSummaries.push({
+          portal,
+          runId: null,
+          status: "failed",
+          jobsFound: 0,
+          jobsInserted: 0,
+          jobsUpdated: 0,
+          jobsArchived: 0,
+          vectorIndexedCount: 0,
+          skippedUnchangedCount: 0,
+          deduplicatedCount: 0,
+          warnings: [message],
+          errorSummary: message,
+          logs,
+        });
+        continue;
+      }
+
+      if (!dryRun) {
+        try {
+          runId = await store.createScrapeRun({
+            triggeredBy,
+            triggeredByUserId,
+            githubRunId,
+            sourcePortal: portal,
+          });
+        } catch (error) {
+          logger.error("Failed to insert initial scrape_runs record", {
+            portal,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
+      let status: ScrapeRunStatus = "success";
+      let jobsFound = 0;
+      let jobsInserted = 0;
+      let jobsUpdated = 0;
+      let jobsArchived = 0;
+      let vectorIndexedCount = 0;
+      let skippedUnchangedCount = 0;
+      let deduplicatedCount = 0;
+      let warnings: string[] = [];
+      let errorSummary: string | null = null;
+
+      try {
+        logs.push(createLogEntry("info", `Fetching ${portal} (limit=${limit})`, undefined, now));
+        const fetchResult = await adapter.fetchJobs({
+          limit,
+          logger,
+          requestDelayMs: options.requestDelayMs,
+          fetchImpl: deps.fetchImpl,
+          dnsLookup: deps.dnsLookup,
+        });
+
+        warnings = [...fetchResult.warnings];
+        for (const w of warnings) {
+          logs.push(createLogEntry("warn", w, { portal }, now));
+        }
+        status = fetchResult.status;
+        errorSummary = fetchResult.errorSummary ?? null;
+        jobsFound = fetchResult.jobs.length;
+
+        const normalized: NormalizedJobRecord[] = [];
+        for (const rawJob of fetchResult.jobs) {
+          try {
+            normalized.push(normalizeJob(rawJob));
+          } catch (normErr) {
+            const msg = normErr instanceof Error ? normErr.message : String(normErr);
+            warnings.push(`Skipped invalid job ${rawJob.externalId}: ${msg}`);
+            logs.push(
+              createLogEntry(
+                "warn",
+                `Normalization failed for ${rawJob.externalId}: ${msg}`,
+                { portal, externalId: rawJob.externalId },
+                now,
+              ),
+            );
+          }
+        }
+
+        if (fetchResult.jobs.length > 0 && normalized.length === 0) {
+          status = "failed";
+          errorSummary =
+            errorSummary ?? `All ${fetchResult.jobs.length} fetched items failed normalization`;
+        }
+
+        const deduped = deduplicateNormalizedJobs(normalized, now);
+        deduplicatedCount += deduped.deduplicatedCount;
+        logs.push(...deduped.logs);
+
+        let activeCount: number | null = null;
+        if (!dryRun && status === "success" && jobsFound > 0) {
+          activeCount = await store.countActiveJobs(portal);
+        }
+
+        if (deduped.unique.length > 0 && !dryRun) {
+          const existingRows = await store.findExistingJobs(
+            portal,
+            deduped.unique.map((j) => j.externalId),
+            deduped.unique.map((j) => j.sourceUrl),
+          );
+
+          const byExternalId = new Map<string, ExistingJobState>();
+          const bySourceUrl = new Map<string, ExistingJobState>();
+          for (const row of existingRows) {
+            if (row.sourcePortal === portal) {
+              byExternalId.set(row.externalId, row);
+            }
+            bySourceUrl.set(row.sourceUrl, row);
+          }
+
+          const readyJobs: NormalizedJobRecord[] = [];
+          for (const job of deduped.unique) {
+            const urlOwner = bySourceUrl.get(job.sourceUrl);
+            if (
+              urlOwner &&
+              (urlOwner.sourcePortal !== job.sourcePortal || urlOwner.externalId !== job.externalId)
+            ) {
+              deduplicatedCount += 1;
+              const msg = `Skipped ${job.externalId} due to existing source_url owned by ${urlOwner.sourcePortal}:${urlOwner.externalId}`;
+              warnings.push(msg);
+              logs.push(createLogEntry("warn", msg, { sourceUrl: job.sourceUrl }, now));
+              continue;
+            }
+            readyJobs.push(job);
+          }
+
+          const jobsNeedingEmbedding: NormalizedJobRecord[] = [];
+          for (const job of readyJobs) {
+            const existing = byExternalId.get(job.externalId);
+            if (
+              existing &&
+              existing.contentHash === job.contentHash &&
+              existing.embeddingModel === DEFAULT_EMBEDDING_MODEL &&
+              existing.hasEmbedding
+            ) {
+              skippedUnchangedCount += 1;
+            } else {
+              jobsNeedingEmbedding.push(job);
+            }
+          }
+
+          if (!skipEmbedding && jobsNeedingEmbedding.length > 0) {
+            const canonicalTexts = jobsNeedingEmbedding.map((job) =>
+              buildJobEmbeddingText({
+                title: job.title,
+                categoryCluster: job.categoryCluster,
+                experienceLevel: job.experienceLevel,
+                employmentType: job.employmentType,
+                workMode: job.workMode,
+                city: job.city,
+                requiredSkills: job.requiredSkills,
+                preferredSkills: job.preferredSkills,
+                summaryShort: job.summaryShort,
+                descriptionText: job.descriptionRaw,
+              }),
+            );
+
+            try {
+              const vectors = await embedFn(canonicalTexts, {
+                taskType: "RETRIEVAL_DOCUMENT",
+                batchSize: DEFAULT_EMBED_BATCH_SIZE,
+              });
+              for (let idx = 0; idx < jobsNeedingEmbedding.length; idx += 1) {
+                const vector = vectors[idx];
+                const targetJob = jobsNeedingEmbedding[idx];
+                if (targetJob && vector && vector.length > 0) {
+                  targetJob.embedding = vector;
+                  targetJob.embeddingModel = DEFAULT_EMBEDDING_MODEL;
+                  vectorIndexedCount += 1;
+                }
+              }
+            } catch (embedErr) {
+              const msg = embedErr instanceof Error ? embedErr.message : String(embedErr);
+              warnings.push(`Embedding generation partial/skipped: ${msg}`);
+              logs.push(createLogEntry("warn", `Embedding error: ${msg}`, { portal }, now));
+              if (status === "success") {
+                status = "partial";
+              }
+              errorSummary = errorSummary ?? `Embedding error: ${msg}`;
+            }
+          }
+
+          const upsertResult = await store.upsertJobs(readyJobs);
+          jobsInserted = upsertResult.insertedCount;
+          jobsUpdated = upsertResult.updatedCount;
+        }
+
+        const effectiveActiveCount = activeCount ?? 0;
+        if (
+          !dryRun &&
+          shouldArchivePortal({ status, jobsFound, limit, activeCount: effectiveActiveCount })
+        ) {
+          jobsArchived = await store.archiveStaleJobs(portal, DEFAULT_ARCHIVE_STALE_DAYS);
+        } else if (!dryRun && jobsFound > 0) {
+          const threshold =
+            activeCount !== null && activeCount > 0
+              ? computeArchiveThreshold(limit, activeCount)
+              : computeArchiveThreshold(limit);
+          logs.push(
+            createLogEntry(
+              "info",
+              `Snapshot guard skipped archiving (status=${status}, jobsFound=${jobsFound}, activeCount=${activeCount ?? "n/a"}, threshold=${threshold})`,
+              undefined,
+              now,
+            ),
+          );
+        }
+      } catch (portalErr) {
+        status = "failed";
+        errorSummary = portalErr instanceof Error ? portalErr.message : String(portalErr);
+        warnings.push(errorSummary);
+        logs.push(
+          createLogEntry("error", `Portal ${portal} failed: ${errorSummary}`, undefined, now),
+        );
+      }
+
+      if (!dryRun && runId) {
+        try {
+          await store.finishScrapeRun({
+            runId,
+            status,
+            jobsFound,
+            jobsInserted,
+            jobsUpdated,
+            jobsArchived,
+            vectorIndexedCount,
+            errorSummary,
+            logs,
+          });
+        } catch (finishErr) {
+          logger.error("Failed to finalize scrape_runs record", {
+            portal,
+            runId,
+            error: finishErr instanceof Error ? finishErr.message : String(finishErr),
+          });
+        }
+      }
+
+      portalSummaries.push({
+        portal,
+        runId,
+        status,
+        jobsFound,
+        jobsInserted,
+        jobsUpdated,
+        jobsArchived,
+        vectorIndexedCount,
+        skippedUnchangedCount,
+        deduplicatedCount,
+        warnings,
+        errorSummary,
+        logs,
+      });
+    }
+
+    let rateLimitsCleaned = 0;
+    let orphanCvsDeleted = 0;
+    let revalidated = false;
+
+    if (!dryRun) {
+      try {
+        rateLimitsCleaned = await store.cleanupExpiredRateLimits();
+      } catch (err) {
+        logger.warn("Expired rate limit cleanup failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+
+      orphanCvsDeleted = await cleanupOrphanCvFiles({
+        store,
+        fetchImpl: deps.fetchImpl,
+        nowMs: now().getTime(),
+        logger,
+      });
+
+      revalidated = await triggerRevalidation({
+        fetchImpl: deps.fetchImpl,
+        nowMs: now().getTime(),
+        logger,
+      });
+    }
+
+    return {
+      portals: portalSummaries,
+      totalFound: portalSummaries.reduce((acc, p) => acc + p.jobsFound, 0),
+      totalInserted: portalSummaries.reduce((acc, p) => acc + p.jobsInserted, 0),
+      totalUpdated: portalSummaries.reduce((acc, p) => acc + p.jobsUpdated, 0),
+      totalArchived: portalSummaries.reduce((acc, p) => acc + p.jobsArchived, 0),
+      totalVectorIndexed: portalSummaries.reduce((acc, p) => acc + p.vectorIndexedCount, 0),
+      rateLimitsCleaned,
+      orphanCvsDeleted,
+      revalidated,
+      dryRun,
+    };
+  } finally {
+    if (usingDefaultStore && !dryRun) {
+      await closeDbClients().catch(() => undefined);
+    }
+  }
+}
+
+export interface HousekeepingOptions {
+  dryRun?: boolean;
+  logger?: Logger;
+}
+
+export interface HousekeepingDependencies {
+  store?: Pick<PipelineStore, "cleanupExpiredRateLimits" | "listReferencedCvPaths">;
+  fetchImpl?: typeof fetch;
+  now?: () => Date;
+}
+
+export interface HousekeepingResult {
+  rateLimitsCleaned: number;
+  orphanCvsDeleted: number;
+  dryRun: boolean;
+}
+
+export async function runHousekeeping(
+  options: HousekeepingOptions = {},
+  deps: HousekeepingDependencies = {},
+): Promise<HousekeepingResult> {
+  const logger = options.logger ?? defaultLogger;
+  const dryRun = options.dryRun ?? false;
+  const now = deps.now ?? (() => new Date());
+
+  if (dryRun) {
+    logger.info("Housekeeping dry-run completed without mutations");
+    return { rateLimitsCleaned: 0, orphanCvsDeleted: 0, dryRun: true };
+  }
+
+  const store = deps.store ?? createPgPipelineStore();
+  const usingDefaultStore = !deps.store;
+
+  try {
+    let rateLimitsCleaned = 0;
+    try {
+      rateLimitsCleaned = await store.cleanupExpiredRateLimits();
+    } catch (err) {
+      logger.warn("Expired rate limit cleanup failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    const orphanCvsDeleted = await cleanupOrphanCvFiles({
+      store,
+      fetchImpl: deps.fetchImpl,
+      nowMs: now().getTime(),
+      logger,
+    });
+
+    logger.info("Housekeeping completed", {
+      rateLimitsCleaned,
+      orphanCvsDeleted,
+    });
+
+    return {
+      rateLimitsCleaned,
+      orphanCvsDeleted,
+      dryRun: false,
+    };
+  } finally {
+    if (usingDefaultStore) {
+      await closeDbClients().catch(() => undefined);
+    }
+  }
+}
+
+export async function reembedJobs(
+  options: ReembedOptions = {},
+  deps: ReembedDependencies = {},
+): Promise<ReembedResult> {
+  const logger = options.logger ?? defaultLogger;
+  const limit =
+    Number.isFinite(options.limit) && (options.limit ?? 0) > 0
+      ? Math.floor(options.limit ?? DEFAULT_REEMBED_LIMIT)
+      : DEFAULT_REEMBED_LIMIT;
+  const force = options.force ?? false;
+  const dryRun = options.dryRun ?? false;
+  const store = deps.store ?? createPgPipelineStore();
+  const usingDefaultStore = !deps.store;
+  const embedFn =
+    deps.embedFn ??
+    ((texts, embedOpts) =>
+      embedTexts(texts, {
+        taskType: embedOpts.taskType,
+        batchSize: embedOpts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE,
+      }));
+
+  try {
+    const rows = await store.queryJobsToReembed({
+      limit,
+      force,
+      portal: options.portal,
+      portals: options.portals,
+    });
+
+    if (rows.length === 0 || dryRun) {
+      if (dryRun) {
+        logger.info("Reembed dry-run completed", {
+          scanned: rows.length,
+          wouldUpdate: rows.length,
+        });
+      }
+      return { scanned: rows.length, updated: 0, failed: 0 };
+    }
+
+    const texts = rows.map((row) =>
+      buildJobEmbeddingText({
+        title: row.title,
+        categoryCluster: row.categoryCluster,
+        experienceLevel: row.experienceLevel,
+        employmentType: row.employmentType,
+        workMode: row.workMode,
+        city: row.city,
+        requiredSkills: row.requiredSkills,
+        preferredSkills: row.preferredSkills,
+        summaryShort: row.summaryShort,
+        descriptionText: row.descriptionRaw,
+      }),
+    );
+
+    try {
+      const vectors = await embedFn(texts, {
+        taskType: "RETRIEVAL_DOCUMENT",
+        batchSize: DEFAULT_EMBED_BATCH_SIZE,
+      });
+
+      const updates: Array<{ id: string; embedding: number[]; embeddingModel: string }> = [];
+      let failed = 0;
+
+      for (let idx = 0; idx < rows.length; idx += 1) {
+        const row = rows[idx];
+        const vector = vectors[idx];
+        if (row && vector && vector.length > 0) {
+          updates.push({
+            id: row.id,
+            embedding: vector,
+            embeddingModel: DEFAULT_EMBEDDING_MODEL,
+          });
+        } else {
+          failed += 1;
+        }
+      }
+
+      const updated = await store.updateJobEmbeddings(updates);
+      logger.info("Reembed batch completed", {
+        scanned: rows.length,
+        updated,
+        failed,
+      });
+      return { scanned: rows.length, updated, failed };
+    } catch (error) {
+      logger.error("Reembed batch failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return { scanned: rows.length, updated: 0, failed: rows.length };
+    }
+  } finally {
+    if (usingDefaultStore) {
+      await closeDbClients().catch(() => undefined);
+    }
+  }
+}

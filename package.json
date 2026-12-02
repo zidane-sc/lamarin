@@ -17,7 +17,7 @@
     "test": "pnpm -r --if-present test",
     "db:generate": "pnpm --filter @lamarin/db db:generate",
     "db:migrate": "pnpm --filter @lamarin/db db:migrate",
-    "scraper:run": "pnpm --filter @lamarin/scraper run",
+    "scraper:run": "pnpm --filter @lamarin/scraper scrape",
     "scraper:reembed": "pnpm --filter @lamarin/scraper reembed"
   },
   "devDependencies": {

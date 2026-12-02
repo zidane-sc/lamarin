@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import { buildSkillBadges } from "@/components/catalog/MonogramJobCard";
+import type { CatalogJobCardItem } from "@/lib/catalog/format";
+
+function makeBaseJob(overrides: Partial<CatalogJobCardItem> = {}): CatalogJobCardItem {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    sourcePortal: "glints",
+    sourceUrl: "https://glints.com/id/opportunities/jobs/test/123",
+    title: "Frontend Engineer Intern",
+    companyName: "PT Teknologi Nusantara",
+    companyLogoUrl: null,
+    locationRaw: "Jakarta Selatan",
+    city: "Jakarta",
+    workMode: "hybrid",
+    employmentType: "internship",
+    categoryCluster: "software-it",
+    experienceLevel: "intern",
+    salaryMin: 4_000_000,
+    salaryMax: 5_500_000,
+    salaryCurrency: "IDR",
+    summaryShort: null,
+    requiredSkills: ["React", "TypeScript", "Next.js", "Tailwind CSS"],
+    preferredSkills: ["Docker"],
+    isFeatured: false,
+    status: "active",
+    postedAt: "2026-12-03T08:00:00.000Z",
+    lastSeenAt: "2026-12-03T10:00:00.000Z",
+    matchSummary: null,
+    ...overrides,
+  };
+}
+
+describe("buildSkillBadges", () => {
+  it("caps guest card skill pills strictly at max 2 from requiredSkills", () => {
+    const badges = buildSkillBadges(makeBaseJob());
+    expect(badges).toEqual([
+      { label: "React", variant: "neutral" },
+      { label: "TypeScript", variant: "neutral" },
+    ]);
+  });
+
+  it("pairs 1 matched skill and 1 missing skill prefixed with Perlu: and enforces max 2 pills", () => {
+    const badges = buildSkillBadges(
+      makeBaseJob({
+        matchSummary: {
+          overallScore: 86,
+          matchedSkills: ["React", "TypeScript", "Next.js"],
+          missingSkills: ["Docker", "Kubernetes"],
+        },
+      }),
+    );
+
+    expect(badges).toEqual([
+      { label: "React", variant: "match" },
+      { label: "Perlu: Docker", variant: "amber" },
+    ]);
+  });
+
+  it("avoids double-prefixing Perlu: and deduplicates overlapping skills case-insensitively", () => {
+    const badges = buildSkillBadges(
+      makeBaseJob({
+        matchSummary: {
+          overallScore: 78,
+          matchedSkills: ["React"],
+          missingSkills: ["react", "Perlu: Docker"],
+        },
+      }),
+    );
+
+    expect(badges).toEqual([
+      { label: "React", variant: "match" },
+      { label: "Perlu: Docker", variant: "amber" },
+    ]);
+  });
+
+  it("renders up to 2 missing skills with Perlu: prefix when matchedSkills is empty", () => {
+    const badges = buildSkillBadges(
+      makeBaseJob({
+        matchSummary: {
+          overallScore: 48,
+          matchedSkills: [],
+          missingSkills: ["Docker", "Go", "PostgreSQL"],
+        },
+      }),
+    );
+
+    expect(badges).toEqual([
+      { label: "Perlu: Docker", variant: "amber" },
+      { label: "Perlu: Go", variant: "amber" },
+    ]);
+  });
+
+  it("falls back to cluster label when both matchSummary and requiredSkills are empty", () => {
+    const badges = buildSkillBadges(
+      makeBaseJob({
+        requiredSkills: [],
+        categoryCluster: "data-analytics",
+      }),
+    );
+
+    expect(badges).toEqual([{ label: "Data & Analytics", variant: "neutral" }]);
+  });
+});

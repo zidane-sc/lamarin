@@ -11,6 +11,8 @@ import {
 
 const SAMPLE_UUID = "550e8400-e29b-41d4-a716-446655440000";
 const SAMPLE_ISO = "2026-12-03T02:00:00.000Z";
+const SAMPLE_MICROSECOND_ISO = "2026-12-03T02:00:00.123456Z";
+const SAMPLE_OFFSET_MICROSECOND_ISO = "2026-12-03T09:00:00.987654+07:00";
 
 describe("cursor pagination helpers", () => {
   it("encodes and decodes jobsKeysetCursorSchema (featured_recent)", () => {
@@ -25,6 +27,69 @@ describe("cursor pagination helpers", () => {
 
     const decoded = decodeCursor(token, jobsKeysetCursorSchema);
     expect(decoded).toEqual(payload);
+  });
+
+  it("round-trips 6-digit microsecond UTC and offset timestamps losslessly", () => {
+    const featuredPayload = {
+      sort: "featured_recent" as const,
+      isFeatured: false,
+      lastSeenAt: SAMPLE_MICROSECOND_ISO,
+      id: SAMPLE_UUID,
+    };
+    const featuredDecoded = decodeCursor(
+      encodeCursor(featuredPayload, jobsKeysetCursorSchema),
+      jobsKeysetCursorSchema,
+    );
+    expect(featuredDecoded).toEqual(featuredPayload);
+    if (featuredDecoded?.sort === "featured_recent") {
+      expect(featuredDecoded.lastSeenAt).toBe(SAMPLE_MICROSECOND_ISO);
+    }
+
+    const salaryPayload = {
+      sort: "salary_desc" as const,
+      salaryRank: 7_500_000,
+      lastSeenAt: SAMPLE_OFFSET_MICROSECOND_ISO,
+      id: SAMPLE_UUID,
+    };
+    const salaryDecoded = decodeCursor(
+      encodeCursor(salaryPayload, jobsKeysetCursorSchema),
+      jobsKeysetCursorSchema,
+    );
+    expect(salaryDecoded).toEqual(salaryPayload);
+
+    const scrapePayload = { startedAt: SAMPLE_MICROSECOND_ISO, id: SAMPLE_UUID };
+    expect(
+      decodeCursor(encodeCursor(scrapePayload, scrapeRunsCursorSchema), scrapeRunsCursorSchema),
+    ).toEqual(scrapePayload);
+
+    const trackerPayload = { updatedAt: SAMPLE_MICROSECOND_ISO, id: SAMPLE_UUID };
+    expect(
+      decodeCursor(encodeCursor(trackerPayload, trackerCursorSchema), trackerCursorSchema),
+    ).toEqual(trackerPayload);
+  });
+
+  it("rejects non-ISO dates and timestamps missing timezone offsets", () => {
+    const nonIsoToken = Buffer.from(
+      JSON.stringify({
+        sort: "featured_recent",
+        isFeatured: false,
+        lastSeenAt: "December 3, 2026",
+        id: SAMPLE_UUID,
+      }),
+      "utf8",
+    ).toString("base64url");
+    expect(decodeCursor(nonIsoToken, jobsKeysetCursorSchema)).toBeNull();
+
+    const missingOffsetToken = Buffer.from(
+      JSON.stringify({
+        sort: "featured_recent",
+        isFeatured: false,
+        lastSeenAt: "2026-12-03T02:00:00.123456",
+        id: SAMPLE_UUID,
+      }),
+      "utf8",
+    ).toString("base64url");
+    expect(decodeCursor(missingOffsetToken, jobsKeysetCursorSchema)).toBeNull();
   });
 
   it("encodes and decodes jobsKeysetCursorSchema (salary_desc and match_desc)", () => {

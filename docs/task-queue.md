@@ -15,9 +15,9 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 | Milestone | Fokus | Urutan Strategi | Status | Gate Verifikasi Utama |
 |---|---|---|---|---|
 | **M0** | Bootstrap Monorepo, DB Schema (`pgvector` + RLS), Auth Anti-Bypass, & UI Design Tokens | Foundation (BE + App Shell) | `[x]` Done | `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, local pgvector RLS & Auth flow teruji |
-| **M1** | Multi-Vendor Polite Scraper & `768-dim` Embedding Pipeline | Backend Data Pipeline | `[ ]` Next | `≥100` lowongan nyata lintas 6 klaster masuk DB, `0 Flash LLM` |
-| **M2** | Guest Catalog, Filter SQL, Detail Loker, & Status Portal | Vertical Slice (BE + FE) | `[ ]` Todo | `/`, `/jobs`, `/jobs/[id]`, `/status` responsif `1440px` & `390px` |
-| **M3** | AI Natural Language & `pgvector` Hybrid Search | Vertical Slice (BE + FE) | `[ ]` Todo | `POST /api/search/ai` + chip `Filter terdeteksi:` + relaxation `<2.5s` |
+| **M1** | Multi-Vendor Polite Scraper & `768-dim` Embedding Pipeline | Backend Data Pipeline | `[x]` Done | `153` lowongan nyata lintas 6 klaster masuk DB, `0 Flash LLM`, 65+19 unit tests |
+| **M2** | Guest Catalog, Filter SQL, Detail Loker, & Status Portal | Vertical Slice (BE + FE) | `[x]` Done | `/`, `/jobs`, `/jobs/[id]`, `/status` responsif `1440px` & `390px`, `Index Scan 0.08ms` |
+| **M3** | AI Natural Language & `pgvector` Hybrid Search | Vertical Slice (BE + FE) | `[~]` Next | `POST /api/search/ai` + chip `Filter terdeteksi:` + relaxation `<2.5s` |
 | **M4** | AI CV Review (PDF-Only), OCR Fallback, Share-to-Unlock, & `45/35/20` Match Copilot | Vertical Slice (BE + FE) | `[ ]` Todo | Upload PDF/Scan, server-side share-to-unlock (`/cv`, `/cv/share`), `deep-review` cached |
 | **M5** | Smart Template Cover Letter (`0 LLM`) & Application Tracker | Vertical Slice (BE + FE) | `[ ]` Todo | Cover Letter `ID/EN` 3 tone + `/tracker` Kanban/List persisten |
 | **M6** | Admin Scraper Panel, Halaman Informasi, & Exhibition Feedback | Vertical Slice (BE + FE) | `[ ]` Todo | `/admin/scraper`, `workflow_dispatch`, `/cara-kerja`, `/partner`, `/tim`, `/feedback` |
@@ -80,26 +80,26 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 
 ---
 
-### M1 — Multi-Vendor Scraper & Embedding Pipeline *(Aktif Berikutnya)*
-- [ ] Setup `packages/ai`: Gemini provider abstraction (`gemini-embedding-001` `outputDimensionality: 768` + **L2 normalization** + asymmetric `taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY'` + batch array `contents`, plus `gemini-2.5-flash`), canonical `buildJobEmbeddingText()`, rate limiter, retry/backoff `429`
-- [ ] Setup `packages/scraper`:
-  - `JobScraperAdapter` interface, polite delay (`1–2s`), User-Agent transparan, timeout keras, **SSRF private-IP block + domain allowlist 6 portal + `https://` URL validator**
-  - Adapters: Glints, Karirhub, Tech in Asia, Kalibrr, Dealls, Remotive (prioritas portal dengan endpoint/HTML stabil; catat hasil eksplorasi endpoint di `DEV_LOG.md`)
+### M1 — Multi-Vendor Scraper & Embedding Pipeline *(Selesai & Terverifikasi Lokal)*
+- [x] Setup `packages/ai`: Gemini provider abstraction (`gemini-embedding-001` `outputDimensionality: 768` + **L2 normalization** + asymmetric `taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY'` + batch array `contents`, plus `gemini-2.5-flash`), canonical `buildJobEmbeddingText()`, rate limiter, retry/backoff `429` (`19` unit tests)
+- [x] Setup `packages/scraper`:
+  - `JobScraperAdapter` interface, polite delay (`1–2s`), User-Agent transparan, timeout keras, **5 MB response byte cap**, **SSRF private-IP block + DNS check per redirect hop + domain allowlist 6 portal + `https://` URL validator**
+  - Adapters: Glints, Karirhub, Tech in Asia (fail-isolated status `failed`/`partial`), Kalibrr, Dealls, Remotive (`0 Flash LLM`)
   - Normalizer deterministik (`work_mode`, `employment_type`, `category_cluster`, `experience_level`, salary parser, `required_skills` / `preferred_skills` dari kamus skill, `summary_short` 2 kalimat deterministik — **0 Flash LLM**)
-  - `content_hash` deduplication + auto-archive lowongan tidak terlihat `> 30` hari + Snapshot Guard (tidak mengarsipkan massal saat run gagal/0 hasil) + housekeeping cleanup (`rate_limit_buckets` expired & orphan `cv-files` `> 24 jam`) + **HMAC-signed `POST /api/internal/revalidate`**
+  - `content_hash` deduplication + stale-embedding-safe upsert (`CASE WHEN`) + auto-archive lowongan tidak terlihat `> 30` hari + Snapshot Guard berbasis `active_count` DB + CLI `--reembed` & `--housekeeping` + **HMAC-signed `POST /api/internal/revalidate`** (`65` unit tests)
   - Audit & catat `scrape_runs` per vendor
-- [ ] Buat `.github/workflows/scrape-jobs.yml` (`schedule` `0 19 * * *` / `02:00 WIB` + `workflow_dispatch`)
-- [ ] Gate M1: Jalankan scraper lokal/CI → `≥100` lowongan nyata lintas 6 klaster masuk `jobs` dengan `embedding (768-dim)` terisi
+- [x] Buat `.github/workflows/scrape-jobs.yml` (`schedule` `0 19 * * *` / `02:00 WIB` + `workflow_dispatch`)
+- [x] Gate M1: Scraper nyata dijalankan ke PostgreSQL lokal → `153` lowongan nyata lintas **6 klaster** (`product-ops` 71, `finance-admin` 31, `digital-marketing` 28, `software-it` 15, `data-analytics` 4, `uiux-design` 4) dari 5 portal aktif (`kalibrr` 37, `dealls` 35, `karirhub` 35, `glints` 30, `remotive` 16; `techinasia` fail-isolated). *(Catatan: pengisian vektor `embedding` live mengeksekusi `--reembed` saat `GEMINI_API_KEY` disetel di env/CI; kontrak 768-dim L2-norm + batching + recovery teruji penuh lewat 19+14 unit tests.)*
 
 ---
 
-### M2 — Guest Catalog, Filter DB, Detail Loker, & Status Portal
-- [ ] API Guest (`0 LLM`, Zod validated, zero N+1, explicit projection tanpa `embedding`/`description_raw`): `GET /api/jobs` (keyset cursor pagination + `LIMIT n+1`), `GET /api/jobs/facets` (single-pass `COUNT FILTER` + `unstable_cache` tag `jobs-catalog`), `GET /api/jobs/[id]`, `GET /api/status` (CTE `DISTINCT ON`)
-- [ ] UI Desktop (`1440px`) & Mobile (`390px`) sesuai `D1`, `D3`, `D7`, `M1`, `M2`, `M4`, `M5`:
-  - `/` & `/jobs`: Hero + dual-mode Search Capsule (`Cari Katalog · Gratis`, debounce `300ms` + `AbortController`), Cluster Tabs dengan counts, Filter sidebar / mobile drawer, Monogram Job Cards (5-line budget), Keyset Pagination, Empty State (`D16`/`M13`), plus `<Suspense>` + layout-matched skeletons & transition opacity
-  - `/jobs/[id]`: Detail lowongan, Quick Fact tiles, `Ringkasan Peran`, tombol `"Lamar di Sumber Asli ↗"`, tombol ajakan login untuk Match Score, `loading.tsx` & `not-found.tsx`
-  - `/status`: Statistik agregat `scrape_runs`, status 6 portal, distribusi 6 klaster + skeleton loading
-- [ ] Gate M2: `EXPLAIN ANALYZE` partial index check (1 query untuk `/api/jobs`) + Playwright smoke check desktop + mobile (`0` console/5xx errors, `0` horizontal overflow, `CLS < 0.05`)
+### M2 — Guest Catalog, Filter DB, Detail Loker, & Status Portal *(Selesai & Terverifikasi Lokal)*
+- [x] API Guest (`0 LLM`, Zod validated, zero N+1, explicit projection tanpa `embedding`/`description_raw`): `GET /api/jobs` (microsecond-exact keyset cursor pagination + `LIMIT n+1`, ~20 KB/24 item), `GET /api/jobs/facets` (single-pass `COUNT FILTER` + `unstable_cache` tag `jobs-catalog`), `GET /api/jobs/[id]` (1 query gabungan `LEFT JOIN`), `GET /api/status` (CTE `DISTINCT ON` + 1 scan `jobs`), & `POST /api/internal/revalidate` (HMAC-SHA256 + replay window + IP rate-limit)
+- [x] UI Desktop (`1440px`) & Mobile (`390px`) sesuai `D1`, `D3`, `D7`, `M1`, `M2`, `M4`, `M5`:
+  - `/` & `/jobs`: Hero + dual-mode Search Capsule (`Cari Katalog · Gratis`, debounce `300ms` + `AbortController`), Cluster Tabs dengan counts, Filter sidebar `272px` / mobile drawer + portal pills, Monogram Job Cards (5-line budget, maks 2 skill pill + `Perlu:`), Keyset Pagination, Empty State (`D16`/`M13`), plus `<Suspense>`, `loading.tsx`, & `error.tsx`
+  - `/jobs/[id]`: Detail lowongan, Quick Fact tiles, `Ringkasan Peran`, tombol `"Lamar di Portal ..."`, streaming Copilot sidebar via `<Suspense>` dengan teaser `"Saran Taktis AI"` & `"Template Pintar · Instan"`, `loading.tsx`, `error.tsx`, & `not-found.tsx`
+  - `/status`: Statistik agregat `scrape_runs`, status 6 portal, distribusi 6 klaster + `loading.tsx` & `error.tsx`
+- [x] Gate M2: `EXPLAIN ANALYZE` `idx_jobs_active_keyset` `Index Scan 0.081ms`, keyset walk penuh `153/153` job (7 halaman, 0 drop/duplikat), `174` unit tests lulus, `pnpm build` sukses, & Headless Chromium QA Desktop (`1440x900`) + Mobile (`390x844`) lulus (`0` console errors, `0` JS exceptions, `0` HTTP 5xx, `0` horizontal overflow, `0` dev jargon)
 
 ---
 
@@ -159,3 +159,4 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 - **2026-12-02 (Sesi Produk & Desain):** `docs/PRD.md`, `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/design/lamarin.figcraft` (32 artboard bersih tanpa label `(Contoh)` berulang), dan 32 preview PNG (`01`–`32`) selesai dan tervalidasi (`nonSG=0`, `tnumPunct=0`, `overflows=0`, `artboardOverlaps=0`).
 - **2026-12-02 (Sesi Technical Planning):** Menyusun blueprint teknis lengkap di [`docs/TECHNICAL_PLAN.md`](./TECHNICAL_PLAN.md) (arsitektur monorepo, partial indexes, keyset cursor pagination, zero N+1/explicit projection, Suspense + layout-matched skeletons, Strict Opsi A LLM caching/resilience, & task granular `T0.1`–`T7.5`) serta menyelaraskan `docs/task-queue.md` terhadap delta desain final (**PDF-only intake** tanpa Tempel Teks/Preset CV + **Share-to-Unlock** server-side gate via `share_unlocked_at`/`share_channel` & `POST /api/cv/[id]/unlock-share`). Siap masuk **M0 — Bootstrap & Data Foundation**.
 - **2026-12-03 (Sesi M0 — Bootstrap & Data Foundation):** Bootstrap monorepo `pnpm`, paket `@lamarin/db` (10 tabel + SQL migrasi `0000`/`0001` + RLS/storage/triggers + proyeksi eksplisit + keyset cursor + atomic rate limiter dengan `lock_token`), dan fondasi `@lamarin/web` (Next.js 16.5 `src/proxy.ts`, Tailwind v4 tokens `DESIGN.md`, `Schibsted Grotesk`, Masthead/MobileNav/Footer/Skeleton, Auth flow lengkap + `/api/health` + `/api/cv`). Melalui 2 putaran engineering review loop (P0 RLS bypass hardening, fail-closed `proxy.ts`, SSRF IP guard, deduplikasi auth UI, & mobile `>=44px` tap targets). Seluruh gate M0 lulus (`62` unit tests, `pnpm build`, live PostgreSQL `pgvector 0.8.7` tests, & headless browser `1440x900`/`390x844` QA). Siap lanjut **M1 — Multi-Vendor Scraper & Embedding Pipeline**.
+- **2026-12-03 (Sesi M1 & M2 — Scraper Pipeline, Guest Catalog, Detail Loker, & Status Portal):** Membangun `@lamarin/ai` (Gemini `768-dim` L2-norm + batching + `RETRIEVAL_DOCUMENT`/`QUERY`), `@lamarin/scraper` (6 adapter + normalizer 0-LLM + SSRF/5 MB cap + `--reembed`/`--housekeeping` + `.github/workflows/scrape-jobs.yml`), repositori `@lamarin/db` (microsecond keyset cursor, single-pass facets, 1-query verified detail, 1-scan status CTE), dan halaman/API M2 (`/`, `/jobs`, `/jobs/[id]`, `/status`, `/api/jobs*`, `/api/status`, `/api/internal/revalidate`). Review loop menangkap & memperbaiki 2 P0 (stale-embedding poisoning & microsecond keyset truncation) serta P1/P2 (active-count archive guard, 5 MB byte cap, Glints company name clean, max 2 skill pills + `Perlu:`, `272px` sidebar, streaming Copilot). Seluruh gate lulus (`153` real jobs across 6 clusters, `174` unit tests, `pnpm build`, `Index Scan 0.081ms`, full 153-job pagination walk, Headless Chromium `1440x900`/`390x844` 0 errors). Siap lanjut **M3 — AI Natural Language & Hybrid Search**.

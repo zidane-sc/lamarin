@@ -37,6 +37,25 @@ export {
   TRACKER_BOARD_COLUMNS,
 } from "./projections/index";
 export {
+  type ActiveUnlockedCvRef,
+  type CatalogFacetsDto,
+  type CatalogSortOption,
+  DEFAULT_CATALOG_PAGE_SIZE,
+  escapeLikePattern,
+  getActiveCvRefForUser,
+  getCatalogFacets,
+  getJobDetailById,
+  isValidUuid,
+  type JobCardDto,
+  type JobDetailDto,
+  type JobDetailUserContext,
+  type JobMatchSummaryDto,
+  type ListActiveJobsInput,
+  type ListActiveJobsResult,
+  listActiveJobs,
+  MAX_CATALOG_PAGE_SIZE,
+} from "./repositories/jobs";
+export {
   getUserProfileAuth,
   getUserProfileRole,
   type UserProfileAuthRecord,
@@ -50,6 +69,14 @@ export {
   consumeRateLimitBucket,
   releaseInFlightLock,
 } from "./repositories/rate-limit";
+export {
+  CANONICAL_PORTALS,
+  type ClusterDistributionDto,
+  getPortalStatusSummary,
+  type PortalHealthDto,
+  type PortalStatusSummaryDto,
+  type ScrapeRunSummaryDto,
+} from "./repositories/status";
 export {
   type AiActionType,
   type AiUsageLog,
