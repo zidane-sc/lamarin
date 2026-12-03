@@ -26,6 +26,7 @@ import { aiSearchRequestSchema, mergeNlFiltersWithOverrides } from "@/lib/search
 import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const DEFAULT_AI_SEARCH_LIMIT = 24;
 const BURST_RATE_LIMIT = 6;

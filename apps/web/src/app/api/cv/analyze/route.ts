@@ -27,6 +27,7 @@ import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const CV_REVIEW_DAILY_LIMIT = 10 as const;
 const CV_REVIEW_WINDOW_SECONDS = 86_400 as const;

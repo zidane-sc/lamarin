@@ -1,0 +1,140 @@
+# Panduan Deploy Produksi — LamarIn
+
+Panduan langkah demi langkah untuk menayangkan **LamarIn** ke produksi (**Supabase + GitHub Actions + Vercel**) sesuai arsitektur *Rp0 Free-Tier* pada [`docs/PRD.md`](./PRD.md) dan [`docs/TECHNICAL_PLAN.md`](./TECHNICAL_PLAN.md).
+
+---
+
+## 1. Push Repository ke GitHub
+
+Pastikan remote GitHub sudah terhubung (rekomendasi **Public repo** agar GitHub Actions cron harian mendapat menit eksekusi gratis tanpa batas, atau **Private repo** dengan kuota 2.000 menit/bulan):
+
+```bash
+cd /data/work/self-project/lamarin
+gh repo create lamarin --public --source=. --remote=origin --push
+# atau jika ingin private:
+# gh repo create lamarin --private --source=. --remote=origin --push
+```
+
+Buat **Fine-grained Personal Access Token (PAT)** di GitHub (`Settings -> Developer settings -> Personal access tokens -> Fine-grained tokens`) khusus untuk repository `lamarin` dengan izin:
+- `Actions: Read and write` *(dipakai oleh `POST /api/admin/scraper/trigger` untuk `workflow_dispatch`)*
+- `Metadata: Read-only`
+
+---
+
+## 2. Provisioning Supabase Produksi
+
+1. Buat project Supabase baru (pilih region terdekat: **Singapore / `ap-southeast-1`**).
+2. Catat kredensial berikut dari **Project Settings -> API & Database**:
+   - `NEXT_PUBLIC_SUPABASE_URL` (`https://<project-ref>.supabase.co`)
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `SUPABASE_SERVICE_ROLE_KEY` *(server-only)*
+   - `DATABASE_URL` — **Transaction Pooler** port `6543` (`?pgbouncer=true`) untuk runtime serverless Vercel
+   - `DIRECT_URL` — **Session Pooler** port `5432` (`postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`) untuk migrasi & GitHub Actions *(penting: Direct host `db.<ref>.supabase.co` di Free Tier bersifat IPv6-only sehingga runner IPv4 seperti GitHub Actions membutuhkan **Session Pooler** port `5432`)*
+3. Jalankan migrasi SQL (`0000_initial_tables.sql` & `0001_extensions_indexes_rls.sql`) ke database produksi (tanpa `--local-compat`):
+   ```bash
+   DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres" \
+     pnpm db:migrate
+   ```
+   > **Catatan Storage Policy:** Migrasi otomatis membuat bucket privat `cv-files` (`public = false`, batas 5 MB, `application/pdf`). Jika log migrasi menampilkan `WARNING: Skipping storage.objects RLS policies` karena pembatasan kepemilikan `supabase_storage_admin`, buka **Supabase Dashboard -> Storage -> Policies** pada bucket `cv-files` dan buat policy owner berbasis `public.is_verified_user()` + folder `(storage.foldername(name))[1] = auth.uid()::text`.
+4. Konfigurasi **Authentication -> Providers & URL Configuration**:
+   - **Email Provider:** Pastikan **Confirm email = ON** (wajib untuk penegakan anti-bypass).
+   - **Google OAuth (opsional tapi disarankan untuk demo cepat):** Aktifkan Google Provider dan isi Client ID & Secret dari Google Cloud Console.
+   - **Site URL:** `https://<domain-vercel-anda>.vercel.app`
+   - **Redirect URLs:** tambahkan kedua URL berikut:
+     - `https://<domain-vercel-anda>.vercel.app/auth/confirm`
+     - `https://<domain-vercel-anda>.vercel.app/auth/callback`
+
+---
+
+## 3. Siapkan Secret Aplikasi & Gemini API Key
+
+Buat 2 secret kriptografis acak (`64-char hex`):
+
+```bash
+openssl rand -hex 32   # pakai sebagai RATE_LIMIT_SALT
+openssl rand -hex 32   # pakai sebagai REVALIDATE_WEBHOOK_SECRET
+```
+
+Siapkan juga `GEMINI_API_KEY` dari Google AI Studio (pastikan kuota `gemini-2.5-flash` & `gemini-embedding-001` aktif).
+
+---
+
+## 4. Deploy ke Vercel (`apps/web`)
+
+1. Import repository GitHub `lamarin` di **Vercel -> Add New Project**.
+2. Konfigurasi Build Settings:
+   - **Framework Preset:** `Next.js`
+   - **Root Directory:** `apps/web`
+   - **Node.js Version:** `22.x`
+3. Isi seluruh **Environment Variables** (Production & Preview):
+
+| Variabel | Scope | Keterangan |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Publik (`NEXT_PUBLIC_`) | URL project Supabase |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Publik (`NEXT_PUBLIC_`) | Anon key Supabase |
+| `NEXT_PUBLIC_APP_URL` | Publik (`NEXT_PUBLIC_`) | Origin produksi exact, mis. `https://lamarin.vercel.app` *(tanpa trailing slash)* |
+| `DATABASE_URL` | Server-only | Connection string Transaction Pooler port `6543` (`?pgbouncer=true`) |
+| `DIRECT_URL` | Server-only | Connection string Direct port `5432` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only | Service role key Supabase |
+| `GEMINI_API_KEY` | Server-only | Google AI Studio API Key |
+| `RATE_LIMIT_SALT` | Server-only | Random 64-char hex |
+| `REVALIDATE_WEBHOOK_SECRET` | Server-only | Random 64-char hex |
+| `GITHUB_DISPATCH_TOKEN` | Server-only | GitHub fine-grained PAT (`Actions: write`) |
+| `GITHUB_REPO_OWNER` | Server-only | Username/org GitHub pemilik repo (mis. `zidane-sc`) |
+| `GITHUB_REPO_NAME` | Server-only | Nama repository (mis. `lamarin`) |
+
+4. Setelah deploy pertama selesai dan domain `.vercel.app` terbit:
+   - Pastikan `NEXT_PUBLIC_APP_URL` di Vercel bernilai persis `https://<domain-anda>.vercel.app`, lalu klik **Redeploy** (wajib karena variabel `NEXT_PUBLIC_*` di-inline saat build).
+   - Perbarui **Site URL** dan **Redirect URLs** di Supabase Auth sesuai domain `.vercel.app` final.
+
+---
+
+## 5. Konfigurasi GitHub Actions (`scrape-jobs.yml`) & Isi Data Awal
+
+Di repository GitHub (**Settings -> Secrets and variables -> Actions -> Repository secrets**), tambahkan:
+- `DIRECT_URL` *(Session Pooler port `5432` agar kompatibel dengan runner IPv4 GitHub Actions)*
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `GEMINI_API_KEY`
+- `APP_REVALIDATE_URL` = `https://<domain-anda>.vercel.app/api/internal/revalidate`
+- `REVALIDATE_WEBHOOK_SECRET` *(sama persis dengan di Vercel)*
+
+Lalu isi katalog lowongan & vektor awal ke Supabase produksi (bisa lewat CLI lokal atau langsung memicu workflow **Daily Job Scraper & Vector Indexing** di tab GitHub Actions):
+
+```bash
+DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres" \
+DATABASE_URL="$DIRECT_URL" \
+GEMINI_API_KEY="<GEMINI_API_KEY>" \
+APP_REVALIDATE_URL="https://<domain-anda>.vercel.app/api/internal/revalidate" \
+REVALIDATE_WEBHOOK_SECRET="<REVALIDATE_WEBHOOK_SECRET>" \
+  pnpm scraper:run -- --limit=30 --triggered-by=manual
+```
+
+Jika ada lowongan tanpa embedding vektor, jalankan backfill:
+
+```bash
+DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres" \
+DATABASE_URL="$DIRECT_URL" \
+GEMINI_API_KEY="<GEMINI_API_KEY>" \
+  pnpm scraper:reembed -- --limit=200
+```
+
+---
+
+## 6. Promosikan Akun Admin & Smoke Test Live
+
+1. Daftar / login ke aplikasi produksi menggunakan email admin (dan selesaikan verifikasi email / Google OAuth).
+2. Promosikan akun tersebut menjadi `admin` lewat Supabase SQL Editor:
+   ```sql
+   UPDATE public.profiles
+   SET role = 'admin', updated_at = now()
+   WHERE email = 'email-admin-anda@contoh.com';
+   ```
+3. Uji end-to-end pada URL produksi:
+   - [ ] `GET /api/health` mengembalikan `ok: true` dan `supportsIterativeScan: true`
+   - [ ] Guest: `/`, `/jobs`, `/jobs/[id]`, `/status`, `/cara-kerja`, `/partner`, `/tim`, `/feedback` tampil mulus & katalog terisi
+   - [ ] Daftar email baru → akses `/cv` ditolak ke `/verify-email` sebelum konfirmasi → klik tautan email → masuk `/cv`
+   - [ ] Upload CV PDF (dan PDF scan jika ada) → skor & review tampil → `/cv/share` Unduh PNG + Unlock → daftar 30 loker cocok & `Saran Taktis AI` terbuka
+   - [ ] `/ai-search`, Draft Cover Letter di `/jobs/[id]`, `/tracker` persist setelah reload
+   - [ ] `/admin/scraper`: tombol **Sinkronkan Sekarang** memicu GitHub Actions `workflow_dispatch`, toggle `Unggulan` memperbarui katalog, dan ekspor CSV `/feedback` bekerja
+   - [ ] Generate & scan **QR Code** URL produksi di HP (`390px`) untuk keperluan pameran `0689`, lalu centang item deploy pada `docs/task-queue.md`.

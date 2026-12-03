@@ -16,6 +16,7 @@ import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/htt
 import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const DEEP_MATCH_DAILY_LIMIT = 5 as const;
 const DEEP_MATCH_WINDOW_SECONDS = 86_400 as const;

@@ -150,7 +150,7 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 - [x] Audit performa & query: `EXPLAIN ANALYZE` 5 hot queries (`0.041 ms` keyset unfiltered / `0.093 ms` cluster, `0.100 ms` facets, `0.221 ms` status CTE, `0.380 ms` HNSW `iterative_scan`, `0.149 ms` tracker 1-query CTE), `Server-Timing` aktif, `Max CLS = 0.0000` (`< 0.05`)
 - [x] Jalankan Playwright E2E Desktop (`1440x900`) & Mobile (`390x844`) melintasi seluruh flow Guest, Unverified, Verified (termasuk Share-to-Unlock), & Admin (`40` viewport checks: `0` console errors, `0` uncaught exceptions, `0` HTTP 5xx, `0` horizontal overflow, `0` dev jargon)
 - [x] Audit keamanan (`solo-security`): `gitleaks` (`0` leak), `pnpm audit --prod --audit-level=high` (`0` vulnerability, `zod ^4.6.7`), `0` secret `NEXT_PUBLIC_*`, HTTP security headers/CSP terverifikasi, RLS PostgreSQL langsung teruji (`SET LOCAL ROLE authenticated`: blokir unverified, cross-user IDOR, akses `cv_profiles`/`rate_limit_buckets`, klien `INSERT` `ai_usage_logs`/`exhibition_feedback`, & eskalasi `profiles.role`/`email_verified_at`), CSRF `403`, rate-limit `429` & concurrent lock `409`, anti-bypass share lock `403 SHARE_LOCKED`, PDF magic bytes & XML delimiter `<untrusted_cv_document>`, & HMAC replay window `/api/internal/revalidate`
-- [ ] Deploy ke Vercel + konfigurasi env produksi + uji URL publik & QR code
+- [ ] Deploy ke Vercel + konfigurasi env produksi + uji URL publik & QR code (lihat panduan di [`docs/DEPLOYMENT.md`](./DEPLOYMENT.md))
 - [x] Finalisasi [`docs/DEV_LOG.md`](./DEV_LOG.md)
 
 ---

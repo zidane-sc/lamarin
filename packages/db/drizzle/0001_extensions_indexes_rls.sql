@@ -435,58 +435,61 @@ BEGIN
   ) THEN
     ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
   END IF;
+
+  DROP POLICY IF EXISTS "cv_files_verified_owner_select" ON storage.objects;
+  CREATE POLICY "cv_files_verified_owner_select"
+    ON storage.objects
+    FOR SELECT
+    TO authenticated
+    USING (
+      bucket_id = 'cv-files'
+      AND public.is_verified_user()
+      AND split_part(name, '/', 1) = auth.uid()::text
+      AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
+    );
+
+  DROP POLICY IF EXISTS "cv_files_verified_owner_insert" ON storage.objects;
+  CREATE POLICY "cv_files_verified_owner_insert"
+    ON storage.objects
+    FOR INSERT
+    TO authenticated
+    WITH CHECK (
+      bucket_id = 'cv-files'
+      AND public.is_verified_user()
+      AND split_part(name, '/', 1) = auth.uid()::text
+      AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
+    );
+
+  DROP POLICY IF EXISTS "cv_files_verified_owner_update" ON storage.objects;
+  CREATE POLICY "cv_files_verified_owner_update"
+    ON storage.objects
+    FOR UPDATE
+    TO authenticated
+    USING (
+      bucket_id = 'cv-files'
+      AND public.is_verified_user()
+      AND split_part(name, '/', 1) = auth.uid()::text
+      AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
+    )
+    WITH CHECK (
+      bucket_id = 'cv-files'
+      AND public.is_verified_user()
+      AND split_part(name, '/', 1) = auth.uid()::text
+      AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
+    );
+
+  DROP POLICY IF EXISTS "cv_files_verified_owner_delete" ON storage.objects;
+  CREATE POLICY "cv_files_verified_owner_delete"
+    ON storage.objects
+    FOR DELETE
+    TO authenticated
+    USING (
+      bucket_id = 'cv-files'
+      AND public.is_verified_user()
+      AND split_part(name, '/', 1) = auth.uid()::text
+      AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
+    );
+EXCEPTION
+  WHEN insufficient_privilege THEN
+    RAISE WARNING 'Skipping storage.objects RLS policies (apply via Supabase Dashboard -> Storage -> Policies if needed): %', SQLERRM;
 END $$;
-
-DROP POLICY IF EXISTS "cv_files_verified_owner_select" ON storage.objects;
-CREATE POLICY "cv_files_verified_owner_select"
-  ON storage.objects
-  FOR SELECT
-  TO authenticated
-  USING (
-    bucket_id = 'cv-files'
-    AND public.is_verified_user()
-    AND split_part(name, '/', 1) = auth.uid()::text
-    AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
-  );
-
-DROP POLICY IF EXISTS "cv_files_verified_owner_insert" ON storage.objects;
-CREATE POLICY "cv_files_verified_owner_insert"
-  ON storage.objects
-  FOR INSERT
-  TO authenticated
-  WITH CHECK (
-    bucket_id = 'cv-files'
-    AND public.is_verified_user()
-    AND split_part(name, '/', 1) = auth.uid()::text
-    AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
-  );
-
-DROP POLICY IF EXISTS "cv_files_verified_owner_update" ON storage.objects;
-CREATE POLICY "cv_files_verified_owner_update"
-  ON storage.objects
-  FOR UPDATE
-  TO authenticated
-  USING (
-    bucket_id = 'cv-files'
-    AND public.is_verified_user()
-    AND split_part(name, '/', 1) = auth.uid()::text
-    AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
-  )
-  WITH CHECK (
-    bucket_id = 'cv-files'
-    AND public.is_verified_user()
-    AND split_part(name, '/', 1) = auth.uid()::text
-    AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
-  );
-
-DROP POLICY IF EXISTS "cv_files_verified_owner_delete" ON storage.objects;
-CREATE POLICY "cv_files_verified_owner_delete"
-  ON storage.objects
-  FOR DELETE
-  TO authenticated
-  USING (
-    bucket_id = 'cv-files'
-    AND public.is_verified_user()
-    AND split_part(name, '/', 1) = auth.uid()::text
-    AND name ~ ('^' || auth.uid()::text || E'/[0-9a-f-]{36}\\.pdf$')
-  );

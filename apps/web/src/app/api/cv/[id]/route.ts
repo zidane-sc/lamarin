@@ -20,6 +20,7 @@ import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const categoryClusterEnum = z.enum([
   "software-it",
