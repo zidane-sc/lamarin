@@ -12,6 +12,8 @@ import {
   type GeminiEmbedContentParams,
   type GeminiGenerateContentParams,
   generateStructuredJson,
+  getGeminiFlashModel,
+  resolveGeminiApiKeys,
 } from "../provider/gemini";
 import { createTokenPacer, isRetryableGeminiError, withRetry } from "../provider/retry";
 
@@ -21,6 +23,8 @@ function makeUnnormalizedVector(seed: number, length = EMBEDDING_DIMENSIONS): nu
 
 describe("Gemini provider & retry resilience", () => {
   const originalApiKey = process.env.GEMINI_API_KEY;
+  const originalApiKeys = process.env.GEMINI_API_KEYS;
+  const originalFlashModel = process.env.GEMINI_FLASH_MODEL;
 
   afterEach(() => {
     vi.useRealTimers();
@@ -28,6 +32,16 @@ describe("Gemini provider & retry resilience", () => {
       delete process.env.GEMINI_API_KEY;
     } else {
       process.env.GEMINI_API_KEY = originalApiKey;
+    }
+    if (originalApiKeys === undefined) {
+      delete process.env.GEMINI_API_KEYS;
+    } else {
+      process.env.GEMINI_API_KEYS = originalApiKeys;
+    }
+    if (originalFlashModel === undefined) {
+      delete process.env.GEMINI_FLASH_MODEL;
+    } else {
+      process.env.GEMINI_FLASH_MODEL = originalFlashModel;
     }
     vi.restoreAllMocks();
   });
@@ -355,5 +369,68 @@ describe("Gemini provider & retry resilience", () => {
     const results = await Promise.all([first, second, third]);
     expect(results).toEqual(["first", "boom", "third"]);
     expect(sleepCalls.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("resolves comma-separated Gemini keys and fails over across keys on 429/403", async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_API_KEYS;
+    delete process.env.GEMINI_FLASH_MODEL;
+
+    expect(getGeminiFlashModel()).toBe("gemini-3.5-flash-lite");
+    process.env.GEMINI_FLASH_MODEL = "gemini-3-flash-preview";
+    expect(getGeminiFlashModel()).toBe("gemini-3-flash-preview");
+
+    process.env.GEMINI_API_KEY = " key-a , key-b\nkey-a ";
+    process.env.GEMINI_API_KEYS = "key-c,key-b";
+    expect(resolveGeminiApiKeys()).toEqual(["key-a", "key-b", "key-c"]);
+
+    const attemptedKeys: string[] = [];
+    const schema = z.object({ ok: z.boolean() });
+    const parsed = await generateStructuredJson({
+      contents: "Ping",
+      schema,
+      apiKey: "key-1,key-2,key-3",
+      createClient: (key) => ({
+        models: {
+          embedContent: vi.fn(),
+          generateContent: vi.fn(async () => {
+            attemptedKeys.push(key);
+            if (attemptedKeys.length === 1) {
+              throw Object.assign(new Error("429 RESOURCE_EXHAUSTED"), { status: 429 });
+            }
+            if (attemptedKeys.length === 2) {
+              throw Object.assign(new Error("403 PERMISSION_DENIED"), { status: 403 });
+            }
+            return { text: '{"ok": true}' };
+          }),
+        },
+      }),
+    });
+
+    expect(parsed).toEqual({ ok: true });
+    expect(attemptedKeys).toHaveLength(3);
+    expect(new Set(attemptedKeys).size).toBe(3);
+
+    const embedKeys: string[] = [];
+    const vectors = await embedTexts(["Software Engineer Jakarta"], {
+      taskType: "RETRIEVAL_QUERY",
+      apiKey: "emb-1,emb-2",
+      createClient: (key) => ({
+        models: {
+          embedContent: vi.fn(async () => {
+            embedKeys.push(key);
+            if (embedKeys.length === 1) {
+              throw Object.assign(new Error("503 UNAVAILABLE"), { status: 503 });
+            }
+            return { embeddings: [{ values: makeUnnormalizedVector(1) }] };
+          }),
+          generateContent: vi.fn(),
+        },
+      }),
+    });
+
+    expect(embedKeys).toHaveLength(2);
+    expect(new Set(embedKeys).size).toBe(2);
+    expect(vectorL2Norm(vectors[0] ?? [])).toBeCloseTo(1.0, 6);
   });
 });

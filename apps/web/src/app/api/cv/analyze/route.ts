@@ -254,7 +254,9 @@ export async function POST(req: Request) {
     try {
       extracted = await timing.measure("pdf.extract", () =>
         extractTextFromPdfBuffer(bytes, {
-          allowGeminiOcr: Boolean(process.env.GEMINI_API_KEY),
+          allowGeminiOcr: Boolean(
+            process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEYS?.trim(),
+          ),
         }),
       );
     } catch (err) {

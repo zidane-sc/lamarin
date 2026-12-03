@@ -11,12 +11,11 @@ import type {
 } from "@lamarin/db";
 import { z } from "zod";
 import {
-  createGeminiClient,
-  GEMINI_FLASH_MODEL,
+  executeWithGeminiClient,
   type GeminiClientLike,
   generateStructuredJson,
+  getGeminiFlashModel,
 } from "../provider/gemini";
-import { withRetry } from "../provider/retry";
 
 export const MAX_CV_ANALYSIS_CHARS = 12_000;
 
@@ -40,14 +39,19 @@ const nullableTrimmedString = z.union([z.string(), z.null(), z.undefined()]).tra
 });
 
 const stringListSchema = z
-  .union([z.array(z.string()), z.null(), z.undefined()])
+  .union([z.array(z.string()), z.string(), z.null(), z.undefined()])
   .transform((items) => {
-    if (!Array.isArray(items)) {
-      return [] as string[];
-    }
+    const rawItems =
+      typeof items === "string"
+        ? items
+            .split(/\r?\n+|(?<=[.!?])\s+(?=[A-Z0-9\u00C0-\u024F])/)
+            .map((part) => part.replace(/^[-•*\d.)\s]+/, "").trim())
+        : Array.isArray(items)
+          ? items
+          : [];
     const seen = new Set<string>();
     const cleaned: string[] = [];
-    for (const item of items) {
+    for (const item of rawItems) {
       const trimmed = item.trim();
       if (!trimmed) {
         continue;
@@ -397,7 +401,7 @@ Ketentuan output JSON:
    - "preferred_city": string|null
 3. Field "review":
    - "overall_score": integer 0..100
-   - "general_review": array berisi 2-3 kalimat ringkas Bahasa Indonesia tentang kekuatan utama dan hal paling krusial untuk ditingkatkan
+   - "general_review": WAJIB array string (bukan string tunggal), mis. ["Kalimat 1...", "Kalimat 2..."], berisi 2-3 kalimat ringkas Bahasa Indonesia tentang kekuatan utama dan hal paling krusial untuk ditingkatkan
    - "sections":
      - "profile_contact": { "score": 0..100, "positives": string[], "improvements": string[] }
      - "work_experience": { "score": 0..100, "positives": string[], "improvements": string[] }
@@ -762,10 +766,9 @@ export async function extractPdfTextViaGeminiOcr(
     return "";
   }
 
-  const resolvedClient = client ?? createGeminiClient();
-  const response = await withRetry(() =>
+  const response = await executeWithGeminiClient({ client }, (resolvedClient) =>
     resolvedClient.models.generateContent({
-      model: GEMINI_FLASH_MODEL,
+      model: getGeminiFlashModel(),
       contents: [
         {
           role: "user",
@@ -828,7 +831,7 @@ async function runSingleCvAnalysisAttempt(
     contents: prompts.userPrompt,
     systemInstruction: prompts.systemInstruction,
     schema: geminiCvAnalysisSchema,
-    model: GEMINI_FLASH_MODEL,
+    model: getGeminiFlashModel(),
     temperature: 0.1,
     maxOutputTokens: 2500,
     apiKey: input.apiKey,

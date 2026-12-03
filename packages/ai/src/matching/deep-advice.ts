@@ -1,9 +1,9 @@
 import type { CvParsedProfile, DeepMatchAdvice, EmploymentType, WorkMode } from "@lamarin/db";
 import { z } from "zod";
 import {
-  GEMINI_FLASH_MODEL,
   type GeminiClientLike,
   generateStructuredJson,
+  getGeminiFlashModel,
 } from "../provider/gemini";
 
 export interface DeepMatchAdviceJobInput {
@@ -38,11 +38,24 @@ export interface GenerateDeepMatchAdviceInput {
   allowFallback?: boolean;
 }
 
+const adviceStringListSchema = z
+  .union([z.array(z.string()), z.string()])
+  .transform((value) => {
+    const rawItems =
+      typeof value === "string"
+        ? value
+            .split(/\r?\n+|(?<=[.!?])\s+(?=[A-Z0-9\u00C0-\u024F])/)
+            .map((part) => part.replace(/^[-•*\d.)\s]+/, "").trim())
+        : value;
+    return rawItems.map((item) => item.trim()).filter((item) => item.length > 0);
+  })
+  .pipe(z.array(z.string().min(1)).min(1).max(5));
+
 const deepMatchAdviceSchema = z.object({
-  why_fit: z.array(z.string().trim().min(1)).min(1).max(5),
+  why_fit: adviceStringListSchema,
   biggest_gap: z.string().trim().min(1),
-  cv_highlights: z.array(z.string().trim().min(1)).min(1).max(5),
-  interview_questions: z.array(z.string().trim().min(1)).min(1).max(5),
+  cv_highlights: adviceStringListSchema,
+  interview_questions: adviceStringListSchema,
 });
 
 const DEEP_ADVICE_SYSTEM_INSTRUCTION = `Kamu adalah penasihat karier yang menyusun saran taktis spesifik antara profil kandidat anonim dan satu lowongan kerja.
@@ -178,10 +191,10 @@ ${jobListingBlock}
 </job_listing>
 
 Kembalikan satu objek JSON valid:
-- "why_fit": array 2-3 alasan spesifik kecocokan kandidat dengan posisi ini
-- "biggest_gap": 1 kalimat jelas tentang celah paling besar yang perlu diantisipasi
-- "cv_highlights": array 2-3 saran bagian atau poin CV yang paling layak ditonjolkan/disesuaikan sebelum melamar
-- "interview_questions": array 2-3 contoh pertanyaan wawancara yang kemungkinan besar ditanyakan untuk posisi ini`;
+- "why_fit": WAJIB array JSON ["...", "..."] berisi 2-3 alasan spesifik kecocokan kandidat dengan posisi ini
+- "biggest_gap": 1 kalimat string jelas tentang celah paling besar yang perlu diantisipasi
+- "cv_highlights": WAJIB array JSON ["...", "..."] berisi 2-3 saran bagian atau poin CV yang paling layak ditonjolkan/disesuaikan sebelum melamar
+- "interview_questions": WAJIB array JSON ["...", "..."] berisi 2-3 contoh pertanyaan wawancara yang kemungkinan besar ditanyakan untuk posisi ini`;
 
   return {
     systemInstruction: DEEP_ADVICE_SYSTEM_INSTRUCTION,
@@ -284,7 +297,7 @@ async function runSingleDeepAdviceAttempt(
     contents: prompts.userPrompt,
     systemInstruction: prompts.systemInstruction,
     schema: deepMatchAdviceSchema,
-    model: GEMINI_FLASH_MODEL,
+    model: getGeminiFlashModel(),
     temperature: 0.25,
     maxOutputTokens: 1200,
     apiKey: input.apiKey,

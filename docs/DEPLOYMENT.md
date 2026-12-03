@@ -59,7 +59,7 @@ openssl rand -hex 32   # pakai sebagai RATE_LIMIT_SALT
 openssl rand -hex 32   # pakai sebagai REVALIDATE_WEBHOOK_SECRET
 ```
 
-Siapkan juga `GEMINI_API_KEY` dari Google AI Studio (pastikan kuota `gemini-2.5-flash` & `gemini-embedding-001` aktif).
+Siapkan juga `GEMINI_API_KEY` (mendukung 1 key atau beberapa key dipisahkan koma untuk rotasi/failover otomatis; pastikan model `gemini-3.5-flash-lite` & `gemini-embedding-001` aktif, atau set `GEMINI_FLASH_MODEL` opsional).
 
 ---
 

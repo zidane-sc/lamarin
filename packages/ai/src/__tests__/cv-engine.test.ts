@@ -19,7 +19,7 @@ import {
   UnreadablePdfError,
   validatePdfMagicBytes,
 } from "../cv/pdf-extract";
-import type { GeminiClientLike } from "../provider/gemini";
+import { GEMINI_FLASH_MODEL, type GeminiClientLike } from "../provider/gemini";
 
 function buildMultiPagePdfBuffer(pageCount: number, linesPerPage: readonly string[]): Uint8Array {
   const safePages = Math.max(1, Math.trunc(pageCount));
@@ -222,7 +222,7 @@ describe("PDF validation, hashing, sanitization, and extraction", () => {
       models: {
         embedContent: vi.fn(),
         generateContent: vi.fn(async (params) => {
-          expect(params.model).toBe("gemini-2.5-flash");
+          expect(params.model).toBe(GEMINI_FLASH_MODEL);
           return {
             text: "  Rina Kusuma\nUI/UX Designer di Jakarta\nBerpengalaman merancang mobile app dan design system di Figma selama 2 tahun.  ",
           };
@@ -498,12 +498,12 @@ Pengalaman: Data Analyst Intern - Mengolah data SQL, Python, dan Tableau sehingg
     expect(deriveReadinessLabel(59)).toBe("Butuh Perbaikan");
   });
 
-  it("calls Gemini 2.5 Flash via client structured JSON when generateFn is omitted", async () => {
+  it("calls Gemini Flash via client structured JSON when generateFn is omitted", async () => {
     const mockClient: GeminiClientLike = {
       models: {
         embedContent: vi.fn(),
         generateContent: vi.fn(async (params) => {
-          expect(params.model).toBe("gemini-2.5-flash");
+          expect(params.model).toBe(GEMINI_FLASH_MODEL);
           return {
             text: JSON.stringify({
               resolved_target_role: "Frontend Engineer",
@@ -527,7 +527,8 @@ Pengalaman: Data Analyst Intern - Mengolah data SQL, Python, dan Tableau sehingg
               },
               review: {
                 overall_score: 82,
-                general_review: ["CV siap dikirim untuk posisi Frontend Engineer tingkat junior."],
+                general_review:
+                  "CV siap dikirim untuk posisi Frontend Engineer tingkat junior. Tambahkan tautan portofolio agar lebih meyakinkan.",
                 sections: {
                   profile_contact: {
                     score: 80,
@@ -563,5 +564,6 @@ Pengalaman: Data Analyst Intern - Mengolah data SQL, Python, dan Tableau sehingg
     expect(result.usedFallback).toBe(false);
     expect(result.targetRoleSource).toBe("user");
     expect(result.review.readiness_label).toBe("Siap Melamar");
+    expect(result.review.general_review).toHaveLength(2);
   });
 });

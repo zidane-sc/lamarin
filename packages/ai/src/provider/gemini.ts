@@ -2,17 +2,52 @@ import { type ContentListUnion, type ContentUnion, GoogleGenAI } from "@google/g
 import { EMBEDDING_DIMENSIONS } from "@lamarin/db";
 import type { z } from "zod";
 import { InvalidEmbeddingVectorError, normalizeEmbeddingVector } from "../embedding/normalize";
-import { type TokenPacer, withRetry } from "./retry";
+import { isRetryableGeminiError, type TokenPacer, withRetry } from "./retry";
 
 export type EmbeddingTaskType = "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY";
 
 export const GEMINI_EMBEDDING_MODEL = "gemini-embedding-001" as const;
-export const GEMINI_FLASH_MODEL = "gemini-2.5-flash" as const;
+export const GEMINI_FLASH_MODEL = "gemini-3.5-flash-lite" as const;
 
 const DEFAULT_EMBED_BATCH_SIZE = 32;
 const MAX_EMBED_BATCH_SIZE = 50;
 const DEFAULT_EMBED_TIMEOUT_MS = 20_000;
 const DEFAULT_GENERATE_TIMEOUT_MS = 25_000;
+
+let keyPoolCursor = 0;
+
+export function getGeminiFlashModel(): string {
+  const configured = process.env.GEMINI_FLASH_MODEL?.trim();
+  return configured && configured.length > 0 ? configured : GEMINI_FLASH_MODEL;
+}
+
+export function resolveGeminiApiKeys(apiKey?: string): string[] {
+  const rawSource =
+    apiKey !== undefined
+      ? apiKey
+      : [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEYS]
+          .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+          .join(",");
+
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const part of rawSource.split(/[,\r\n]+/)) {
+    const trimmed = part.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    keys.push(trimmed);
+  }
+
+  if (keys.length === 0) {
+    throw new Error(
+      "Missing GEMINI_API_KEY: pass an explicit apiKey or set process.env.GEMINI_API_KEY.",
+    );
+  }
+
+  return keys;
+}
 
 export interface GeminiEmbedContentParams {
   model: string;
@@ -65,6 +100,7 @@ export interface EmbedTextsOptions {
   batchSize?: number;
   timeoutMs?: number;
   client?: GeminiClientLike;
+  createClient?: (apiKey: string) => GeminiClientLike;
   maxRetries?: number;
   pacer?: TokenPacer;
 }
@@ -74,6 +110,7 @@ export interface EmbedSingleTextOptions {
   apiKey?: string;
   timeoutMs?: number;
   client?: GeminiClientLike;
+  createClient?: (apiKey: string) => GeminiClientLike;
   maxRetries?: number;
   pacer?: TokenPacer;
 }
@@ -88,17 +125,94 @@ export interface GenerateStructuredJsonOptions<T> {
   timeoutMs?: number;
   apiKey?: string;
   client?: GeminiClientLike;
+  createClient?: (apiKey: string) => GeminiClientLike;
   maxRetries?: number;
 }
 
-export function createGeminiClient(apiKey?: string): GoogleGenAI {
-  const resolvedKey = (apiKey ?? process.env.GEMINI_API_KEY)?.trim();
-  if (!resolvedKey) {
-    throw new Error(
-      "Missing GEMINI_API_KEY: pass an explicit apiKey or set process.env.GEMINI_API_KEY.",
-    );
+export interface GeminiExecutionOptions {
+  client?: GeminiClientLike;
+  apiKey?: string;
+  createClient?: (apiKey: string) => GeminiClientLike;
+  maxRetries?: number;
+}
+
+function isKeyFailoverError(err: unknown): boolean {
+  if (isRetryableGeminiError(err)) {
+    return true;
   }
-  return new GoogleGenAI({ apiKey: resolvedKey });
+  if (err && typeof err === "object") {
+    const status =
+      ("status" in err ? err.status : undefined) ??
+      ("statusCode" in err ? err.statusCode : undefined);
+    if (status === 401 || status === 403) {
+      return true;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return /\b(401|403|PERMISSION_DENIED|UNAUTHENTICATED|API_KEY_INVALID|API key not valid|quota)\b/i.test(
+    message,
+  );
+}
+
+export function createGeminiClient(apiKey?: string): GoogleGenAI {
+  const keys = resolveGeminiApiKeys(apiKey);
+  const firstKey = keys[0];
+  if (keys.length <= 1 || !firstKey) {
+    return new GoogleGenAI({ apiKey: firstKey });
+  }
+  const index = keyPoolCursor % keys.length;
+  keyPoolCursor = (keyPoolCursor + 1) % keys.length;
+  return new GoogleGenAI({ apiKey: keys[index] });
+}
+
+export async function executeWithGeminiClient<T>(
+  options: GeminiExecutionOptions,
+  operation: (client: GeminiClientLike) => Promise<T>,
+): Promise<T> {
+  const explicitClient = options.client;
+  if (explicitClient) {
+    return withRetry(() => operation(explicitClient), { maxRetries: options.maxRetries });
+  }
+
+  const keys = resolveGeminiApiKeys(options.apiKey);
+  const clientFactory = options.createClient ?? ((key: string) => new GoogleGenAI({ apiKey: key }));
+
+  if (keys.length === 1) {
+    const onlyKey = keys[0];
+    if (!onlyKey) {
+      throw new Error(
+        "Missing GEMINI_API_KEY: pass an explicit apiKey or set process.env.GEMINI_API_KEY.",
+      );
+    }
+    const singleClient = clientFactory(onlyKey);
+    return withRetry(() => operation(singleClient), { maxRetries: options.maxRetries });
+  }
+
+  const startIdx = keyPoolCursor % keys.length;
+  keyPoolCursor = (keyPoolCursor + 1) % keys.length;
+
+  let lastError: unknown;
+  for (let offset = 0; offset < keys.length; offset += 1) {
+    const key = keys[(startIdx + offset) % keys.length];
+    if (!key) {
+      continue;
+    }
+    const isLastKey = offset === keys.length - 1;
+    const client = clientFactory(key);
+    try {
+      return await withRetry(() => operation(client), {
+        maxRetries: isLastKey ? options.maxRetries : 0,
+      });
+    } catch (err) {
+      lastError = err;
+      if (!isLastKey && isKeyFailoverError(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError;
 }
 
 function stripJsonCodeFence(rawText: string): string {
@@ -155,7 +269,6 @@ export async function embedTexts(
 
   const cleanedTexts = nonEmptyTexts;
 
-  const client = options.client ?? createGeminiClient(options.apiKey);
   const rawBatchSize = options.batchSize ?? DEFAULT_EMBED_BATCH_SIZE;
   const batchSize = Number.isFinite(rawBatchSize)
     ? Math.max(1, Math.min(MAX_EMBED_BATCH_SIZE, Math.trunc(rawBatchSize)))
@@ -166,8 +279,14 @@ export async function embedTexts(
   for (let offset = 0; offset < cleanedTexts.length; offset += batchSize) {
     const chunk = cleanedTexts.slice(offset, offset + batchSize);
     const runChunk = () =>
-      withRetry(
-        () =>
+      executeWithGeminiClient(
+        {
+          client: options.client,
+          apiKey: options.apiKey,
+          createClient: options.createClient,
+          maxRetries: options.maxRetries,
+        },
+        (client) =>
           client.models.embedContent({
             model: GEMINI_EMBEDDING_MODEL,
             contents: chunk,
@@ -179,7 +298,6 @@ export async function embedTexts(
               },
             },
           }),
-        { maxRetries: options.maxRetries },
       );
 
     const response = options.pacer ? await options.pacer.schedule(runChunk) : await runChunk();
@@ -208,6 +326,7 @@ export async function embedSingleText(
     apiKey: options.apiKey,
     timeoutMs: options.timeoutMs,
     client: options.client,
+    createClient: options.createClient,
     maxRetries: options.maxRetries,
     pacer: options.pacer,
     batchSize: 1,
@@ -225,8 +344,7 @@ export async function generateStructuredJson<T>(
   options: GenerateStructuredJsonOptions<T>,
 ): Promise<T> {
   const validatedContents = assertValidGenerateContents(options.contents);
-  const client = options.client ?? createGeminiClient(options.apiKey);
-  const model = options.model ?? GEMINI_FLASH_MODEL;
+  const model = options.model ?? getGeminiFlashModel();
   const timeoutMs = options.timeoutMs ?? DEFAULT_GENERATE_TIMEOUT_MS;
 
   const config: GeminiGenerateContentConfig = {
@@ -246,14 +364,19 @@ export async function generateStructuredJson<T>(
     config.maxOutputTokens = options.maxOutputTokens;
   }
 
-  const response = await withRetry(
-    () =>
+  const response = await executeWithGeminiClient(
+    {
+      client: options.client,
+      apiKey: options.apiKey,
+      createClient: options.createClient,
+      maxRetries: options.maxRetries,
+    },
+    (client) =>
       client.models.generateContent({
         model,
         contents: validatedContents,
         config,
       }),
-    { maxRetries: options.maxRetries },
   );
 
   const rawText = response.text;
