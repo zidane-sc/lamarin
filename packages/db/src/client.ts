@@ -17,9 +17,12 @@ export interface DbHealthResult {
 
 type DbClientCache = {
   poolerSql?: Sql;
+  poolerTxSql?: Sql;
   poolerDb?: Database;
   directSql?: Sql;
+  directTxSql?: Sql;
   directDb?: Database;
+  txMutexTail?: Promise<void>;
 };
 
 const globalForDb = globalThis as typeof globalThis & {
@@ -75,6 +78,9 @@ export function getPgClient(mode: "pooler" | "direct" = "pooler"): Sql {
         maxPipeline: isPooler ? 0 : undefined,
         statementTimeoutMs: isPooler ? undefined : STATEMENT_TIMEOUT_MS,
       });
+      if (isPooler) {
+        attachSafePoolerBegin(cache.directSql, url, "directTxSql");
+      }
     }
     return cache.directSql;
   }
@@ -90,6 +96,7 @@ export function getPgClient(mode: "pooler" | "direct" = "pooler"): Sql {
       prepare: false,
       maxPipeline: 0,
     });
+    attachSafePoolerBegin(cache.poolerSql, url, "poolerTxSql");
   }
   return cache.poolerSql;
 }
@@ -192,10 +199,18 @@ export async function closeDbClients(): Promise<void> {
     cache.poolerSql = undefined;
     cache.poolerDb = undefined;
   }
+  if (cache.poolerTxSql) {
+    tasks.push(cache.poolerTxSql.end({ timeout: 5 }));
+    cache.poolerTxSql = undefined;
+  }
   if (cache.directSql) {
     tasks.push(cache.directSql.end({ timeout: 5 }));
     cache.directSql = undefined;
     cache.directDb = undefined;
+  }
+  if (cache.directTxSql) {
+    tasks.push(cache.directTxSql.end({ timeout: 5 }));
+    cache.directTxSql = undefined;
   }
   await Promise.all(tasks);
 }

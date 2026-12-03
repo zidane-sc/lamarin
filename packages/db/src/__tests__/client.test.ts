@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 const postgresCalls = vi.hoisted(
   () => [] as Array<{ url: string; options: Record<string, unknown> }>,
@@ -6,9 +6,12 @@ const postgresCalls = vi.hoisted(
 
 vi.mock("postgres", () => {
   const factory = vi.fn((url: string, options: Record<string, unknown>) => {
-    postgresCalls.push({ url, options });
+    const beginMock = vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => cb(async () => []));
+    const endMock = vi.fn(async () => undefined);
+    postgresCalls.push({ url, options, beginMock, endMock });
     return Object.assign(async () => [], {
-      end: vi.fn(async () => undefined),
+      begin: beginMock,
+      end: endMock,
     });
   });
   return { default: factory };
@@ -110,6 +113,43 @@ describe("db client configuration", () => {
         process.env.VERCEL = originalVercel;
       }
     }
+  });
+
+  it("delegates pooler.begin lazily to a serialized max=1 transaction client and closes both", async () => {
+    process.env.DATABASE_URL =
+      "postgresql://postgres:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true";
+
+    const pooler = getPgClient("pooler");
+    expect(postgresCalls).toHaveLength(1);
+
+    const events: string[] = [];
+    const tx1 = pooler.begin(async () => {
+      events.push("start-1");
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      events.push("end-1");
+      return "first";
+    });
+    const tx2 = pooler.begin(async () => {
+      events.push("start-2");
+      events.push("end-2");
+      return "second";
+    });
+
+    expect(await Promise.all([tx1, tx2])).toEqual(["first", "second"]);
+    expect(events).toEqual(["start-1", "end-1", "start-2", "end-2"]);
+    expect(postgresCalls).toHaveLength(2);
+    expect(postgresCalls[1]?.options).toMatchObject({
+      prepare: false,
+      max: 1,
+    });
+    expect(postgresCalls[1]?.options).not.toHaveProperty("max_pipeline");
+    expect(postgresCalls[1]?.beginMock).toHaveBeenCalledTimes(2);
+
+    await closeDbClients();
+    expect(postgresCalls[0]?.endMock).toHaveBeenCalledTimes(1);
+    expect(postgresCalls[1]?.endMock).toHaveBeenCalledTimes(1);
   });
 
   it("detects pgvector iterative scan support for >= 0.8.0", () => {
