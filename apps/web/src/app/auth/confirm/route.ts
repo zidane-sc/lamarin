@@ -19,29 +19,55 @@ export async function GET(request: NextRequest) {
 
   const searchParams = request.nextUrl.searchParams;
   const tokenHash = searchParams.get("token_hash")?.trim();
+  const code = searchParams.get("code")?.trim();
   const rawType = searchParams.get("type");
   const nextParam = searchParams.get("next");
 
-  const otpType = ALLOWED_OTP_TYPES.find((candidate) => candidate === rawType);
-  if (!tokenHash || !otpType || !hasSupabasePublicEnv()) {
+  if (!hasSupabasePublicEnv()) {
     return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
   }
 
-  try {
-    const supabase = await createServerSupabaseClient();
-    const { error } = await supabase.auth.verifyOtp({
-      token_hash: tokenHash,
-      type: otpType,
-    });
-
-    if (error) {
+  if (tokenHash) {
+    const otpType = ALLOWED_OTP_TYPES.find((candidate) => candidate === rawType);
+    if (!otpType) {
       return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
     }
 
-    const fallbackPath = otpType === "recovery" ? "/reset-password" : "/cv";
-    const destination = safeRedirectPath(nextParam, fallbackPath);
-    return NextResponse.redirect(new URL(destination, appOrigin));
-  } catch {
-    return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+    try {
+      const supabase = await createServerSupabaseClient();
+      const { error } = await supabase.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: otpType,
+      });
+
+      if (error) {
+        return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+      }
+
+      const fallbackPath = otpType === "recovery" ? "/reset-password" : "/cv";
+      const destination = safeRedirectPath(nextParam, fallbackPath);
+      return NextResponse.redirect(new URL(destination, appOrigin));
+    } catch {
+      return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+    }
   }
+
+  if (code) {
+    try {
+      const supabase = await createServerSupabaseClient();
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+
+      if (error) {
+        return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+      }
+
+      const fallbackPath = rawType === "recovery" ? "/reset-password" : "/cv";
+      const destination = safeRedirectPath(nextParam, fallbackPath);
+      return NextResponse.redirect(new URL(destination, appOrigin));
+    } catch {
+      return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+    }
+  }
+
+  return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
 }

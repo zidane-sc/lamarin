@@ -36,13 +36,17 @@ Buat **Fine-grained Personal Access Token (PAT)** di GitHub (`Settings -> Develo
      pnpm db:migrate
    ```
    > **Catatan Storage Policy:** Migrasi otomatis membuat bucket privat `cv-files` (`public = false`, batas 5 MB, `application/pdf`). Jika log migrasi menampilkan `WARNING: Skipping storage.objects RLS policies` karena pembatasan kepemilikan `supabase_storage_admin`, buka **Supabase Dashboard -> Storage -> Policies** pada bucket `cv-files` dan buat policy owner berbasis `public.is_verified_user()` + folder `(storage.foldername(name))[1] = auth.uid()::text`.
-4. Konfigurasi **Authentication -> Providers & URL Configuration**:
+4. Konfigurasi **Authentication -> Providers, URL Configuration, & Email Templates**:
    - **Email Provider:** Pastikan **Confirm email = ON** (wajib untuk penegakan anti-bypass).
    - **Google OAuth (opsional tapi disarankan untuk demo cepat):** Aktifkan Google Provider dan isi Client ID & Secret dari Google Cloud Console.
    - **Site URL:** `https://<domain-vercel-anda>.vercel.app`
    - **Redirect URLs:** tambahkan kedua URL berikut:
      - `https://<domain-vercel-anda>.vercel.app/auth/confirm`
      - `https://<domain-vercel-anda>.vercel.app/auth/callback`
+   - **Email Templates (disarankan untuk verifikasi lintas perangkat):**
+     - **Confirm signup:** ubah tautan tombol verifikasi ke `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=signup&next=/cv`
+     - **Reset password:** ubah tautan tombol reset kata sandi ke `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password`
+     - *(Memakai `{{ .TokenHash }}` memastikan tautan email tetap bisa dibuka dari perangkat berbeda seperti HP pengunjung pameran tanpa cookie PKCE browser asal; rute `/auth/confirm` juga tetap mendukung fallback `?code=` dari template bawaan `{{ .ConfirmationURL }}` untuk browser yang sama.)*
 
 ---
 
