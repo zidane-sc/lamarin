@@ -63,13 +63,15 @@ describe("db client configuration", () => {
         statement_timeout: 8000,
       },
     });
+    expect(postgresCalls[0]?.options).not.toHaveProperty("max_pipeline");
     expect(postgresCalls[1]?.options).toMatchObject({
       prepare: false,
+      max_pipeline: 0,
     });
     expect(postgresCalls[1]?.options).not.toHaveProperty("connection");
   });
 
-  it("omits startup statement_timeout when direct falls back to a PgBouncer pooler URL", () => {
+  it("omits startup statement_timeout and disables pipelining when direct falls back to a PgBouncer pooler URL", () => {
     delete process.env.DIRECT_URL;
     process.env.DATABASE_URL =
       "postgresql://postgres:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true";
@@ -80,8 +82,34 @@ describe("db client configuration", () => {
     expect(postgresCalls[0]?.options).toMatchObject({
       prepare: false,
       max: 5,
+      max_pipeline: 0,
     });
     expect(postgresCalls[0]?.options).not.toHaveProperty("connection");
+  });
+
+  it("uses max=3 and max_pipeline=0 on pooler in Vercel/production Fluid Compute mode", async () => {
+    const originalVercel = process.env.VERCEL;
+    process.env.VERCEL = "1";
+    process.env.DATABASE_URL =
+      "postgresql://postgres:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true";
+
+    try {
+      await closeDbClients();
+      postgresCalls.length = 0;
+      getPgClient("pooler");
+      expect(postgresCalls).toHaveLength(1);
+      expect(postgresCalls[0]?.options).toMatchObject({
+        prepare: false,
+        max: 3,
+        max_pipeline: 0,
+      });
+    } finally {
+      if (originalVercel === undefined) {
+        delete process.env.VERCEL;
+      } else {
+        process.env.VERCEL = originalVercel;
+      }
+    }
   });
 
   it("detects pgvector iterative scan support for >= 0.8.0", () => {

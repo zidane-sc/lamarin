@@ -36,6 +36,7 @@ function getCache(): DbClientCache {
 interface CreatePgClientOptions {
   max: number;
   prepare: boolean;
+  maxPipeline?: number;
   statementTimeoutMs?: number;
 }
 
@@ -43,6 +44,7 @@ function createPgClient(url: string, options: CreatePgClientOptions): Sql {
   return postgres(url, {
     prepare: options.prepare,
     max: options.max,
+    ...(options.maxPipeline !== undefined ? { max_pipeline: options.maxPipeline } : {}),
     idle_timeout: 20,
     connect_timeout: 10,
     onnotice: () => {},
@@ -68,6 +70,9 @@ export function getPgClient(mode: "pooler" | "direct" = "pooler"): Sql {
       cache.directSql = createPgClient(url, {
         max: 5,
         prepare: !isPooler,
+        // PgBouncer/Supavisor transaction mode deadlocks when extended-query Parse+Describe+Flush
+        // is pipelined behind another query's Sync on the same TCP connection.
+        maxPipeline: isPooler ? 0 : undefined,
         statementTimeoutMs: isPooler ? undefined : STATEMENT_TIMEOUT_MS,
       });
     }
@@ -81,8 +86,9 @@ export function getPgClient(mode: "pooler" | "direct" = "pooler"): Sql {
     }
     const isProdOrServerless = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
     cache.poolerSql = createPgClient(url, {
-      max: isProdOrServerless ? 1 : 5,
+      max: isProdOrServerless ? 3 : 5,
       prepare: false,
+      maxPipeline: 0,
     });
   }
   return cache.poolerSql;
