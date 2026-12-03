@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 const postgresCalls = vi.hoisted(
-  () => [] as Array<{ url: string; options: Record<string, unknown> }>,
+  () =>
+    [] as Array<{ url: string; options: Record<string, unknown>; beginMock: Mock; endMock: Mock }>,
 );
 
 vi.mock("postgres", () => {
