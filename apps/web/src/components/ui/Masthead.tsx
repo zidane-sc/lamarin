@@ -18,6 +18,7 @@ export interface MastheadProps {
 export function Masthead({ session }: MastheadProps) {
   const pathname = usePathname();
   const displayName = session ? getDisplayName(session) : "";
+  const isAdminRoute = pathname.startsWith("/admin");
 
   return (
     <header className="sticky top-0 z-40 h-16 w-full border-b border-[#E5E7EB] bg-[#FFFFFF]">
@@ -81,7 +82,11 @@ export function Masthead({ session }: MastheadProps) {
               {session.role === "admin" ? (
                 <Link
                   href="/admin/scraper"
-                  className={buttonVariants({ variant: "soft", size: "sm" })}
+                  aria-current={isAdminRoute ? "page" : undefined}
+                  className={buttonVariants({
+                    variant: isAdminRoute ? "primary" : "soft",
+                    size: "sm",
+                  })}
                 >
                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Admin</span>

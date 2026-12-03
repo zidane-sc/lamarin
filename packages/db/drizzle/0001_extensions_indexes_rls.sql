@@ -59,15 +59,21 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_quota_lookup
 CREATE INDEX IF NOT EXISTS idx_saved_apps_user_board
   ON public.saved_applications (user_id, status, updated_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_saved_apps_user_updated_id
+  ON public.saved_applications (user_id, updated_at DESC, id DESC);
+
 CREATE INDEX IF NOT EXISTS idx_cover_letters_user_created
   ON public.cover_letters (user_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_cover_letters_user_job
   ON public.cover_letters (user_id, job_id, created_at DESC);
 
--- 1h. Scrape runs & rate limit buckets housekeeping indexes
+-- 1h. Scrape runs, feedback & rate limit buckets housekeeping indexes
 CREATE INDEX IF NOT EXISTS idx_scrape_runs_portal_latest
   ON public.scrape_runs (source_portal, started_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_exhibition_feedback_created
+  ON public.exhibition_feedback (created_at DESC, id DESC);
 
 CREATE INDEX IF NOT EXISTS idx_rate_limit_buckets_expires_at
   ON public.rate_limit_buckets (expires_at);

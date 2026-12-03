@@ -30,7 +30,7 @@ export default async function RootLayout({
     <html lang="id" className={schibstedGrotesk.variable}>
       <body className="bg-[#F5F7FA] text-[#111827] font-sans antialiased overflow-x-hidden">
         <Masthead session={session} />
-        <main className="min-h-[calc(100vh-144px)]">{children}</main>
+        <main className="min-h-[calc(100vh-64px)]">{children}</main>
         <Footer />
       </body>
     </html>

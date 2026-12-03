@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       portal:
-        description: "Optional comma-separated portal keys (e.g. remotive,kalibrr,karirhub,dealls,glints,techinasia)"
+        description: "Optional comma-separated portal keys or 'all' (e.g. all,remotive,kalibrr,karirhub,dealls,glints,techinasia)"
         required: false
         default: ""
         type: string
@@ -53,6 +53,7 @@ jobs:
           APP_REVALIDATE_URL: ${{ secrets.APP_REVALIDATE_URL }}
           REVALIDATE_WEBHOOK_SECRET: ${{ secrets.REVALIDATE_WEBHOOK_SECRET }}
           GITHUB_RUN_ID: ${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_LIMIT: ${{ inputs.limit }}
           INPUT_PORTAL: ${{ inputs.portal }}
         run: |
@@ -61,8 +62,13 @@ jobs:
             echo "Invalid limit input"
             exit 1
           fi
-          if [ -n "$INPUT_PORTAL" ]; then
-            pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--portal=$INPUT_PORTAL"
+          TRIGGERED_BY="cron"
+          if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
+            TRIGGERED_BY="manual"
+          fi
+          PORTAL_VAL="$(printf '%s' "${INPUT_PORTAL:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+          if [ -n "$PORTAL_VAL" ] && [ "$PORTAL_VAL" != "all" ]; then
+            pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=$PORTAL_VAL"
           else
-            pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL"
+            pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY"
           fi

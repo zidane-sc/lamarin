@@ -75,7 +75,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  transpilePackages: ["@lamarin/db"],
+  transpilePackages: ["@lamarin/db", "@lamarin/ai"],
   poweredByHeader: false,
   async headers() {
     return [

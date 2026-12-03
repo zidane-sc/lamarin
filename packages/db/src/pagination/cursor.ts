@@ -58,9 +58,25 @@ export const trackerCursorSchema = z
   })
   .strict();
 
+export const adminJobsCursorSchema = z
+  .object({
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const adminFeedbackCursorSchema = z
+  .object({
+    createdAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
 export type JobsKeysetCursor = z.infer<typeof jobsKeysetCursorSchema>;
 export type ScrapeRunsCursor = z.infer<typeof scrapeRunsCursorSchema>;
 export type TrackerCursor = z.infer<typeof trackerCursorSchema>;
+export type AdminJobsCursor = z.infer<typeof adminJobsCursorSchema>;
+export type AdminFeedbackCursor = z.infer<typeof adminFeedbackCursorSchema>;
 
 export class InvalidCursorError extends Error {
   readonly code = "INVALID_CURSOR" as const;

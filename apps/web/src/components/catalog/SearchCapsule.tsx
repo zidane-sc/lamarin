@@ -65,8 +65,10 @@ export function SearchCapsule({
   const latestCommittedRef = useRef(value);
 
   useEffect(() => {
-    latestCommittedRef.current = value;
-    setInputValue(value);
+    if (value !== latestCommittedRef.current) {
+      latestCommittedRef.current = value;
+      setInputValue(value);
+    }
   }, [value]);
 
   useEffect(() => {
@@ -85,10 +87,10 @@ export function SearchCapsule({
     clearPendingDebounce();
 
     debounceTimerRef.current = window.setTimeout(() => {
-      const trimmed = nextValue.trim();
-      if (trimmed !== latestCommittedRef.current.trim()) {
-        latestCommittedRef.current = trimmed;
-        onSearchChange(trimmed);
+      const catalogQuery = nextValue.trim().slice(0, 120);
+      if (catalogQuery !== latestCommittedRef.current.trim()) {
+        latestCommittedRef.current = catalogQuery;
+        onSearchChange(catalogQuery);
       }
     }, 300);
   }
@@ -105,9 +107,9 @@ export function SearchCapsule({
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     clearPendingDebounce();
-    const trimmed = inputValue.trim();
-    latestCommittedRef.current = trimmed;
-    onSearchChange(trimmed);
+    const catalogQuery = inputValue.trim().slice(0, 120);
+    latestCommittedRef.current = catalogQuery;
+    onSearchChange(catalogQuery);
   }
 
   function handleQuickPillClick(preset: QuickSearchPreset) {
@@ -124,7 +126,10 @@ export function SearchCapsule({
   }
 
   function handleAiSearchModeClick() {
-    router.push(isAuthenticated ? "/ai-search" : "/login?next=/ai-search");
+    const trimmed = inputValue.trim().slice(0, 300);
+    const targetPath =
+      trimmed.length > 0 ? `/ai-search?q=${encodeURIComponent(trimmed)}` : "/ai-search";
+    router.push(isAuthenticated ? targetPath : `/login?next=${encodeURIComponent(targetPath)}`);
   }
 
   return (
@@ -174,7 +179,7 @@ export function SearchCapsule({
               name="q"
               value={inputValue}
               onChange={(event) => handleInputChange(event.target.value)}
-              maxLength={120}
+              maxLength={300}
               aria-label="Cari posisi, perusahaan, atau keahlian"
               placeholder="Cari posisi, skill (mis. React, SQL), atau perusahaan..."
               className="h-11 min-h-[44px] w-full rounded-[10px] border border-[#CBD5E1] bg-[#F9FAFB] pl-10 pr-11 text-sm text-[#111827] placeholder:text-[#5B6779] transition-colors focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60"

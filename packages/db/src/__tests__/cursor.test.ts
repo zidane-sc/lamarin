@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  adminFeedbackCursorSchema,
+  adminJobsCursorSchema,
   decodeCursor,
   decodeCursorOrThrow,
   encodeCursor,
@@ -66,6 +68,19 @@ describe("cursor pagination helpers", () => {
     expect(
       decodeCursor(encodeCursor(trackerPayload, trackerCursorSchema), trackerCursorSchema),
     ).toEqual(trackerPayload);
+
+    const adminJobsPayload = { lastSeenAt: SAMPLE_MICROSECOND_ISO, id: SAMPLE_UUID };
+    expect(
+      decodeCursor(encodeCursor(adminJobsPayload, adminJobsCursorSchema), adminJobsCursorSchema),
+    ).toEqual(adminJobsPayload);
+
+    const adminFeedbackPayload = { createdAt: SAMPLE_MICROSECOND_ISO, id: SAMPLE_UUID };
+    expect(
+      decodeCursor(
+        encodeCursor(adminFeedbackPayload, adminFeedbackCursorSchema),
+        adminFeedbackCursorSchema,
+      ),
+    ).toEqual(adminFeedbackPayload);
   });
 
   it("rejects non-ISO dates and timestamps missing timezone offsets", () => {

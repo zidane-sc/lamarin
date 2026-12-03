@@ -407,6 +407,11 @@ export const savedApplications = pgTable(
       sql`${table.status} IN ('saved', 'applied', 'interview', 'offer', 'rejected')`,
     ),
     index("idx_saved_apps_user_board").on(table.userId, table.status, table.updatedAt.desc()),
+    index("idx_saved_apps_user_updated_id").on(
+      table.userId,
+      table.updatedAt.desc(),
+      table.id.desc(),
+    ),
   ],
 );
 
@@ -456,6 +461,7 @@ export const exhibitionFeedback = pgTable(
       "chk_exhibition_feedback_business_value",
       sql`${table.ratingBusinessValue} BETWEEN 1 AND 5`,
     ),
+    index("idx_exhibition_feedback_created").on(table.createdAt.desc(), table.id.desc()),
   ],
 );
 

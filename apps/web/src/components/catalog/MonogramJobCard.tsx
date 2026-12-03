@@ -122,11 +122,11 @@ export function MonogramJobCard({ job, nowMs, className }: MonogramJobCardProps)
   return (
     <article
       className={cn(
-        "flex h-full flex-col justify-between rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card transition hover:border-[#99F6E4] hover:shadow-[0_4px_14px_rgba(15,118,110,0.08)]",
+        "flex h-full min-w-0 flex-col justify-between rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card transition hover:border-[#99F6E4] hover:shadow-[0_4px_14px_rgba(15,118,110,0.08)]",
         className,
       )}
     >
-      <div>
+      <div className="min-w-0">
         {/* Line 1: Monogram + Portal/Age/Featured/Company + Optional Match Badge */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-3">

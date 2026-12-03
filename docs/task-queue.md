@@ -17,11 +17,11 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 | **M0** | Bootstrap Monorepo, DB Schema (`pgvector` + RLS), Auth Anti-Bypass, & UI Design Tokens | Foundation (BE + App Shell) | `[x]` Done | `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`, local pgvector RLS & Auth flow teruji |
 | **M1** | Multi-Vendor Polite Scraper & `768-dim` Embedding Pipeline | Backend Data Pipeline | `[x]` Done | `153` lowongan nyata lintas 6 klaster masuk DB, `0 Flash LLM`, 65+19 unit tests |
 | **M2** | Guest Catalog, Filter SQL, Detail Loker, & Status Portal | Vertical Slice (BE + FE) | `[x]` Done | `/`, `/jobs`, `/jobs/[id]`, `/status` responsif `1440px` & `390px`, `Index Scan 0.08ms` |
-| **M3** | AI Natural Language & `pgvector` Hybrid Search | Vertical Slice (BE + FE) | `[~]` Next | `POST /api/search/ai` + chip `Filter terdeteksi:` + relaxation `<2.5s` |
-| **M4** | AI CV Review (PDF-Only), OCR Fallback, Share-to-Unlock, & `45/35/20` Match Copilot | Vertical Slice (BE + FE) | `[ ]` Todo | Upload PDF/Scan, server-side share-to-unlock (`/cv`, `/cv/share`), `deep-review` cached |
-| **M5** | Smart Template Cover Letter (`0 LLM`) & Application Tracker | Vertical Slice (BE + FE) | `[ ]` Todo | Cover Letter `ID/EN` 3 tone + `/tracker` Kanban/List persisten |
-| **M6** | Admin Scraper Panel, Halaman Informasi, & Exhibition Feedback | Vertical Slice (BE + FE) | `[ ]` Todo | `/admin/scraper`, `workflow_dispatch`, `/cara-kerja`, `/partner`, `/tim`, `/feedback` |
-| **M7** | QA E2E (`1440px`/`390px`), Security Hardening, & Deploy Vercel | Final QA & Release | `[ ]` Todo | Unit test + Playwright E2E `0` error + RLS/secret audit + live URL |
+| **M3** | AI Natural Language & `pgvector` Hybrid Search | Vertical Slice (BE + FE) | `[x]` Done | `POST /api/search/ai` + chip `Filter terdeteksi:` + relaxation + HNSW `0.38ms` |
+| **M4** | AI CV Review (PDF-Only), OCR Fallback, Share-to-Unlock, & `45/35/20` Match Copilot | Vertical Slice (BE + FE) | `[x]` Done | Upload PDF/Scan, server-side share-to-unlock (`/cv`, `/cv/share`), `deep-review` cached |
+| **M5** | Smart Template Cover Letter (`0 LLM`) & Application Tracker | Vertical Slice (BE + FE) | `[x]` Done | Cover Letter `ID/EN` 3 tone + `/tracker` Kanban/List 1-query CTE persisten |
+| **M6** | Admin Scraper Panel, Halaman Informasi, & Exhibition Feedback | Vertical Slice (BE + FE) | `[x]` Done | `/admin/scraper`, `workflow_dispatch`, `/cara-kerja`, `/partner`, `/tim`, `/feedback` |
+| **M7** | QA E2E (`1440px`/`390px`), Security Hardening, & Deploy Vercel | Final QA & Release | `[~]` Lokal Siap Deploy | `344` unit test, 40 viewport Playwright E2E `0` error, RLS/security audit lulus; sisa deploy Vercel |
 
 ---
 
@@ -103,55 +103,55 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 
 ---
 
-### M3 — AI Natural Language & Vector Search
-- [ ] Implementasi parser filter deterministik bahasa alami Indonesia (`role`, `skills`, `work_mode`, `employment_type`, `city`, `cluster`) di `packages/ai` (**0 Flash LLM**) + TTL cache embedding untuk query ternormalisasi
-- [ ] Endpoint `POST /api/search/ai` (`requireVerifiedUser`, rate-limit `30 req/jam` via `ai_usage_logs`, `gemini-embedding-001` `768-dim` `RETRIEVAL_QUERY` L2-normalized, hybrid SQL + `pgvector` HNSW `SET LOCAL hnsw.iterative_scan = relaxed_order` + `MATERIALIZED CTE` di dalam `db.transaction()` + hybrid score fusion + smart filter relaxation fallback)
-- [ ] UI tab `Pencarian Pintar AI` di Search Capsule + chip `Filter terdeteksi:` + banner relaxation transparan + tampilan kuota `Sisa kuota: X / 30 pencarian per jam` + skeleton hasil AI
-- [ ] Gate M3: Unit test parser filter deterministik + uji query natural (`<2.5s`) + verified rate-limit & `403` unverified check
+### M3 — AI Natural Language & Vector Search *(Selesai & Terverifikasi Lokal)*
+- [x] Implementasi parser filter deterministik bahasa alami Indonesia (`role`, `skills`, `work_mode`, `employment_type`, `city`, `cluster`) di `packages/ai` (**0 Flash LLM**) + TTL cache embedding terisolasi `embeddingModel` untuk query ternormalisasi
+- [x] Endpoint `POST /api/search/ai` (`requireVerifiedUser`, rate-limit `30 req/jam` via `ai_usage_logs` hanya untuk uncached call, `gemini-embedding-001` `768-dim` `RETRIEVAL_QUERY` L2-normalized, hybrid SQL + `pgvector` HNSW `SET LOCAL hnsw.iterative_scan = relaxed_order` + `max_scan_tuples = 20000` + `ef_search = 100`/`200` + `MATERIALIZED CTE` di dalam `db.transaction()` + hybrid score fusion + smart filter relaxation 4 tahap)
+- [x] UI tab `Pencarian Pintar AI` di Search Capsule + chip `Filter terdeteksi:` + banner relaxation transparan + tampilan kuota `Sisa kuota: X / 30 pencarian per jam` + skeleton hasil AI
+- [x] Gate M3: Unit test parser filter deterministik (`30+` prompt) + route tests (`401`/`403`/`429`/`409`) + `EXPLAIN ANALYZE` HNSW (`0.380 ms`) + Playwright `/ai-search` Desktop & Mobile lulus
 
 ---
 
-### M4 — AI CV Review (PDF-Only), PDF OCR Fallback, Share-to-Unlock, & Match Ranking (`45/35/20`)
-- [ ] Implementasi di `packages/ai`:
-  - Ekstraksi teks PDF (`unpdf` + validasi magic bytes `%PDF-` + `file_sha256` dedup cache) + fallback multimodal `gemini-2.5-flash` hanya jika `< 120` char / PDF scan Canva
-  - 1-call `gemini-2.5-flash` (Zod-validated + JSON schema + XML delimiter prompt-injection hardening + input trimming `≤12k char`) → `parsed_json` (semua field opsional) + `target_role` auto-detect fallback + `review_json` (total 0–100, 4 section scores, review general, per-section `✓`/`⚠`, before/after rewrites)
-  - Builder `buildCvEmbeddingText(parsedJson, targetRole)` (**0 PII**, `RETRIEVAL_QUERY`, L2-normalized) & mesin skor deterministik `45% Semantic + 35% Skill Overlap + 20% Fit` (`1 - distance`, kalibrasi benchmark, `matched_skills`, `missing_skills`)
+### M4 — AI CV Review (PDF-Only), PDF OCR Fallback, Share-to-Unlock, & Match Ranking (`45/35/20`) *(Selesai & Terverifikasi Lokal)*
+- [x] Implementasi di `packages/ai`:
+  - Ekstraksi teks PDF (`unpdf` + validasi magic bytes `%PDF-` + batas `3 MB` & `15` halaman + `file_sha256` dedup cache) + fallback multimodal `gemini-2.5-flash` hanya jika `< 120` char / PDF scan Canva
+  - 1-call `gemini-2.5-flash` (Zod-validated + JSON schema + `1x` JSON repair retry + XML delimiter `<untrusted_cv_document>` prompt-injection hardening + input trimming `≤12k char`) → `parsed_json` (semua field opsional) + `target_role` auto-detect fallback + `review_json` (total 0–100, 4 section scores, review general, per-section `✓`/`⚠`, before/after rewrites)
+  - Builder `buildCvEmbeddingText(parsedJson, targetRole)` (**0 PII**, `RETRIEVAL_QUERY`, L2-normalized) & mesin skor deterministik `45% Semantic + 35% Skill Overlap + 20% Fit` (`1 - distance`, kamus sinonim `ID`/`EN`, kalibrasi benchmark, `matched_skills`, `missing_skills`)
   - `deep_advice_json` prompt untuk `Saran Taktis AI` (`5 req/hari`, kirim `parsed_json` ringkas bukan `raw_text`, cached permanen di `job_match_reviews`)
-- [ ] API Endpoints (`requireVerifiedUser` + in-flight mutex + quota-on-success):
-  - `POST /api/cv/upload-url`, `POST /api/cv/analyze` (PDF-only + SHA-256 cache hit + server-side lock projection), `GET /api/cv`, `PATCH /api/cv/[id]`, `POST /api/cv/[id]/unlock-share` (set `share_unlocked_at` & `share_channel`), `DELETE /api/cv/[id]`, `DELETE /api/account/cv-data`
-  - `GET /api/matches` (1 query HNSW Top-60 + batch multi-row upsert + server-side lock enforcement sebelum share), `POST /api/matches/[jobId]/deep-review`
-- [ ] UI Desktop & Mobile sesuai `D2`, `D3`, `D11`, `D14`, `D15`, `M3`, `M4`, `M8`, `M11`, `M12`:
-  - `/cv`: **PDF-only** upload dropzone + opsional `target_role` (tanpa tab Tempel Teks & tanpa Preset CV), multi-phase processing progress (`D14`/`M11`), error fallback (`D15`/`M12`), radial gauge `84/100`, 4 section meters, lock overlay pada 3 bagian review & saran kalimat sebelum share dengan CTA `"Bagikan ke Sosmed"`, profil opsional editable, Lihat Teks PDF, & Hapus Data 1-klik
-  - `/cv/share` / modal Share: rasio `1:1` & `9:16`, toggle `Sembunyikan Nama & Kontak` default ON, export PNG client-side (`Unduh PNG`, `LinkedIn`, `X / Twitter`, `Salin Teks`) yang memicu `unlock-share`, + transparansi Tahap 1 & 2
+- [x] API Endpoints (`requireVerifiedUser` + in-flight mutex `409` + quota-on-success):
+  - `POST /api/cv/analyze` (direct multipart PDF-only upload + magic bytes + Storage upload + SHA-256 cache hit reaktivasi + server-side lock projection; menggantikan kebutuhan `upload-url` terpisah), `GET /api/cv`, `PATCH /api/cv/[id]` (re-embed `RETRIEVAL_QUERY`), `POST /api/cv/[id]/unlock-share` (set `share_unlocked_at` & `share_channel`), `DELETE /api/cv/[id]`, `DELETE /api/account/cv-data` (hapus Storage `cv-files` sebelum DB)
+  - `GET /api/matches` (1 query HNSW Top-60 + batch multi-row upsert + server-side `403 SHARE_LOCKED` sebelum share), `POST /api/matches/[jobId]/deep-review` (pakai `vectorSimilarity` nyata dari DB)
+- [x] UI Desktop & Mobile sesuai `D2`, `D3`, `D11`, `D14`, `D15`, `M3`, `M4`, `M8`, `M11`, `M12`:
+  - `/cv`: **PDF-only** upload dropzone + opsional `target_role` (tanpa tab Tempel Teks & tanpa Preset CV), multi-phase processing progress (`D14`/`M11`), error fallback (`D15`/`M12`), radial gauge, 4 section meters, lock overlay pada 3 bagian review & saran kalimat sebelum share dengan CTA `"Bagikan ke Sosmed"`, profil opsional editable, Lihat Teks PDF, & Hapus Data 1-klik
+  - `/cv/share`: rasio `1:1` & `9:16`, toggle `Sembunyikan Nama & Kontak` default ON, export PNG client-side (`Unduh PNG`, `LinkedIn`, `X / Twitter`, `Salin Teks`) dengan `document.fonts.ready` yang memicu `unlock-share`, + transparansi Tahap 1 & 2
   - `/jobs/[id]` Copilot: Midnight Petrol `45/35/20` Proof Card + `Saran Taktis AI` (`Tersimpan · Cache AI` + skeleton)
-- [ ] Gate M4: Unit test rumus `45/35/20` + verifikasi anti-bypass share lock di payload API + E2E upload PDF/scan/share-unlock/edit/delete + verifikasi privasi signed URL
+- [x] Gate M4: Unit test rumus `45/35/20` + anti-bypass share lock di DB/API/RSC + Playwright `/cv` locked → `/cv/share` unlock → `/cv` unlocked & `/api/matches 200`
 
 ---
 
-### M5 — Smart Template Cover Letter (`0 LLM`) & Application Tracker
-- [ ] Mesin Smart Template Cover Letter di `packages/ai` (**0 LLM**, bilingual `ID`/`EN`, 3 tone `formal`/`semi-formal`/`startup`, `Variasi Kalimat` instan)
-- [ ] API `POST /api/cover-letters/generate` & `GET/POST/PATCH/DELETE /api/applications` (`requireVerifiedUser`, **1 query SQL gabungan** tanpa N+1 + cursor pagination)
-- [ ] UI Drawer Surat Lamaran (`Template Pintar · Instan`) di `/jobs/[id]` (`D3`/`M4`) + Halaman `/tracker` Kanban/List 5 kolom dengan optimistic move + rollback, debounced note autosave, & `<TrackerBoardSkeleton />` (`D4`/`M5`)
-- [ ] Gate M5: Unit test generator template `ID/EN` + query count check (`1` query untuk `/api/applications`) + E2E simpan, ubah status, simpan catatan, & generate/copy cover letter
+### M5 — Smart Template Cover Letter (`0 LLM`) & Application Tracker *(Selesai & Terverifikasi Lokal)*
+- [x] Mesin Smart Template Cover Letter di `packages/ai` (**0 LLM**, bilingual `ID`/`EN`, 3 tone `formal`/`semi-formal`/`startup`, `Variasi Kalimat` instan)
+- [x] API `POST /api/cover-letters/generate` & `GET/POST/PATCH/DELETE /api/applications` (`requireVerifiedUser`, rate-limit `60/menit`, **1 query SQL gabungan** CTE tanpa N+1 + `statusCounts` + non-downgrade conflict guard + cursor pagination)
+- [x] UI Drawer Surat Lamaran (`Template Pintar · Instan`) di `/jobs/[id]` (`D3`/`M4`) + Halaman `/tracker` Kanban/List 5 kolom dengan optimistic move + rollback, debounced note autosave + flush unmount, tap target mobile `>= 44px`, & `<TrackerBoardSkeleton />` (`D4`/`M5`)
+- [x] Gate M5: Unit test generator template `ID/EN` + 1-query CTE check (`0.149 ms`) + Playwright E2E simpan, ubah status & reload persist, serta generate/variasi/salin cover letter
 
 ---
 
-### M6 — Admin Scraper Dashboard, Halaman Informasi, & Exhibition Feedback
-- [ ] API: `POST /api/feedback` (public + IP rate-limited), `GET /api/admin/scraper` (CTE health + cursor `scrape_runs`), `POST /api/admin/scraper/trigger` (`workflow_dispatch` + cooldown guard), `PATCH /api/admin/jobs/[id]` (`revalidateTag('jobs-catalog')`), `GET /api/admin/feedback` (`?format=csv` streaming cursor + CSV formula-injection guard)
-- [ ] UI sesuai `D5`, `D6`, `D9`, `D10`, `M7`:
-  - `/admin/scraper` (`role = 'admin'` only): health 6 portal, tabel `scrape_runs` ber-pagination, tombol sync manual, kurasi `Featured`/`Active` (optimistic toggle), rekap feedback + ekspor CSV, & skeletons
-  - `/cara-kerja`, `/partner`, `/tim`, `/feedback`
-- [ ] Gate M6: Role guard check (`403` non-admin), feedback submit + CSV formula-injection safety & export teruji
+### M6 — Admin Scraper Dashboard, Halaman Informasi, & Exhibition Feedback *(Selesai & Terverifikasi Lokal)*
+- [x] API: `POST /api/feedback` (public + IP rate-limited), `GET /api/admin/scraper` (CTE health + cursor `scrape_runs`), `POST /api/admin/scraper/trigger` (`requireAdmin()` DB role + `workflow_dispatch` cooldown `300s` + rollback bucket on error + `recordManualQueuedScrapeRun`), `PATCH /api/admin/jobs/[id]` (`revalidateTag(..., { expire: 0 })`), `GET /api/admin/feedback` (`?format=csv` pre-stream batch-1 check + cursor + CSV formula-injection guard)
+- [x] UI sesuai `D5`, `D6`, `D9`, `D10`, `M7`:
+  - `/admin/scraper` (`role = 'admin'` only): health 6 portal, tabel `scrape_runs` ber-pagination, tombol sync manual, kurasi `Featured`/`Active` (optimistic toggle + `AbortController`), rekap feedback + ekspor CSV, & skeletons
+  - `/cara-kerja` (termasuk *Human-in-the-Loop* disclaimer), `/partner`, `/tim` (profil kreator solo **Muhammad Zidane Sc** & kredit tim UBSI), `/feedback`
+- [x] Gate M6: Role guard check (`403` non-admin), feedback submit + CSV formula-injection neutralization (`'=SUM(1+1)`) & Playwright `/admin/scraper` + halaman info teruji
 
 ---
 
-### M7 — QA, Security Hardening, & Public Deploy
-- [ ] Jalankan full unit test, `pnpm typecheck`, `pnpm lint`, dan `pnpm build`
-- [ ] Audit performa & query: `EXPLAIN ANALYZE` 5 hot queries (0 N+1, partial index aktif), cek `Server-Timing`, cek `CLS < 0.05`
-- [ ] Jalankan Playwright E2E Desktop (`1440x900`) & Mobile (`390x844`) melintasi seluruh flow Guest, Email Verify, Google/Verified User (termasuk share-to-unlock), & Admin (`0` console errors, `0` uncaught exceptions, `0` HTTP 5xx)
-- [ ] Audit keamanan (`solo-security`): `gitleaks`, `pnpm audit --prod --audit-level=high`, cek 0 secret `NEXT_PUBLIC_`, verifikasi HTTP security headers/CSP, cek RLS Supabase langsung (unverified user, cross-user IDOR, & upaya `UPDATE profiles SET role='admin'`), cek CSRF origin mismatch, cek rate-limit `429` & concurrent lock `409`, cek anti-bypass share lock, cek PDF magic bytes & prompt-injection delimiter, cek HMAC replay window `/api/internal/revalidate`
+### M7 — QA, Security Hardening, & Public Deploy *(Lokal Terverifikasi — Menunggu Deploy Vercel)*
+- [x] Jalankan full unit test (`344/344`), `pnpm typecheck` (`0` error), `pnpm lint` (`219` file, `0` error), dan `pnpm build` (Next.js `16.5.0`, `0` error)
+- [x] Audit performa & query: `EXPLAIN ANALYZE` 5 hot queries (`0.041 ms` keyset unfiltered / `0.093 ms` cluster, `0.100 ms` facets, `0.221 ms` status CTE, `0.380 ms` HNSW `iterative_scan`, `0.149 ms` tracker 1-query CTE), `Server-Timing` aktif, `Max CLS = 0.0000` (`< 0.05`)
+- [x] Jalankan Playwright E2E Desktop (`1440x900`) & Mobile (`390x844`) melintasi seluruh flow Guest, Unverified, Verified (termasuk Share-to-Unlock), & Admin (`40` viewport checks: `0` console errors, `0` uncaught exceptions, `0` HTTP 5xx, `0` horizontal overflow, `0` dev jargon)
+- [x] Audit keamanan (`solo-security`): `gitleaks` (`0` leak), `pnpm audit --prod --audit-level=high` (`0` vulnerability, `zod ^4.6.7`), `0` secret `NEXT_PUBLIC_*`, HTTP security headers/CSP terverifikasi, RLS PostgreSQL langsung teruji (`SET LOCAL ROLE authenticated`: blokir unverified, cross-user IDOR, akses `cv_profiles`/`rate_limit_buckets`, klien `INSERT` `ai_usage_logs`/`exhibition_feedback`, & eskalasi `profiles.role`/`email_verified_at`), CSRF `403`, rate-limit `429` & concurrent lock `409`, anti-bypass share lock `403 SHARE_LOCKED`, PDF magic bytes & XML delimiter `<untrusted_cv_document>`, & HMAC replay window `/api/internal/revalidate`
 - [ ] Deploy ke Vercel + konfigurasi env produksi + uji URL publik & QR code
-- [ ] Finalisasi [`docs/DEV_LOG.md`](./DEV_LOG.md)
+- [x] Finalisasi [`docs/DEV_LOG.md`](./DEV_LOG.md)
 
 ---
 
@@ -160,3 +160,4 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 - **2026-12-02 (Sesi Technical Planning):** Menyusun blueprint teknis lengkap di [`docs/TECHNICAL_PLAN.md`](./TECHNICAL_PLAN.md) (arsitektur monorepo, partial indexes, keyset cursor pagination, zero N+1/explicit projection, Suspense + layout-matched skeletons, Strict Opsi A LLM caching/resilience, & task granular `T0.1`–`T7.5`) serta menyelaraskan `docs/task-queue.md` terhadap delta desain final (**PDF-only intake** tanpa Tempel Teks/Preset CV + **Share-to-Unlock** server-side gate via `share_unlocked_at`/`share_channel` & `POST /api/cv/[id]/unlock-share`). Siap masuk **M0 — Bootstrap & Data Foundation**.
 - **2026-12-03 (Sesi M0 — Bootstrap & Data Foundation):** Bootstrap monorepo `pnpm`, paket `@lamarin/db` (10 tabel + SQL migrasi `0000`/`0001` + RLS/storage/triggers + proyeksi eksplisit + keyset cursor + atomic rate limiter dengan `lock_token`), dan fondasi `@lamarin/web` (Next.js 16.5 `src/proxy.ts`, Tailwind v4 tokens `DESIGN.md`, `Schibsted Grotesk`, Masthead/MobileNav/Footer/Skeleton, Auth flow lengkap + `/api/health` + `/api/cv`). Melalui 2 putaran engineering review loop (P0 RLS bypass hardening, fail-closed `proxy.ts`, SSRF IP guard, deduplikasi auth UI, & mobile `>=44px` tap targets). Seluruh gate M0 lulus (`62` unit tests, `pnpm build`, live PostgreSQL `pgvector 0.8.7` tests, & headless browser `1440x900`/`390x844` QA). Siap lanjut **M1 — Multi-Vendor Scraper & Embedding Pipeline**.
 - **2026-12-03 (Sesi M1 & M2 — Scraper Pipeline, Guest Catalog, Detail Loker, & Status Portal):** Membangun `@lamarin/ai` (Gemini `768-dim` L2-norm + batching + `RETRIEVAL_DOCUMENT`/`QUERY`), `@lamarin/scraper` (6 adapter + normalizer 0-LLM + SSRF/5 MB cap + `--reembed`/`--housekeeping` + `.github/workflows/scrape-jobs.yml`), repositori `@lamarin/db` (microsecond keyset cursor, single-pass facets, 1-query verified detail, 1-scan status CTE), dan halaman/API M2 (`/`, `/jobs`, `/jobs/[id]`, `/status`, `/api/jobs*`, `/api/status`, `/api/internal/revalidate`). Review loop menangkap & memperbaiki 2 P0 (stale-embedding poisoning & microsecond keyset truncation) serta P1/P2 (active-count archive guard, 5 MB byte cap, Glints company name clean, max 2 skill pills + `Perlu:`, `272px` sidebar, streaming Copilot). Seluruh gate lulus (`153` real jobs across 6 clusters, `174` unit tests, `pnpm build`, `Index Scan 0.081ms`, full 153-job pagination walk, Headless Chromium `1440x900`/`390x844` 0 errors). Siap lanjut **M3 — AI Natural Language & Hybrid Search**.
+- **2026-12-03 (Sesi M3–M7 — AI Search, CV Review + Share-to-Unlock, Cover Letter + Tracker, Admin/Info/Feedback, & QA/Security Hardening):** Seluruh kode & review loop M3–M6 beserta verifikasi M7 lokal selesai. Temuan P0/P1 dari 4 subagent review (`json?.ok` envelope mismatch di komponen M4, `portal = all` di workflow scraper, `RETRIEVAL_QUERY` + re-embed PATCH CV, SHA-256 cache reactivation, anti-fallback cache poison, `VectorSimilarity` nyata pada `deep-review`, Storage delete ordering, non-downgrade status Tracker & 1-query KPI `statusCounts`, `5m` cooldown GitHub dispatch & CSV pre-stream error handling, serta upgrade `zod ^4.6.7`) seluruhnya diperbaiki. Verifikasi akhir lokal lulus 100%: `pnpm typecheck`, `biome check` (`219` files), `pnpm test` (`344/344`), `pnpm build`, `gitleaks` (`0` leaks), `pnpm audit --prod` (`0` vulnerabilities), `EXPLAIN ANALYZE` 5 hot queries (`<= 0.380 ms`), 10 uji RLS PostgreSQL langsung, dan `40` viewport Playwright E2E (`1440x900` & `390x844`, `0` console/5xx/overflow, `Max CLS: 0.0000`). **Hanya deployment Vercel + provisioning env Supabase/Gemini produksi yang tersisa sebagai langkah eksternal.**

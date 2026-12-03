@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { parsePortalList } from "../adapters/index";
 import { parseCliArgs, runCli } from "../cli";
 import { DEFAULT_PIPELINE_LIMIT, DEFAULT_REEMBED_LIMIT } from "../pipeline";
+import { PORTAL_KEYS } from "../types";
 
 describe("scraper CLI argument parsing and dispatch", () => {
   it("parses default run command and flags", () => {
@@ -21,6 +23,40 @@ describe("scraper CLI argument parsing and dispatch", () => {
       skipEmbedding: false,
       triggeredBy: "cron",
     });
+  });
+
+  it("handles --portal=all and --triggered-by=cron|manual cleanly", () => {
+    expect(parsePortalList("all")).toEqual([...PORTAL_KEYS]);
+    expect(parsePortalList(" ALL ")).toEqual([...PORTAL_KEYS]);
+
+    expect(parseCliArgs(["--portal=all", "--triggered-by=manual"])).toEqual({
+      command: "run",
+      portals: [...PORTAL_KEYS],
+      limit: DEFAULT_PIPELINE_LIMIT,
+      dryRun: false,
+      skipEmbedding: false,
+      triggeredBy: "manual",
+    });
+
+    expect(parseCliArgs(["--triggered-by", "MANUAL", "--limit", "12"])).toEqual({
+      command: "run",
+      portals: [...PORTAL_KEYS],
+      limit: 12,
+      dryRun: false,
+      skipEmbedding: false,
+      triggeredBy: "manual",
+    });
+
+    expect(parseCliArgs(["--triggered-by=cron"])).toEqual({
+      command: "run",
+      portals: [...PORTAL_KEYS],
+      limit: DEFAULT_PIPELINE_LIMIT,
+      dryRun: false,
+      skipEmbedding: false,
+      triggeredBy: "cron",
+    });
+
+    expect(() => parseCliArgs(["--triggered-by=webhook"])).toThrow(/Invalid --triggered-by/);
   });
 
   it("supports both positional reembed and --reembed flag with --limit=N and --dry-run", () => {
@@ -111,6 +147,42 @@ describe("scraper CLI argument parsing and dispatch", () => {
       command: "housekeeping",
       rateLimitsCleaned: 4,
       orphanCvsDeleted: 2,
+      dryRun: false,
+    });
+  });
+
+  it("dispatches run command with --portal=all and --triggered-by=manual to runPipeline", async () => {
+    const runPipeline = vi.fn(async () => ({
+      portals: [],
+      totalFound: 0,
+      totalInserted: 0,
+      totalUpdated: 0,
+      totalArchived: 0,
+      totalVectorIndexed: 0,
+      rateLimitsCleaned: 0,
+      orphanCvsDeleted: 0,
+      revalidated: false,
+      dryRun: false,
+    }));
+    const logs: string[] = [];
+
+    await runCli(["--portal=all", "--limit=10", "--triggered-by=manual"], {
+      runPipeline,
+      logOutput: (text) => logs.push(text),
+    });
+
+    expect(runPipeline).toHaveBeenCalledTimes(1);
+    expect(runPipeline).toHaveBeenCalledWith(
+      expect.objectContaining({
+        portals: [...PORTAL_KEYS],
+        limit: 10,
+        dryRun: false,
+        skipEmbedding: false,
+        triggeredBy: "manual",
+      }),
+    );
+    expect(JSON.parse(logs[0] ?? "{}")).toMatchObject({
+      command: "run",
       dryRun: false,
     });
   });

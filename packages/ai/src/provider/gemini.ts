@@ -80,7 +80,7 @@ export interface EmbedSingleTextOptions {
 
 export interface GenerateStructuredJsonOptions<T> {
   contents: unknown;
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  schema: z.ZodType<T>;
   systemInstruction?: string;
   model?: string;
   temperature?: number;

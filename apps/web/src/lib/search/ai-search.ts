@@ -1,0 +1,622 @@
+import type { DetectedFilterChip, DetectedFilterChipKey, ParsedNlFilters } from "@lamarin/ai";
+import type {
+  AiQuotaStatus,
+  CategoryCluster,
+  EmploymentType,
+  ExperienceLevel,
+  HybridSearchFilters,
+  HybridSearchItemDto,
+  RelaxedFilterKey,
+  WorkMode,
+} from "@lamarin/db";
+import { z } from "zod";
+import {
+  CATEGORY_CLUSTERS,
+  CLUSTER_META,
+  EMPLOYMENT_TYPES,
+  WORK_MODE_LABELS,
+  WORK_MODES,
+} from "@/lib/catalog/format";
+
+export const EXPERIENCE_LEVELS = [
+  "intern",
+  "fresh_grad",
+  "junior",
+  "mid",
+  "senior",
+] as const satisfies readonly ExperienceLevel[];
+
+const AI_CHIP_EMPLOYMENT_TYPE_LABELS: Readonly<Record<EmploymentType, string>> = {
+  internship: "Magang",
+  full_time: "Full-time",
+  part_time: "Part-time",
+  contract: "Kontrak",
+  freelance: "Freelance",
+};
+
+const AI_CHIP_EXPERIENCE_LEVEL_LABELS: Readonly<Record<ExperienceLevel, string>> = {
+  intern: "Mahasiswa / Magang",
+  fresh_grad: "Fresh Graduate",
+  junior: "Junior",
+  mid: "Menengah",
+  senior: "Senior",
+};
+
+export const aiSearchOverridesSchema = z
+  .object({
+    cluster: z.enum(CATEGORY_CLUSTERS).nullable().optional(),
+    workMode: z.enum(WORK_MODES).nullable().optional(),
+    employmentType: z.enum(EMPLOYMENT_TYPES).nullable().optional(),
+    experienceLevel: z.enum(EXPERIENCE_LEVELS).nullable().optional(),
+    city: z.string().trim().min(1).max(80).nullable().optional(),
+    salaryMin: z.number().int().min(0).max(500_000_000).nullable().optional(),
+    skills: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+  })
+  .strict();
+
+export const aiSearchRequestSchema = z
+  .object({
+    query: z
+      .string()
+      .trim()
+      .min(3, "Masukkan minimal 3 karakter pencarian.")
+      .max(300, "Pencarian maksimal 300 karakter."),
+    overrides: aiSearchOverridesSchema.optional(),
+    limit: z.number().int().min(1).max(30).optional(),
+  })
+  .strict();
+
+export type AiSearchOverrides = z.infer<typeof aiSearchOverridesSchema>;
+export type AiSearchRequestBody = z.infer<typeof aiSearchRequestSchema>;
+
+export type AiSearchResultItem = Omit<HybridSearchItemDto, "postedAt" | "lastSeenAt"> & {
+  postedAt: Date | string | null;
+  lastSeenAt: Date | string;
+};
+
+export interface AiSearchResponseData {
+  query: string;
+  detectedFilters: HybridSearchFilters;
+  detectedChips: DetectedFilterChip[];
+  items: AiSearchResultItem[];
+  relaxed: boolean;
+  relaxedFilters: RelaxedFilterKey[];
+  relaxationMessage: string | null;
+  usedVectorSearch: boolean;
+  degradedMode: boolean;
+  degradedNotice: string | null;
+  quota: AiQuotaStatus;
+}
+
+export interface AiSearchQuotaResponseData {
+  quota: AiQuotaStatus;
+}
+
+export function deduplicateSkills(skills: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const raw of skills) {
+    const clean = raw.trim();
+    if (!clean) {
+      continue;
+    }
+    const key = clean.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    result.push(clean);
+  }
+
+  return result;
+}
+
+const SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER: Readonly<Record<string, readonly string[]>> = {
+  typescript: ["typescript", "ts"],
+  javascript: ["javascript", "ecmascript", "es6", "js"],
+  "react native": ["react native"],
+  react: ["react", "reactjs", "react.js"],
+  "next.js": ["next.js", "nextjs", "next js"],
+  "node.js": ["node.js", "nodejs", "node js"],
+  golang: ["golang", "go", "go fiber", "gofiber", "gin-gonic", "go-gin", "go/golang", "golang/go"],
+  python: ["python", "python3"],
+  java: ["java", "jdk", "j2ee"],
+  "spring boot": ["spring boot", "springboot", "spring framework"],
+  php: ["php", "php8"],
+  laravel: ["laravel"],
+  postgresql: ["postgresql", "postgres", "psql", "pgadmin", "pgvector", "pgsql", "pg"],
+  mysql: ["mysql", "mariadb"],
+  mongodb: ["mongodb", "mongo"],
+  redis: ["redis"],
+  docker: ["docker", "dockerfile", "containerization"],
+  kubernetes: ["kubernetes", "k8s"],
+  aws: ["aws", "amazon web services", "ec2", "s3", "lambda"],
+  gcp: ["gcp", "google cloud", "google cloud platform"],
+  "rest api": ["rest api", "restful api", "restful", "rest apis", "openapi", "swagger"],
+  graphql: ["graphql", "apollo graphql"],
+  git: ["git", "github", "gitlab", "bitbucket"],
+  linux: ["linux", "ubuntu", "debian", "bash"],
+  flutter: ["flutter", "dart"],
+  kotlin: ["kotlin", "jetpack compose"],
+  swift: ["swift", "swiftui", "ios sdk"],
+  "qa testing": [
+    "qa testing",
+    "quality assurance",
+    "software testing",
+    "manual testing",
+    "automation testing",
+    "automated testing",
+    "test automation",
+    "qa automation",
+    "qa",
+  ],
+  playwright: ["playwright"],
+  "ci/cd": ["ci/cd", "cicd", "github actions", "gitlab ci", "jenkins"],
+  "vue.js": ["vue", "vue.js", "vuejs", "nuxt", "nuxt.js", "nuxtjs"],
+  angular: ["angular", "angularjs"],
+  "tailwind css": ["tailwind", "tailwindcss", "tailwind css"],
+  "express.js": ["express.js", "expressjs", "express js"],
+  nestjs: ["nestjs", "nest.js"],
+  fastapi: ["fastapi"],
+  django: ["django"],
+  terraform: ["terraform", "iac"],
+  azure: ["azure", "microsoft azure"],
+  cypress: ["cypress"],
+  selenium: ["selenium"],
+  microservices: ["microservices", "microservice"],
+  "c#": ["c#", "csharp"],
+  ".net": [".net", "dotnet", "asp.net"],
+  sql: ["sql", "t-sql", "pl/sql", "sql server", "sqlite", "sql query"],
+  bigquery: ["bigquery", "big query"],
+  tableau: ["tableau"],
+  "power bi": ["power bi", "powerbi"],
+  looker: ["looker", "looker studio", "google data studio", "data studio"],
+  r: ["r", "r studio", "rstudio", "r/python", "python/r"],
+  pandas: ["pandas"],
+  numpy: ["numpy"],
+  "scikit-learn": ["scikit-learn", "sklearn"],
+  "apache airflow": ["apache airflow", "airflow"],
+  spark: ["apache spark", "pyspark", "spark"],
+  excel: ["excel", "microsoft excel", "ms excel", "vlookup", "pivot table", "spreadsheet"],
+  statistics: ["statistics", "statistik", "statistika", "statistical analysis", "a/b testing"],
+  etl: ["etl", "elt", "data pipeline", "data warehousing", "data warehouse"],
+  dbt: ["dbt", "data build tool"],
+  "machine learning": ["machine learning", "deep learning", "tensorflow", "pytorch", "nlp"],
+  "data analysis": ["data analysis", "analisis data", "data analytics"],
+  figma: ["figma", "figjam"],
+  "ui/ux": ["ui/ux", "ui ux", "uiux"],
+  "adobe xd": ["adobe xd"],
+  "user research": ["user research", "ux research", "riset pengguna", "user interview"],
+  wireframing: ["wireframing", "wireframe", "wireframes"],
+  prototyping: ["prototyping", "prototype", "interactive prototype"],
+  "design system": ["design system", "design systems"],
+  "usability testing": ["usability testing", "usability test"],
+  "adobe illustrator": ["adobe illustrator", "illustrator"],
+  photoshop: ["adobe photoshop", "photoshop"],
+  canva: ["canva"],
+  "motion design": [
+    "motion design",
+    "motion graphic",
+    "motion graphics",
+    "after effects",
+    "premiere pro",
+  ],
+  seo: ["seo", "search engine optimization", "on-page seo", "off-page seo"],
+  sem: ["sem", "search engine marketing"],
+  "google ads": ["google ads", "adwords"],
+  "meta ads": ["meta ads", "facebook ads", "instagram ads", "fb ads", "ig ads"],
+  "google analytics": ["google analytics", "ga4", "google tag manager"],
+  copywriting: ["copywriting", "copywriter", "ux writing"],
+  "content writing": ["content writing", "penulis konten"],
+  "content marketing": [
+    "content marketing",
+    "content strategy",
+    "content creation",
+    "content planning",
+  ],
+  "social media": [
+    "social media",
+    "social media management",
+    "media sosial",
+    "instagram",
+    "tiktok",
+  ],
+  "tiktok ads": ["tiktok ads", "tiktok shop"],
+  crm: ["crm", "salesforce", "customer retention"],
+  "email marketing": ["email marketing", "mailchimp", "newsletter"],
+  hubspot: ["hubspot"],
+  "product management": [
+    "product management",
+    "product roadmap",
+    "product strategy",
+    "product lifecycle",
+  ],
+  agile: ["agile", "kanban"],
+  scrum: ["scrum", "sprint planning"],
+  jira: ["jira", "confluence"],
+  notion: ["notion"],
+  prd: ["prd", "product requirement document", "product requirements document"],
+  okr: ["okr", "kpi tracking"],
+  "supply chain": ["supply chain", "rantai pasok", "inventory management", "warehouse operations"],
+  operations: ["operations", "operasional", "business operations", "process improvement"],
+  "project management": ["project management", "manajemen proyek", "trello", "asana"],
+  "vendor management": ["vendor management", "procurement", "purchasing"],
+  sop: ["sop", "standard operating procedure"],
+  "business development": ["business development", "bizdev", "busdev"],
+  sales: ["sales", "b2b sales", "account executive", "penjualan"],
+  accounting: [
+    "accounting",
+    "akuntansi",
+    "general ledger",
+    "journal entry",
+    "financial reporting",
+    "laporan keuangan",
+    "jurnal.id",
+  ],
+  taxation: ["taxation", "perpajakan", "tax", "pajak", "pph", "ppn", "e-faktur", "efaktur"],
+  "brevet a/b": ["brevet a/b", "brevet ab", "brevet a & b", "brevet a dan b", "brevet a"],
+  sap: ["sap", "sap fico", "sap erp"],
+  accurate: ["accurate", "accurate online", "accurate accounting"],
+  "financial modeling": [
+    "financial modeling",
+    "financial modelling",
+    "financial analysis",
+    "analisis keuangan",
+  ],
+  audit: ["audit", "internal audit", "external audit", "auditing"],
+  bookkeeping: ["bookkeeping", "pembukuan", "reconciliation", "rekonsiliasi"],
+  payroll: ["payroll", "penggajian", "bpjs"],
+  budgeting: ["budgeting", "anggaran", "forecasting", "cash flow"],
+  "microsoft office": [
+    "microsoft office",
+    "ms office",
+    "ms. office",
+    "microsoft word",
+    "powerpoint",
+    "google workspace",
+  ],
+  hr: [
+    "hr",
+    "hrd",
+    "hrga",
+    "human resources",
+    "human resource",
+    "people ops",
+    "talent acquisition",
+    "rekrutmen",
+    "recruitment",
+  ],
+};
+
+function stripRemovedSkillsFromRoleTerms(
+  parsedRoleTerms: readonly string[],
+  parsedSkills: readonly string[],
+  effectiveSkills: readonly string[],
+): string[] {
+  if (parsedRoleTerms.length === 0) {
+    return [];
+  }
+
+  const effectiveSkillLowers = new Set(effectiveSkills.map((skill) => skill.trim().toLowerCase()));
+  const removedSkills = parsedSkills.filter(
+    (skill) => !effectiveSkillLowers.has(skill.trim().toLowerCase()),
+  );
+
+  if (removedSkills.length === 0) {
+    return [...parsedRoleTerms];
+  }
+
+  const activeSingleTokens = new Set<string>();
+  const activePhrases = new Set<string>();
+  for (const activeLower of effectiveSkillLowers) {
+    const aliases = SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER[activeLower] ?? [activeLower];
+    for (const alias of aliases) {
+      const tokens = alias.split(/\s+/).filter((token) => token.length > 0);
+      if (tokens.length === 1 && tokens[0]) {
+        activeSingleTokens.add(tokens[0]);
+      } else if (tokens.length > 1) {
+        activePhrases.add(tokens.join(" "));
+      }
+    }
+    if (!activeLower.includes(" ")) {
+      activeSingleTokens.add(activeLower);
+    }
+  }
+
+  const removedSingleTokens = new Set<string>();
+  const removedPhraseTokenLists: string[][] = [];
+  const seenPhraseKeys = new Set<string>();
+
+  for (const removedSkill of removedSkills) {
+    const removedLower = removedSkill.trim().toLowerCase();
+    const candidates = [
+      removedLower,
+      ...(SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER[removedLower] ?? []),
+    ];
+
+    for (const candidate of candidates) {
+      const tokens = candidate.split(/\s+/).filter((token) => token.length > 0);
+      if (tokens.length === 1 && tokens[0]) {
+        if (!activeSingleTokens.has(tokens[0])) {
+          removedSingleTokens.add(tokens[0]);
+        }
+      } else if (tokens.length > 1) {
+        const key = tokens.join(" ");
+        if (!activePhrases.has(key) && !seenPhraseKeys.has(key)) {
+          seenPhraseKeys.add(key);
+          removedPhraseTokenLists.push(tokens);
+        }
+      }
+    }
+  }
+
+  removedPhraseTokenLists.sort((a, b) => b.length - a.length);
+
+  const lowerTerms = parsedRoleTerms.map((term) => term.trim().toLowerCase());
+  const filtered: string[] = [];
+
+  for (let i = 0; i < parsedRoleTerms.length; ) {
+    let matchedPhraseLength = 0;
+    for (const phraseTokens of removedPhraseTokenLists) {
+      if (i + phraseTokens.length > lowerTerms.length) {
+        continue;
+      }
+      let allMatch = true;
+      for (let offset = 0; offset < phraseTokens.length; offset += 1) {
+        if (lowerTerms[i + offset] !== phraseTokens[offset]) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) {
+        matchedPhraseLength = phraseTokens.length;
+        break;
+      }
+    }
+
+    if (matchedPhraseLength > 0) {
+      i += matchedPhraseLength;
+      continue;
+    }
+
+    const currentTerm = parsedRoleTerms[i];
+    const currentLower = lowerTerms[i];
+    if (currentLower && removedSingleTokens.has(currentLower)) {
+      i += 1;
+      continue;
+    }
+
+    if (currentTerm) {
+      filtered.push(currentTerm);
+    }
+    i += 1;
+  }
+
+  return filtered;
+}
+
+function formatSalaryChipLabel(salaryMin: number): string {
+  if (salaryMin >= 1_000_000) {
+    const millions = salaryMin / 1_000_000;
+    const formatted = Number.isInteger(millions)
+      ? String(millions)
+      : millions
+          .toFixed(2)
+          .replace(/\.?0+$/, "")
+          .replace(".", ",");
+    return `Min. Rp ${formatted} jt`;
+  }
+  if (salaryMin >= 1_000) {
+    return `Min. Rp ${Math.round(salaryMin / 1_000)} rb`;
+  }
+  return `Min. Rp ${salaryMin}`;
+}
+
+function formatScalarChip(
+  key: Exclude<DetectedFilterChipKey, "skill">,
+  rawValue: string,
+): DetectedFilterChip {
+  switch (key) {
+    case "cluster": {
+      const label = CLUSTER_META[rawValue as CategoryCluster]?.label ?? rawValue;
+      return { key, value: rawValue, label };
+    }
+    case "workMode": {
+      const label = WORK_MODE_LABELS[rawValue as WorkMode] ?? rawValue;
+      return { key, value: rawValue, label };
+    }
+    case "employmentType": {
+      const label = AI_CHIP_EMPLOYMENT_TYPE_LABELS[rawValue as EmploymentType] ?? rawValue;
+      return { key, value: rawValue, label };
+    }
+    case "experienceLevel": {
+      const label = AI_CHIP_EXPERIENCE_LEVEL_LABELS[rawValue as ExperienceLevel] ?? rawValue;
+      return { key, value: rawValue, label };
+    }
+    case "city": {
+      return { key, value: rawValue, label: rawValue };
+    }
+    case "salaryMin": {
+      const numeric = Number(rawValue);
+      return {
+        key,
+        value: rawValue,
+        label: Number.isFinite(numeric) ? formatSalaryChipLabel(numeric) : rawValue,
+      };
+    }
+  }
+}
+
+export function mergeNlFiltersWithOverrides(
+  parsed: ParsedNlFilters,
+  overrides?: AiSearchOverrides,
+): { filters: HybridSearchFilters; detectedChips: DetectedFilterChip[]; roleTerms: string[] } {
+  const effectiveCluster = overrides?.cluster !== undefined ? overrides.cluster : parsed.cluster;
+  const effectiveWorkMode =
+    overrides?.workMode !== undefined ? overrides.workMode : parsed.workMode;
+  const effectiveEmploymentType =
+    overrides?.employmentType !== undefined ? overrides.employmentType : parsed.employmentType;
+  const effectiveExperienceLevel =
+    overrides?.experienceLevel !== undefined ? overrides.experienceLevel : parsed.experienceLevel;
+
+  const rawCity = overrides?.city !== undefined ? overrides.city : parsed.city;
+  const effectiveCity = rawCity && rawCity.trim().length > 0 ? rawCity.trim() : null;
+
+  const rawSalaryMin = overrides?.salaryMin !== undefined ? overrides.salaryMin : parsed.salaryMin;
+  const effectiveSalaryMin =
+    typeof rawSalaryMin === "number" && Number.isFinite(rawSalaryMin) && rawSalaryMin > 0
+      ? Math.trunc(rawSalaryMin)
+      : null;
+
+  const effectiveSkills = deduplicateSkills(
+    overrides?.skills !== undefined ? overrides.skills : parsed.skills,
+  );
+
+  const effectiveRoleTerms =
+    overrides?.skills !== undefined
+      ? stripRemovedSkillsFromRoleTerms(parsed.roleTerms, parsed.skills, effectiveSkills)
+      : [...parsed.roleTerms];
+
+  const filters: HybridSearchFilters = {
+    cluster: effectiveCluster,
+    workMode: effectiveWorkMode,
+    employmentType: effectiveEmploymentType,
+    experienceLevel: effectiveExperienceLevel,
+    city: effectiveCity,
+    salaryMin: effectiveSalaryMin,
+    skills: effectiveSkills,
+  };
+
+  if (!overrides) {
+    return {
+      filters,
+      detectedChips: [...parsed.detectedChips],
+      roleTerms: effectiveRoleTerms,
+    };
+  }
+
+  const scalarValues: Record<Exclude<DetectedFilterChipKey, "skill">, string | null> = {
+    employmentType: effectiveEmploymentType,
+    cluster: effectiveCluster,
+    workMode: effectiveWorkMode,
+    experienceLevel: effectiveExperienceLevel,
+    city: effectiveCity,
+    salaryMin: effectiveSalaryMin !== null ? String(effectiveSalaryMin) : null,
+  };
+
+  const skillByLower = new Map<string, string>();
+  for (const skill of effectiveSkills) {
+    skillByLower.set(skill.toLowerCase(), skill);
+  }
+
+  const emittedScalars = new Set<Exclude<DetectedFilterChipKey, "skill">>();
+  const emittedSkills = new Set<string>();
+  const rebuiltChips: DetectedFilterChip[] = [];
+
+  for (const chip of parsed.detectedChips) {
+    if (chip.key === "skill") {
+      const normalized = chip.value.trim().toLowerCase();
+      if (skillByLower.has(normalized) && !emittedSkills.has(normalized)) {
+        emittedSkills.add(normalized);
+        rebuiltChips.push(chip);
+      }
+      continue;
+    }
+
+    const expected = scalarValues[chip.key];
+    if (expected === null || emittedScalars.has(chip.key)) {
+      continue;
+    }
+
+    const matches =
+      chip.key === "city"
+        ? chip.value.trim().toLowerCase() === expected.toLowerCase()
+        : chip.value === expected;
+
+    if (matches) {
+      emittedScalars.add(chip.key);
+      rebuiltChips.push(chip);
+    }
+  }
+
+  const scalarOrder: readonly Exclude<DetectedFilterChipKey, "skill">[] = [
+    "employmentType",
+    "cluster",
+    "workMode",
+    "experienceLevel",
+    "city",
+    "salaryMin",
+  ];
+
+  const overrideProvidedByKey: Record<Exclude<DetectedFilterChipKey, "skill">, boolean> = {
+    employmentType: overrides.employmentType !== undefined && overrides.employmentType !== null,
+    cluster: overrides.cluster !== undefined && overrides.cluster !== null,
+    workMode: overrides.workMode !== undefined && overrides.workMode !== null,
+    experienceLevel: overrides.experienceLevel !== undefined && overrides.experienceLevel !== null,
+    city: overrides.city !== undefined && effectiveCity !== null,
+    salaryMin: overrides.salaryMin !== undefined && effectiveSalaryMin !== null,
+  };
+
+  for (const key of scalarOrder) {
+    const val = scalarValues[key];
+    if (val !== null && !emittedScalars.has(key) && overrideProvidedByKey[key]) {
+      emittedScalars.add(key);
+      rebuiltChips.push(formatScalarChip(key, val));
+    }
+  }
+
+  for (const skill of effectiveSkills) {
+    const normalized = skill.toLowerCase();
+    if (!emittedSkills.has(normalized)) {
+      emittedSkills.add(normalized);
+      rebuiltChips.push({
+        key: "skill",
+        value: skill,
+        label: skill,
+      });
+    }
+  }
+
+  return {
+    filters,
+    detectedChips: rebuiltChips,
+    roleTerms: effectiveRoleTerms,
+  };
+}
+
+export function buildOverridesAfterChipRemoval(
+  currentFilters: HybridSearchFilters,
+  currentOverrides: AiSearchOverrides | undefined,
+  chipToRemove: DetectedFilterChip,
+): AiSearchOverrides {
+  const base: AiSearchOverrides = currentOverrides ? { ...currentOverrides } : {};
+
+  if (chipToRemove.key === "skill") {
+    const targetLower = chipToRemove.value.trim().toLowerCase();
+    const remainingSkills = (currentFilters.skills ?? []).filter(
+      (skill: string) => skill.trim().toLowerCase() !== targetLower,
+    );
+    return {
+      ...base,
+      skills: remainingSkills,
+    };
+  }
+
+  return {
+    ...base,
+    [chipToRemove.key]: null,
+  };
+}
+
+export function buildClearAllFiltersOverrides(): AiSearchOverrides {
+  return {
+    cluster: null,
+    workMode: null,
+    employmentType: null,
+    experienceLevel: null,
+    city: null,
+    salaryMin: null,
+    skills: [],
+  };
+}

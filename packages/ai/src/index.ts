@@ -3,6 +3,42 @@ export {
   EMBEDDING_DIMENSIONS,
 } from "@lamarin/db";
 export {
+  type GenerateSmartCoverLetterInput,
+  generateSmartCoverLetter,
+  type SmartCoverLetterCandidateInput,
+  type SmartCoverLetterJobInput,
+  type SmartCoverLetterResult,
+  TOTAL_COVER_LETTER_VARIANTS,
+} from "./cover-letter/template-engine";
+export {
+  type AnalyzeCvResult,
+  type AnalyzeCvWithGeminiInput,
+  analyzeCvWithGemini,
+  buildCvAnalysisPrompts,
+  buildHeuristicCvAnalysis,
+  type CvAnalysisPromptInput,
+  deriveReadinessLabel,
+  extractPdfTextViaGeminiOcr,
+  type GeminiCvAnalysisPayload,
+  MAX_CV_ANALYSIS_CHARS,
+} from "./cv/cv-analyzer";
+export {
+  computeBufferSha256,
+  DEFAULT_MAX_PDF_TEXT_CHARS,
+  type ExtractedPdfTextResult,
+  type ExtractPdfTextOptions,
+  extractTextFromPdfBuffer,
+  InvalidPdfError,
+  MAX_CV_PDF_BYTES,
+  MAX_CV_PDF_PAGES,
+  MIN_EXTRACTED_PDF_CHARS,
+  MIN_READABLE_PDF_CHARS,
+  PdfOcrUnavailableError,
+  sanitizeExtractedCvText,
+  UnreadablePdfError,
+  validatePdfMagicBytes,
+} from "./cv/pdf-extract";
+export {
   buildCvEmbeddingText,
   buildJobEmbeddingText,
   CANONICAL_EMBEDDING_MAX_CHARS,
@@ -15,6 +51,24 @@ export {
   normalizeEmbeddingVector,
   vectorL2Norm,
 } from "./embedding/normalize";
+export {
+  buildDeepMatchAdvicePrompts,
+  buildFallbackDeepMatchAdvice,
+  type DeepMatchAdviceJobInput,
+  type DeepMatchAdviceMatchInput,
+  type DeepMatchPromptInput,
+  type GenerateDeepMatchAdviceInput,
+  generateDeepMatchAdvice,
+} from "./matching/deep-advice";
+export {
+  type ComputedJobMatch,
+  type ComputeJobMatchInput,
+  calibrateVectorSimilarity,
+  computeJobMatchScore,
+  deriveMatchLabel,
+  type JobMatchLabel,
+  normalizeSkillToken,
+} from "./matching/scorer";
 export {
   createGeminiClient,
   type EmbeddingTaskType,
@@ -41,3 +95,18 @@ export {
   type TokenPacer,
   withRetry,
 } from "./provider/retry";
+export {
+  defaultQueryEmbeddingCache,
+  type EmbedSearchQueryInput,
+  type EmbedSearchQueryResult,
+  embedSearchQueryWithCache,
+  normalizeQueryCacheKey,
+  QueryEmbeddingCache,
+  type QueryEmbeddingCacheOptions,
+} from "./search/embedding-cache";
+export {
+  type DetectedFilterChip,
+  type DetectedFilterChipKey,
+  type ParsedNlFilters,
+  parseNaturalLanguageQuery,
+} from "./search/nl-parser";

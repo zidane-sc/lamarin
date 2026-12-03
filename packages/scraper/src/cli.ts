@@ -93,10 +93,14 @@ function parsePositiveIntFlag(raw: string | undefined, fallback: number, name: s
 }
 
 function parseTriggeredBy(raw: string | undefined): ScrapeTriggerSource {
-  if (!raw || raw === "cron") {
+  if (raw === undefined) {
     return "cron";
   }
-  if (raw === "manual") {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized || normalized === "cron") {
+    return "cron";
+  }
+  if (normalized === "manual") {
     return "manual";
   }
   throw new Error(`Invalid --triggered-by value "${raw}": expected "cron" or "manual"`);

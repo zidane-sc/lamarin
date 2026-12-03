@@ -58,7 +58,7 @@ export function CatalogSectionSkeleton() {
           </div>
         </aside>
 
-        <div className="min-w-0 flex-1 grid gap-4 md:grid-cols-2">
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2">
           <JobCardSkeleton />
           <JobCardSkeleton />
           <JobCardSkeleton />

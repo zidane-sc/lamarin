@@ -1,8 +1,9 @@
 import { getActiveCvRefForUser, getJobDetailById, type JobDetailDto } from "@lamarin/db";
-import { ArrowRight, CheckCircle2, FileText, Sparkles } from "lucide-react";
+import { ArrowRight, CheckCircle2, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { buttonVariants } from "@/components/ui/Button";
-import { Chip } from "@/components/ui/Chip";
+import { DeepAdviceClientCard } from "@/components/cv/DeepAdviceClientCard";
+import { CoverLetterCard } from "@/components/tracker/CoverLetterCard";
+import { SaveJobButton } from "@/components/tracker/SaveJobButton";
 import { getAuthSessionContext } from "@/lib/auth";
 import { getPortalDisplayLabel } from "@/lib/catalog/format";
 
@@ -29,13 +30,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
   const savedApplication = userDetail?.userContext?.savedApplication ?? null;
   const latestCoverLetter = userDetail?.userContext?.latestCoverLetter ?? null;
   const deepAdvice = matchReview?.deepAdviceJson ?? null;
-  const whyFitItems = (deepAdvice?.why_fit ?? [])
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
-  const biggestGapText = deepAdvice?.biggest_gap?.trim() ?? "";
-  const hasDeepAdviceSummary = whyFitItems.length > 0 || biggestGapText.length > 0;
-
-  const coverLetterHref = !session
+  const authActionHref = !session
     ? `/login?next=/jobs/${job.id}`
     : !session.isVerified
       ? "/verify-email"
@@ -43,6 +38,27 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
 
   return (
     <div className="space-y-4">
+      {/* 1-Click Save to Tracker */}
+      <div className="rounded-[14px] border border-[#E5E7EB] bg-white p-4 shadow-card">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <p className="text-xs font-bold tracking-wide text-[#111827] uppercase">
+            Pelacak Lamaran
+          </p>
+          <span className="text-[11px] font-medium text-[#5B6779]">
+            {savedApplication ? "Tersimpan" : "1-Klik Simpan"}
+          </span>
+        </div>
+        <SaveJobButton
+          jobId={job.id}
+          initialApplication={
+            savedApplication ? { id: savedApplication.id, status: savedApplication.status } : null
+          }
+          canSave={Boolean(session?.isVerified)}
+          loginHref={!session ? `/login?next=/jobs/${job.id}` : "/verify-email"}
+          className="w-full sm:w-full"
+        />
+      </div>
+
       {matchReview ? (
         <div className="bg-midnight-petrol rounded-[14px] border border-[#134E4A] p-6 text-white shadow-proof">
           <div className="flex items-start justify-between gap-3 border-b border-white/15 pb-4">
@@ -184,125 +200,54 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
             </li>
           </ul>
 
-          <Link
-            href="/cv"
-            className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-4 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2DD4BF]"
-          >
-            <span>Cek Kecocokan dengan CV-mu →</span>
-          </Link>
+          {(() => {
+            const ctaHref = !session?.isVerified
+              ? authActionHref
+              : activeCvRef && !activeCvRef.shareUnlockedAt
+                ? "/cv/share"
+                : "/cv";
+            const ctaLabel = !session
+              ? "Masuk untuk Cek Kecocokan →"
+              : !session.isVerified
+                ? "Verifikasi Email & Cek CV →"
+                : activeCvRef && !activeCvRef.shareUnlockedAt
+                  ? "Buka Kunci Skor via Bagikan →"
+                  : "Cek Kecocokan dengan CV-mu →";
+
+            return (
+              <Link
+                href={ctaHref}
+                className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-4 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2DD4BF]"
+              >
+                <span>{ctaLabel}</span>
+              </Link>
+            );
+          })()}
         </div>
       )}
 
-      {/* Saran Taktis AI Teaser / Cached Summary Card */}
-      <div className="rounded-[14px] border border-[#E5E7EB] bg-white p-6 shadow-card">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Chip variant="teal">Saran Taktis AI</Chip>
-          {deepAdvice ? (
-            <Chip variant="match">Tersimpan · Cache AI</Chip>
-          ) : (
-            <Chip variant="neutral">{matchReview ? "Siap Dianalisis" : "Khusus Pemilik CV"}</Chip>
-          )}
-        </div>
+      <DeepAdviceClientCard
+        jobId={job.id}
+        initialAdvice={deepAdvice}
+        hasCv={Boolean(activeCvRef)}
+        isShareUnlocked={Boolean(activeCvRef?.shareUnlockedAt)}
+        loginHref={authActionHref}
+      />
 
-        <h2 className="mt-3 text-base font-bold text-[#111827]">
-          {hasDeepAdviceSummary
-            ? "Ringkasan Strategi Melamar"
-            : "Strategi Melamar & Pertanyaan Wawancara"}
-        </h2>
-
-        {hasDeepAdviceSummary ? (
-          <div className="mt-2 space-y-2.5 text-xs leading-relaxed text-[#334155]">
-            {whyFitItems.length > 0 ? (
-              <ul className="space-y-1.5">
-                {whyFitItems.slice(0, 2).map((reason) => (
-                  <li key={reason} className="flex items-start gap-2">
-                    <span
-                      aria-hidden="true"
-                      className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#0F766E]"
-                    />
-                    <span>{reason}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-
-            {biggestGapText ? (
-              <p className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11.5px] font-medium text-[#B45309]">
-                Celah prioritas: {biggestGapText}
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <p className="mt-1.5 text-xs leading-relaxed text-[#5B6779]">
-            Dapatkan poin CV yang paling relevan untuk ditonjolkan, celah skill prioritas, dan
-            prediksi pertanyaan wawancara untuk peran {job.title}.
-          </p>
-        )}
-
-        {!matchReview ? (
-          <Link
-            href="/cv"
-            className={buttonVariants({
-              variant: "soft",
-              size: "sm",
-              className: "mt-4 min-h-[44px] w-full sm:min-h-[38px]",
-            })}
-          >
-            <span>Cek Kecocokan dengan CV-mu →</span>
-          </Link>
-        ) : null}
-      </div>
-
-      {/* Instant Cover Letter Preview Card */}
-      <div className="rounded-[14px] border border-[#E5E7EB] bg-white p-6 shadow-card">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]">
-              <FileText className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <h2 className="text-base font-bold text-[#111827]">Draf Surat Lamaran</h2>
-          </div>
-          <Chip variant="teal">Template Pintar · Instan</Chip>
-        </div>
-
-        <p className="mt-2.5 text-xs leading-relaxed text-[#5B6779]">
-          Susun surat lamaran yang selaras dengan posisi{" "}
-          <span className="font-semibold text-[#334155]">{job.title}</span> di{" "}
-          <span className="font-semibold text-[#334155]">{job.companyName}</span> dalam Bahasa
-          Indonesia atau Inggris.
-        </p>
-
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          <Chip variant={latestCoverLetter ? "match" : "neutral"}>
-            {latestCoverLetter
-              ? "Draf tersimpan untuk lowongan ini"
-              : !session
-                ? "Tersedia setelah masuk & verifikasi email"
-                : !session.isVerified
-                  ? "Verifikasi email diperlukan"
-                  : "Siap disusun setelah CV aktif"}
-          </Chip>
-          {savedApplication ? <Chip variant="teal">Tersimpan di Tracker</Chip> : null}
-        </div>
-
-        <Link
-          href={coverLetterHref}
-          className={buttonVariants({
-            variant: "secondary",
-            size: "md",
-            className: "mt-4 min-h-[44px] w-full",
-          })}
-        >
-          <span>
-            {!session
-              ? "Masuk untuk Buka Draf"
-              : !session.isVerified
-                ? "Verifikasi Email"
-                : "Buka Halaman CV"}
-          </span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
-      </div>
+      <CoverLetterCard
+        jobId={job.id}
+        initialDraft={
+          latestCoverLetter
+            ? {
+                content: latestCoverLetter.content,
+                language: latestCoverLetter.language,
+                tone: latestCoverLetter.tone,
+              }
+            : null
+        }
+        canGenerate={Boolean(session?.isVerified)}
+        loginHref={authActionHref}
+      />
     </div>
   );
 }

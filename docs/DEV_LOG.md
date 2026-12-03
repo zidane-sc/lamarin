@@ -71,40 +71,61 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
 
 ---
 
-## M3 — AI Natural Language & Vector Search *(Menunggu Eksekusi)*
-- **Tanggal / Agent:** —
-- **Ringkasan Implementasi:** —
-- **Kendala & Solusi:** —
-- **Hasil Uji & Verifikasi:** —
+## M3 — AI Natural Language & Vector Search *(Selesai & Terverifikasi Lokal — `2026-12-03`)*
+- **Tanggal / Agent:** `2026-12-03` (Orchestrator + `review-m3-ai-search` + `fix-m3-ai-search`)
+- **Ringkasan Implementasi:**
+  - **`@lamarin/ai`:** `parseNaturalLanguageQuery` deterministik (`0 Flash LLM`) untuk query `ID`/`EN` (`role`, `skills`, `workMode`, `employmentType`, `experienceLevel`, `city`, `salaryMin`, `cluster`, plus alias skill & sub-kota) serta `QueryEmbeddingCache` + `embedSearchQueryWithCache` (TTL cache key ternormalisasi & terisolasi `embeddingModel`).
+  - **`@lamarin/db` & `@lamarin/web`:** `hybridSearchJobs` di dalam `db.transaction()` dengan `SET LOCAL hnsw.iterative_scan = relaxed_order`, `max_scan_tuples = 20000`, `ef_search = 100` (fallback `ef_search = 200` pada `pgvector < 0.8.0`), `MATERIALIZED CTE`, kaskade *Smart Relaxation* 4 tingkat (`city+salary` → `workMode+exp` → `employmentType` → `cluster`), `POST /api/search/ai` (`requireVerifiedUser`, rate-limit `30 req/jam` khusus uncached embedding call, `Server-Timing`), serta `/ai-search` & `SearchCapsule` (`Filter terdeteksi:` chip removal, relaxation banner, indikator kuota).
+- **Kendala & Solusi (Review Loop):**
+  1. *Model cache & city sub-region mismatch:* Query embedding cache key & filter vector sebelumnya tidak menyertakan `embeddingModel`, dan query `"Jakarta Selatan"`/`"Jabodetabek"` bisa 0 hasil jika scraper menormalisasi `city = 'Jakarta'`. Diperbaiki dengan filter `embedding_model`, scoping key cache per model, ekspansi `buildCityFilterSql` + `buildCityMatchBoostSql`, serta kaskade relaksasi 4 tahap.
+  2. *Edge case parser & quota burn:* Menambahkan stopword Indonesia, pemisahan span `next js`/`node js`/`express js` agar tidak salah memicu `JavaScript`, deteksi batas atas `"maksimal 5 juta"` + `"bukan wfh"`, serta memastikan cache hit tidak membakar kuota 30/jam.
+- **Hasil Uji & Verifikasi:** Unit tests `nl-parser.test.ts` (30+ prompt), `ai-search.test.ts` (`21` tests), & `ai-search-route.test.ts` (`18` tests) lulus; live E2E `/ai-search` Desktop & Mobile + `EXPLAIN ANALYZE` HNSW (`0.380 ms`) lulus.
 
 ---
 
-## M4 — AI CV Review, PDF OCR Fallback, Share Card, & Match Ranking *(Menunggu Eksekusi)*
-- **Tanggal / Agent:** —
-- **Ringkasan Implementasi:** —
-- **Kendala & Solusi:** —
-- **Hasil Uji & Verifikasi:** —
+## M4 — AI CV Review, PDF OCR Fallback, Share-to-Unlock, & Match Ranking *(Selesai & Terverifikasi Lokal — `2026-12-03`)*
+- **Tanggal / Agent:** `2026-12-03` (Orchestrator + `review-m4-cv-matching` + `fix-m4-cv-matching`)
+- **Ringkasan Implementasi:**
+  - **`@lamarin/ai`:** `extractPdfText` (validasi magic bytes `%PDF-`, batas `3 MB` & `15` halaman, `unpdf`, fallback OCR `gemini-2.5-flash` hanya saat teks `< 120` char), `analyzeCvWithGemini` (`1` call + `1x` JSON repair retry + XML delimiter `<untrusted_cv_document>`), `buildCvEmbeddingText` (**0 PII**), `computeJobMatchScore` (`45% Semantic + 35% Skill Overlap + 20% Fit` dengan kamus sinonim `ID`/`EN`), serta `generateDeepMatchAdvice`.
+  - **`@lamarin/db` & `@lamarin/web`:** `POST /api/cv/analyze` (multipart langsung, in-flight mutex `409`, cache `file_sha256` dengan reaktivasi transaksi, kuota `10/24j` hanya saat sukses), `GET/PATCH/DELETE /api/cv/[id]`, `POST /api/cv/[id]/unlock-share`, `DELETE /api/account/cv-data` (hapus Storage `cv-files` sebelum DB), `GET /api/matches` (Top-60 HNSW + batch upsert + blokir `403 SHARE_LOCKED`), `POST /api/matches/[jobId]/deep-review` (`5/24j`, cache permanen `job_match_reviews`), `/cv`, `/cv/share` (Canvas PNG `1:1` & `9:16` + privacy toggle default ON + `document.fonts.ready` + transparansi Tahap 1–2), & Copilot `/jobs/[id]`.
+- **Kendala & Solusi (Review Loop):**
+  1. *P0 Client-server envelope mismatch (`json?.ok`):* Komponen M4 sebelumnya memeriksa `json?.ok` sementara `apiSuccess()` mengembalikan `{ data }`. Diselaraskan di `CvReviewStudio`, `ShareScoreStudio`, dan `DeepAdviceClientCard`.
+  2. *P1 Vector taskType, re-embedding PATCH, & fallback cache poisoning:* Mengubah embedding CV ke `RETRIEVAL_QUERY`, memaksa re-embedding saat `targetRole` berubah di `PATCH /api/cv/[id]`, menghitung `vectorSimilarity` nyata dari PG untuk `deep-review`, menahan `503` tanpa meracuni cache saat Gemini gagal, serta menghapus objek Storage sebelum baris DB.
+- **Hasil Uji & Verifikasi:** Unit tests `cv-engine.test.ts` (`16`), `matching-scorer.test.ts` (`9`), `cv-matches.test.ts` (`16`), & `cv-matches-routes.test.ts` (`22`) lulus; live anti-bypass Share-to-Unlock + Playwright `/cv` → `/cv/share` → `/cv` unlocked & `/api/matches 200` lulus.
 
 ---
 
-## M5 — Smart Template Cover Letter & Application Tracker *(Menunggu Eksekusi)*
-- **Tanggal / Agent:** —
-- **Ringkasan Implementasi:** —
-- **Kendala & Solusi:** —
-- **Hasil Uji & Verifikasi:** —
+## M5 — Smart Template Cover Letter & Application Tracker *(Selesai & Terverifikasi Lokal — `2026-12-03`)*
+- **Tanggal / Agent:** `2026-12-03` (Orchestrator + `review-m5-cover-tracker` + `fix-m5-cover-tracker`)
+- **Ringkasan Implementasi:**
+  - **`@lamarin/ai`:** `generateSmartCoverLetter` (`0 Flash LLM`, bilingual `ID`/`EN` × 3 tone `formal`/`semi-formal`/`startup` × 3 variasi kalimat, tanpa residu `undefined`/spasi ganda saat profil CV opsional kosong).
+  - **`@lamarin/db` & `@lamarin/web`:** `listSavedApplicationsForUser` (strictly **1 query SQL** CTE `user_apps` + `counts` + `paged` join `jobs` / `cv_profiles` / `job_match_reviews` / `cover_letters`), API `/api/cover-letters/generate` & `/api/applications*` (rate-limit `60/menit`, IDOR guard `user_id`), `CoverLetterCard` di `/jobs/[id]`, `SaveJobButton` (konfirmasi hapus 2 langkah), & `/tracker` (Kanban 5 kolom / List, filter portal & draf surat, optimistic move + rollback, debounced note autosave + flush unmount, tap target mobile `>= 44px`).
+- **Kendala & Solusi (Review Loop):** Memperbaiki regresi status `saved` saat simpan ulang lamaran berstatus lanjut (`applied`/`interview`/`offer`), sinkronisasi `applied_at` pada transisi status lanjut, akurasi KPI lintas status di 1 query CTE, dan tab tunggal di mobile Kanban agar tidak menumpuk 5 kolom vertikal.
+- **Hasil Uji & Verifikasi:** Unit tests `cover-letter.test.ts` (`7`), `tracker-admin.test.ts` (`7`), & `tracker-cover-letter-routes.test.ts` (`14`) lulus; `EXPLAIN ANALYZE` 1-query tracker (`0.149 ms`) & Playwright E2E `/jobs/[id]` + `/tracker` (simpan, generate variasi surat, salin, pindah status & reload persist) lulus.
 
 ---
 
-## M6 — Admin Scraper Dashboard, Halaman Informasi, & Feedback *(Menunggu Eksekusi)*
-- **Tanggal / Agent:** —
-- **Ringkasan Implementasi:** —
-- **Kendala & Solusi:** —
-- **Hasil Uji & Verifikasi:** —
+## M6 — Admin Scraper Dashboard, Halaman Informasi, & Exhibition Feedback *(Selesai & Terverifikasi Lokal — `2026-12-03`)*
+- **Tanggal / Agent:** `2026-12-03` (Orchestrator + `review-m6-admin-info-feedback` + `fix-m6-admin-info-feedback`)
+- **Ringkasan Implementasi:**
+  - **API & Worker:** `POST /api/feedback` (IP rate-limit), `GET /api/admin/scraper`, `POST /api/admin/scraper/trigger` (`requireAdmin()` DB role + `workflow_dispatch` cooldown `300s` + rollback bucket saat gagal + `recordManualQueuedScrapeRun`), `PATCH /api/admin/jobs/[id]` (`revalidateTag(..., { expire: 0 })`), `GET /api/admin/feedback?format=csv` (streaming cursor + RFC 4180 + formula-injection neutralization `'=+-@`), serta dukungan `--portal=all` & `--triggered-by=` di `scrape-jobs.yml` & CLI scraper.
+  - **UI:** `/admin/scraper` (3 tab + `AbortController` filter + optimistic toggle + `Server-Timing`), `/cara-kerja` (dislaimer *Human-in-the-Loop*), `/partner`, `/tim` (profil kreator solo **Muhammad Zidane Sc** & kredit tim mahasiswa UBSI), & `/feedback` (form 3 rating + komentar).
+- **Kendala & Solusi (Review Loop):** Memperbaiki crash workflow saat input portal default `"all"`, memindahkan validasi env GitHub sebelum konsumsi cooldown, mem-fetch batch 1 CSV sebelum membentuk `ReadableStream` agar error DB mengembalikan JSON `500` alih-alih file CSV korup, serta menambah indeks `idx_exhibition_feedback_created` & `idx_saved_apps_user_updated_id`.
+- **Hasil Uji & Verifikasi:** Unit tests `admin-routes.test.ts` (`22`), `feedback-route.test.ts` (`6`), & `cli.test.ts` (`7`) lulus; Playwright `/cara-kerja`, `/partner`, `/tim`, `/feedback`, `/admin/scraper` + CSV `'=SUM(1+1)` check lulus.
 
 ---
 
-## M7 — QA, Security Hardening, & Public Deploy *(Menunggu Eksekusi)*
-- **Tanggal / Agent:** —
-- **Ringkasan Implementasi:** —
-- **Kendala & Solusi:** —
-- **Hasil Uji & Verifikasi:** —
+## M7 — QA, Security Hardening, & Kesiapan Deploy *(Lokal Terverifikasi — Menunggu Deploy Vercel)*
+- **Tanggal / Agent:** `2026-12-03` (Orchestrator QA & Security Sweep)
+- **Ringkasan Verifikasi & Perbaikan:**
+  - **Dependency Hardening:** Upgrade `zod` ke `^4.6.7` di seluruh workspace sehingga `pnpm audit --prod --audit-level=high` bersih (`0` kerentanan).
+  - **Quality Gate Akhir:** `pnpm typecheck` (`4/5` workspace packages, `0` error), `pnpm lint` (`biome check .`, `219` file, `0` error), `pnpm test` (`31` file test, **`344/344`** tests lulus: `db` 77, `ai` 61, `scraper` 67, `web` 139), & `pnpm build` (Next.js 16.5.0 Turbopack, `0` error).
+  - **Audit SQL & Performa (`lamarin-pg-test` / `pgvector 0.8.7`):**
+    1. Catalog keyset unfiltered (`idx_jobs_active_keyset`): `Index Scan` **`0.041 ms`** (cluster-filtered `idx_jobs_active_cluster_filters`: **`0.093 ms`**)
+    2. Single-pass catalog facets (`COUNT FILTER`): **`0.100 ms`**
+    3. Portal status 1-scan CTE + `DISTINCT ON`: **`0.221 ms`**
+    4. Hybrid AI Search HNSW (`SET LOCAL hnsw.iterative_scan = relaxed_order`, `max_scan_tuples = 20000`, `ef_search = 100`, `idx_jobs_active_embedding_hnsw`): **`0.380 ms`**
+    5. Tracker 1-query CTE + status counts (`listSavedApplicationsForUser`): **`0.149 ms`**
+  - **Audit Keamanan & RLS Langsung:** `gitleaks detect` (`0` leak), `pnpm audit --prod` (`0` vulnerability), `0` secret di `NEXT_PUBLIC_*`, `Server-Timing` aktif di API publik & terproteksi, header CSP/`X-Frame-Options: DENY`/`nosniff`/`Permissions-Policy`/`Referrer-Policy` aktif, CSRF origin mismatch `403`, HMAC replay window `403`/`200`, open redirect diblokir, Share-to-Unlock `403 SHARE_LOCKED` anti-bypass, dan 10 uji `SET LOCAL ROLE authenticated` langsung di PostgreSQL (blokir unverified `INSERT`, cross-user IDOR, akses langsung `cv_profiles`/`rate_limit_buckets`, `INSERT` klien `ai_usage_logs`/`exhibition_feedback`, dan eskalasi `profiles.role`/`email_verified_at`).
+  - **Playwright E2E (`1440x900` & `390x844`):** **40 viewport** lintas persona Guest, Unverified, Verified (locked CV → Share-to-Unlock → unlocked CV + `/api/matches` → `/ai-search` → `/jobs/[id]` + Cover Letter → `/tracker`), & Admin (`/admin/scraper` + CSV injection): **`0` console error, `0` page error, `0` HTTP 5xx, `0` horizontal overflow, `0` dev jargon, `0` pelanggaran `.tnum-strict`, `Max CLS: 0.0000`**.
+- **Sisa Langkah Eksternal:** Provisioning project Supabase + Vercel produksi, set env server (`DATABASE_URL`, `DIRECT_URL`, `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `RATE_LIMIT_SALT`, `REVALIDATE_WEBHOOK_SECRET`, `GITHUB_DISPATCH_*`), eksekusi `db:migrate` + `scraper:reembed` ke DB produksi, dan uji URL publik + QR code pameran.

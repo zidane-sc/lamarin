@@ -22,14 +22,15 @@ export function isPortalKey(value: string): value is PortalKey {
 }
 
 export function parsePortalList(raw: string | undefined | null): PortalKey[] {
-  if (!raw?.trim()) {
+  const trimmed = raw?.trim();
+  if (!trimmed || trimmed.toLowerCase() === "all") {
     return [...PORTAL_KEYS];
   }
 
   const parsed: PortalKey[] = [];
   const seen = new Set<PortalKey>();
 
-  for (const token of raw.split(",")) {
+  for (const token of trimmed.split(",")) {
     const normalized = token.trim().toLowerCase();
     if (!normalized) {
       continue;

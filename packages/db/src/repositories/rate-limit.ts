@@ -122,6 +122,14 @@ export async function releaseInFlightLock(bucketKey: string, lockToken: string):
     );
 }
 
+export async function deleteRateLimitBucket(bucketKey: string): Promise<void> {
+  if (!bucketKey || bucketKey.trim().length === 0) {
+    return;
+  }
+
+  await db.delete(rateLimitBuckets).where(eq(rateLimitBuckets.bucketKey, bucketKey.trim()));
+}
+
 export async function cleanupExpiredRateLimits(): Promise<number> {
   const client = getPgClient();
   const result = await client`

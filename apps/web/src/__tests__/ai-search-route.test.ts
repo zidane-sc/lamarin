@@ -1,0 +1,774 @@
+import type { EmbedSearchQueryResult, ParsedNlFilters } from "@lamarin/ai";
+import type * as DbModule from "@lamarin/db";
+import type {
+  ActiveUnlockedCvRef,
+  AiQuotaStatus,
+  DbHealthResult,
+  HybridSearchItemDto,
+  HybridSearchResult,
+} from "@lamarin/db";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET, POST } from "@/app/api/search/ai/route";
+import type * as RateLimitModule from "@/lib/rate-limit";
+import {
+  buildClearAllFiltersOverrides,
+  buildOverridesAfterChipRemoval,
+  mergeNlFiltersWithOverrides,
+} from "@/lib/search/ai-search";
+
+const {
+  getSupabaseUserMock,
+  getUserProfileRoleMock,
+  checkRateLimitMock,
+  acquireInFlightLockMock,
+  releaseInFlightLockMock,
+  getAiUsageQuotaStatusMock,
+  recordAiUsageLogMock,
+  getActiveCvRefForUserMock,
+  checkDbHealthMock,
+  hybridSearchJobsMock,
+  parseNaturalLanguageQueryMock,
+  embedSearchQueryWithCacheMock,
+} = vi.hoisted(() => ({
+  getSupabaseUserMock: vi.fn(),
+  getUserProfileRoleMock: vi.fn(),
+  checkRateLimitMock: vi.fn(),
+  acquireInFlightLockMock: vi.fn(),
+  releaseInFlightLockMock: vi.fn(),
+  getAiUsageQuotaStatusMock: vi.fn(),
+  recordAiUsageLogMock: vi.fn(),
+  getActiveCvRefForUserMock: vi.fn(),
+  checkDbHealthMock: vi.fn(),
+  hybridSearchJobsMock: vi.fn(),
+  parseNaturalLanguageQueryMock: vi.fn(),
+  embedSearchQueryWithCacheMock: vi.fn(),
+}));
+
+vi.mock("@/lib/supabase/server", () => ({
+  hasSupabasePublicEnv: () => true,
+  createServerSupabaseClient: async () => ({
+    auth: {
+      getUser: getSupabaseUserMock,
+    },
+  }),
+}));
+
+vi.mock("@/lib/rate-limit", async (importOriginal) => {
+  const actual = await importOriginal<typeof RateLimitModule>();
+  return {
+    ...actual,
+    checkRateLimit: checkRateLimitMock,
+    acquireInFlightLock: acquireInFlightLockMock,
+    releaseInFlightLock: releaseInFlightLockMock,
+  };
+});
+
+vi.mock("@lamarin/ai", () => ({
+  parseNaturalLanguageQuery: parseNaturalLanguageQueryMock,
+  embedSearchQueryWithCache: embedSearchQueryWithCacheMock,
+}));
+
+vi.mock("@lamarin/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof DbModule>();
+  return {
+    ...actual,
+    AI_SEARCH_HOURLY_LIMIT: 30,
+    getUserProfileRole: getUserProfileRoleMock,
+    getAiUsageQuotaStatus: getAiUsageQuotaStatusMock,
+    recordAiUsageLog: recordAiUsageLogMock,
+    getActiveCvRefForUser: getActiveCvRefForUserMock,
+    checkDbHealth: checkDbHealthMock,
+    hybridSearchJobs: hybridSearchJobsMock,
+  };
+});
+
+const TEST_USER_ID = "11111111-1111-4111-8111-111111111111";
+const TEST_CV_ID = "22222222-2222-4222-8222-222222222222";
+const TEST_JOB_ID = "33333333-3333-4333-8333-333333333333";
+
+const ALLOWED_BURST_RL = {
+  allowed: true,
+  limit: 6,
+  remaining: 5,
+  resetAt: new Date("2026-12-03T12:01:00.000Z"),
+  retryAfterSeconds: 0,
+  headers: {
+    "X-RateLimit-Limit": "6",
+    "X-RateLimit-Remaining": "5",
+    "X-RateLimit-Reset": "1796299260",
+  },
+};
+
+const DEFAULT_PARSED_FILTERS: ParsedNlFilters = {
+  rawQuery: "magang backend golang remote di Jakarta",
+  normalizedQuery: "backend golang",
+  roleTerms: ["backend", "golang", "postgresql"],
+  skills: ["Golang", "PostgreSQL"],
+  cluster: "software-it",
+  workMode: "remote",
+  employmentType: "internship",
+  experienceLevel: "intern",
+  city: "Jakarta",
+  salaryMin: 4_000_000,
+  detectedChips: [
+    { key: "employmentType", value: "internship", label: "Magang / Intern" },
+    { key: "cluster", value: "software-it", label: "Software & IT" },
+    { key: "workMode", value: "remote", label: "Remote" },
+    { key: "city", value: "Jakarta", label: "Kota: Jakarta" },
+    { key: "skill", value: "Golang", label: "Golang" },
+    { key: "skill", value: "PostgreSQL", label: "PostgreSQL" },
+  ],
+};
+
+const DEFAULT_JOB_ITEM: HybridSearchItemDto = {
+  id: TEST_JOB_ID,
+  sourcePortal: "glints",
+  sourceUrl: "https://glints.com/id/opportunities/jobs/backend-golang-intern/123",
+  title: "Backend Engineer Intern (Golang)",
+  companyName: "PT Awan Nusantara",
+  companyLogoUrl: null,
+  locationRaw: "Jakarta Selatan",
+  city: "Jakarta",
+  workMode: "remote",
+  employmentType: "internship",
+  categoryCluster: "software-it",
+  experienceLevel: "intern",
+  salaryMin: 4_500_000,
+  salaryMax: 6_000_000,
+  salaryCurrency: "IDR",
+  summaryShort: "Membangun layanan API Golang.",
+  requiredSkills: ["Golang", "PostgreSQL"],
+  preferredSkills: ["Docker"],
+  isFeatured: true,
+  status: "active",
+  postedAt: new Date("2026-12-02T09:00:00.000Z"),
+  lastSeenAt: new Date("2026-12-03T09:00:00.000Z"),
+  matchSummary: null,
+  relevanceScore: 92,
+  vectorSimilarity: 0.89,
+  keywordScore: 0.78,
+  matchedTerms: ["Golang", "Backend", "Remote"],
+};
+
+function makeQuota(overrides: Partial<AiQuotaStatus> = {}): AiQuotaStatus {
+  const futureReset = new Date(Date.now() + 35 * 60 * 1000).toISOString();
+  return {
+    used: 5,
+    limit: 30,
+    remaining: 25,
+    resetAt: futureReset,
+    ...overrides,
+  };
+}
+
+function makePostRequest(
+  body: unknown,
+  options: { origin?: string | null; rawBody?: string } = {},
+): Request {
+  const origin = options.origin === undefined ? "https://app.lamarin.id" : options.origin;
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  if (origin !== null) {
+    headers.origin = origin;
+  }
+
+  return new Request("https://app.lamarin.id/api/search/ai", {
+    method: "POST",
+    headers,
+    body: options.rawBody ?? JSON.stringify(body),
+  });
+}
+
+describe("GET & POST /api/search/ai", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.lamarin.id");
+
+    getSupabaseUserMock.mockResolvedValue({
+      data: {
+        user: {
+          id: TEST_USER_ID,
+          email: "mahasiswa@kampus.ac.id",
+          email_confirmed_at: "2026-12-01T10:00:00.000Z",
+          user_metadata: { full_name: "Budi Santoso" },
+        },
+      },
+      error: null,
+    });
+    getUserProfileRoleMock.mockResolvedValue({ role: "user" });
+    checkRateLimitMock.mockResolvedValue(ALLOWED_BURST_RL);
+    acquireInFlightLockMock.mockResolvedValue("lock-token-1");
+    releaseInFlightLockMock.mockResolvedValue(undefined);
+    getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota());
+    recordAiUsageLogMock.mockResolvedValue(undefined);
+    getActiveCvRefForUserMock.mockResolvedValue({
+      id: TEST_CV_ID,
+      shareUnlockedAt: new Date("2026-12-02T08:00:00.000Z"),
+      targetRole: "Backend Engineer",
+    } satisfies ActiveUnlockedCvRef);
+    checkDbHealthMock.mockResolvedValue({
+      ok: true,
+      pgvectorVersion: "0.8.0",
+      supportsIterativeScan: true,
+      latencyMs: 4,
+    } satisfies DbHealthResult);
+    parseNaturalLanguageQueryMock.mockReturnValue(DEFAULT_PARSED_FILTERS);
+    embedSearchQueryWithCacheMock.mockResolvedValue({
+      embedding: [0.1, 0.2, 0.3],
+      cacheHit: false,
+      usedVectorSearch: true,
+      degradedReason: null,
+    } satisfies EmbedSearchQueryResult);
+    hybridSearchJobsMock.mockResolvedValue({
+      items: [DEFAULT_JOB_ITEM],
+      totalCandidates: 1,
+      relaxed: false,
+      relaxedFilters: [],
+      relaxationMessage: null,
+      usedVectorSearch: true,
+      iterativeScanApplied: true,
+    } satisfies HybridSearchResult);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  describe("GET /api/search/ai", () => {
+    it("returns 401 UNAUTHENTICATED when no active session exists", async () => {
+      getSupabaseUserMock.mockResolvedValue({ data: { user: null }, error: null });
+
+      const res = await GET();
+      expect(res.status).toBe(401);
+      const json = await res.json();
+      expect(json.error.code).toBe("UNAUTHENTICATED");
+    });
+
+    it("returns 403 EMAIL_NOT_VERIFIED when user email is unverified", async () => {
+      getSupabaseUserMock.mockResolvedValue({
+        data: {
+          user: {
+            id: TEST_USER_ID,
+            email: "unverified@kampus.ac.id",
+            email_confirmed_at: null,
+            user_metadata: {},
+          },
+        },
+        error: null,
+      });
+
+      const res = await GET();
+      expect(res.status).toBe(403);
+      const json = await res.json();
+      expect(json.error.code).toBe("EMAIL_NOT_VERIFIED");
+    });
+
+    it("returns 200 with hourly quota and private no-store cache headers", async () => {
+      const quota = makeQuota({ used: 4, remaining: 26 });
+      getAiUsageQuotaStatusMock.mockResolvedValue(quota);
+
+      const res = await GET();
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(res.headers.get("Server-Timing")).toContain("quota");
+
+      const json = await res.json();
+      expect(json.data).toEqual({ quota });
+      expect(getAiUsageQuotaStatusMock).toHaveBeenCalledWith({
+        userId: TEST_USER_ID,
+        actionType: "nl_search",
+        limit: 30,
+        windowSeconds: 3600,
+      });
+    });
+  });
+
+  describe("POST /api/search/ai", () => {
+    it("rejects cross-origin POST with 403 INVALID_ORIGIN", async () => {
+      const res = await POST(
+        makePostRequest({ query: "magang backend golang" }, { origin: "https://evil.example.com" }),
+      );
+
+      expect(res.status).toBe(403);
+      const json = await res.json();
+      expect(json.error.code).toBe("INVALID_ORIGIN");
+      expect(getSupabaseUserMock).not.toHaveBeenCalled();
+    });
+
+    it("rejects unauthenticated requests with 401 UNAUTHENTICATED", async () => {
+      getSupabaseUserMock.mockResolvedValue({ data: { user: null }, error: null });
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(401);
+      const json = await res.json();
+      expect(json.error.code).toBe("UNAUTHENTICATED");
+    });
+
+    it("rejects unverified email users with 403 EMAIL_NOT_VERIFIED", async () => {
+      getSupabaseUserMock.mockResolvedValue({
+        data: {
+          user: {
+            id: TEST_USER_ID,
+            email: "belum-verif@kampus.ac.id",
+            email_confirmed_at: null,
+            user_metadata: {},
+          },
+        },
+        error: null,
+      });
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(403);
+      const json = await res.json();
+      expect(json.error.code).toBe("EMAIL_NOT_VERIFIED");
+    });
+
+    it("rejects invalid body (too short query and unknown strict keys) with 400 VALIDATION_ERROR", async () => {
+      const shortRes = await POST(makePostRequest({ query: "go" }));
+      expect(shortRes.status).toBe(400);
+      const shortJson = await shortRes.json();
+      expect(shortJson.error.code).toBe("VALIDATION_ERROR");
+
+      const extraKeyRes = await POST(
+        makePostRequest({ query: "magang backend golang", unexpectedField: "hack" }),
+      );
+      expect(extraKeyRes.status).toBe(400);
+      const extraJson = await extraKeyRes.json();
+      expect(extraJson.error.code).toBe("VALIDATION_ERROR");
+
+      const badOverrideRes = await POST(
+        makePostRequest({
+          query: "magang backend golang",
+          overrides: { unknownFilter: "abc" },
+        }),
+      );
+      expect(badOverrideRes.status).toBe(400);
+      const badOverrideJson = await badOverrideRes.json();
+      expect(badOverrideJson.error.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("returns 429 RATE_LIMITED with Retry-After when burst rate limit is exceeded", async () => {
+      checkRateLimitMock.mockResolvedValue({
+        allowed: false,
+        limit: 6,
+        remaining: 0,
+        resetAt: new Date("2026-12-03T12:01:00.000Z"),
+        retryAfterSeconds: 27,
+        headers: {
+          "X-RateLimit-Limit": "6",
+          "X-RateLimit-Remaining": "0",
+          "X-RateLimit-Reset": "1796299260",
+          "Retry-After": "27",
+        },
+      });
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(429);
+      expect(res.headers.get("Retry-After")).toBe("27");
+      const json = await res.json();
+      expect(json.error.code).toBe("RATE_LIMITED");
+      expect(checkRateLimitMock).toHaveBeenCalledWith({
+        bucketKey: `api:search:ai:burst:${TEST_USER_ID}`,
+        limit: 6,
+        windowSeconds: 60,
+      });
+      expect(acquireInFlightLockMock).not.toHaveBeenCalled();
+      expect(getAiUsageQuotaStatusMock).not.toHaveBeenCalled();
+    });
+
+    it("returns 409 ANALYSIS_IN_PROGRESS when per-user in-flight lock is already held", async () => {
+      acquireInFlightLockMock.mockResolvedValue(null);
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(409);
+
+      const json = await res.json();
+      expect(json.error.code).toBe("ANALYSIS_IN_PROGRESS");
+      expect(json.error.message).toBe(
+        "Pencarian AI sebelumnya masih diproses. Tunggu sebentar lalu coba lagi.",
+      );
+      expect(acquireInFlightLockMock).toHaveBeenCalledWith(`lock:ai-search:${TEST_USER_ID}`, 30);
+      expect(getAiUsageQuotaStatusMock).not.toHaveBeenCalled();
+      expect(hybridSearchJobsMock).not.toHaveBeenCalled();
+      expect(releaseInFlightLockMock).not.toHaveBeenCalled();
+    });
+
+    it("returns 429 RATE_LIMITED with Retry-After and quota headers when hourly quota is exhausted", async () => {
+      const resetIso = new Date(Date.now() + 1_200 * 1000).toISOString();
+      getAiUsageQuotaStatusMock.mockResolvedValue(
+        makeQuota({ used: 30, limit: 30, remaining: 0, resetAt: resetIso }),
+      );
+
+      const res = await POST(makePostRequest({ query: "magang backend golang remote" }));
+      expect(res.status).toBe(429);
+      expect(res.headers.get("X-RateLimit-Limit")).toBe("30");
+      expect(res.headers.get("X-RateLimit-Remaining")).toBe("0");
+      expect(Number(res.headers.get("X-RateLimit-Reset"))).toBeGreaterThan(0);
+      expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+
+      const json = await res.json();
+      expect(json.error.code).toBe("RATE_LIMITED");
+      expect(json.error.message).toBe(
+        "Kuota pencarian AI jam ini (30/30) sudah penuh. Coba lagi nanti atau gunakan Cari Katalog gratis.",
+      );
+      expect(hybridSearchJobsMock).not.toHaveBeenCalled();
+      expect(recordAiUsageLogMock).not.toHaveBeenCalled();
+      expect(releaseInFlightLockMock).toHaveBeenCalledWith(
+        `lock:ai-search:${TEST_USER_ID}`,
+        "lock-token-1",
+      );
+    });
+
+    it("executes hybrid search on verified success, decrements quota, logs usage, and sets Server-Timing", async () => {
+      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+
+      const res = await POST(
+        makePostRequest({ query: "  magang backend golang remote di Jakarta  " }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(res.headers.get("X-RateLimit-Limit")).toBe("30");
+      expect(res.headers.get("X-RateLimit-Remaining")).toBe("24");
+      expect(Number(res.headers.get("X-RateLimit-Reset"))).toBeGreaterThan(0);
+
+      const serverTiming = res.headers.get("Server-Timing") ?? "";
+      expect(serverTiming).toContain("embed");
+      expect(serverTiming).toContain("db_hybrid");
+
+      const json = await res.json();
+      expect(json.data.query).toBe("magang backend golang remote di Jakarta");
+      expect(json.data.detectedChips).toEqual(DEFAULT_PARSED_FILTERS.detectedChips);
+      expect(json.data.items).toHaveLength(1);
+      expect(json.data.items[0].id).toBe(TEST_JOB_ID);
+      expect(json.data.items[0].relevanceScore).toBe(92);
+      expect(json.data.usedVectorSearch).toBe(true);
+      expect(json.data.degradedMode).toBe(false);
+      expect(json.data.degradedNotice).toBeNull();
+      expect(json.data.quota).toMatchObject({
+        used: 6,
+        limit: 30,
+        remaining: 24,
+      });
+
+      expect(hybridSearchJobsMock).toHaveBeenCalledWith({
+        query: "magang backend golang remote di Jakarta",
+        normalizedQuery: "backend golang",
+        roleTerms: ["backend", "golang", "postgresql"],
+        filters: {
+          cluster: "software-it",
+          workMode: "remote",
+          employmentType: "internship",
+          experienceLevel: "intern",
+          city: "Jakarta",
+          salaryMin: 4_000_000,
+          skills: ["Golang", "PostgreSQL"],
+        },
+        queryEmbedding: [0.1, 0.2, 0.3],
+        limit: 24,
+        activeUnlockedCvId: TEST_CV_ID,
+        supportsIterativeScan: true,
+      });
+
+      expect(recordAiUsageLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: TEST_USER_ID,
+          actionType: "nl_search",
+          status: "success",
+          metadataJson: {
+            usedVectorSearch: true,
+            cacheHit: false,
+            relaxed: false,
+            resultCount: 1,
+          },
+        }),
+      );
+      expect(releaseInFlightLockMock).toHaveBeenCalledWith(
+        `lock:ai-search:${TEST_USER_ID}`,
+        "lock-token-1",
+      );
+    });
+
+    it("does not swallow recordAiUsageLog error when charging vector search quota and still releases lock", async () => {
+      recordAiUsageLogMock.mockRejectedValue(new Error("db insert failed"));
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(500);
+      const json = await res.json();
+      expect(json.error.code).toBe("INTERNAL_ERROR");
+      expect(releaseInFlightLockMock).toHaveBeenCalledWith(
+        `lock:ai-search:${TEST_USER_ID}`,
+        "lock-token-1",
+      );
+    });
+
+    it("ignores locked active CV so activeUnlockedCvId is null", async () => {
+      getActiveCvRefForUserMock.mockResolvedValue({
+        id: TEST_CV_ID,
+        shareUnlockedAt: null,
+        targetRole: "Backend Engineer",
+      } satisfies ActiveUnlockedCvRef);
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(200);
+      expect(hybridSearchJobsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          activeUnlockedCvId: null,
+        }),
+      );
+    });
+
+    it("applies filter overrides cleanly so removed chips disappear from detectedFilters, detectedChips, and roleTerms", async () => {
+      const res = await POST(
+        makePostRequest({
+          query: "magang backend golang remote di Jakarta",
+          overrides: {
+            city: null,
+            workMode: null,
+            skills: ["Golang"],
+          },
+          limit: 12,
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      const json = await res.json();
+
+      expect(json.data.detectedFilters).toEqual({
+        cluster: "software-it",
+        workMode: null,
+        employmentType: "internship",
+        experienceLevel: "intern",
+        city: null,
+        salaryMin: 4_000_000,
+        skills: ["Golang"],
+      });
+
+      expect(json.data.detectedChips).toEqual([
+        { key: "employmentType", value: "internship", label: "Magang / Intern" },
+        { key: "cluster", value: "software-it", label: "Software & IT" },
+        { key: "skill", value: "Golang", label: "Golang" },
+      ]);
+
+      expect(hybridSearchJobsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          limit: 12,
+          roleTerms: ["backend", "golang"],
+          filters: json.data.detectedFilters,
+        }),
+      );
+    });
+
+    it("degrades gracefully when embedding fails, logs status: 'fallback', and does NOT consume hourly quota", async () => {
+      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+      embedSearchQueryWithCacheMock.mockResolvedValue({
+        embedding: null,
+        cacheHit: false,
+        usedVectorSearch: false,
+        degradedReason: "gemini_timeout",
+      } satisfies EmbedSearchQueryResult);
+
+      hybridSearchJobsMock.mockResolvedValue({
+        items: [{ ...DEFAULT_JOB_ITEM, vectorSimilarity: null, relevanceScore: 76 }],
+        totalCandidates: 1,
+        relaxed: true,
+        relaxedFilters: ["salaryMin"],
+        relaxationMessage:
+          "Filter gaji minimum dilonggarkan agar menampilkan lebih banyak lowongan relevan.",
+        usedVectorSearch: false,
+        iterativeScanApplied: false,
+      } satisfies HybridSearchResult);
+
+      const res = await POST(makePostRequest({ query: "magang backend golang remote" }));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-RateLimit-Remaining")).toBe("25");
+
+      const json = await res.json();
+      expect(json.data.degradedMode).toBe(true);
+      expect(json.data.degradedNotice).toBe(
+        "Pencarian semantik sedang dalam mode cadangan — hasil tetap diurutkan berdasarkan keahlian & kata kunci relevan.",
+      );
+      expect(json.data.usedVectorSearch).toBe(false);
+      expect(json.data.relaxed).toBe(true);
+      expect(json.data.relaxedFilters).toEqual(["salaryMin"]);
+      expect(json.data.items).toHaveLength(1);
+      expect(json.data.quota).toMatchObject({
+        used: 5,
+        limit: 30,
+        remaining: 25,
+      });
+
+      expect(hybridSearchJobsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queryEmbedding: null,
+        }),
+      );
+      expect(recordAiUsageLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: "fallback",
+          metadataJson: {
+            usedVectorSearch: false,
+            cacheHit: false,
+            relaxed: true,
+            resultCount: 1,
+          },
+        }),
+      );
+    });
+
+    it("also degrades gracefully if embedSearchQueryWithCache rejects unexpectedly", async () => {
+      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+      embedSearchQueryWithCacheMock.mockRejectedValue(new Error("network down"));
+      hybridSearchJobsMock.mockResolvedValue({
+        items: [{ ...DEFAULT_JOB_ITEM, vectorSimilarity: null, relevanceScore: 74 }],
+        totalCandidates: 1,
+        relaxed: false,
+        relaxedFilters: [],
+        relaxationMessage: null,
+        usedVectorSearch: false,
+        iterativeScanApplied: false,
+      } satisfies HybridSearchResult);
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.data.degradedMode).toBe(true);
+      expect(json.data.items).toHaveLength(1);
+      expect(json.data.quota).toMatchObject({ used: 5, remaining: 25 });
+      expect(recordAiUsageLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "fallback" }),
+      );
+    });
+
+    it("does NOT charge hourly quota or log status:'success' when embedSearchQueryWithCache returns cacheHit: true (e.g. removing detected chips)", async () => {
+      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+      embedSearchQueryWithCacheMock.mockResolvedValue({
+        embedding: [0.1, 0.2, 0.3],
+        cacheHit: true,
+        usedVectorSearch: true,
+        degradedReason: null,
+      } satisfies EmbedSearchQueryResult);
+
+      const res = await POST(
+        makePostRequest({
+          query: "magang backend golang remote di Jakarta",
+          overrides: { city: null },
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("X-RateLimit-Remaining")).toBe("25");
+      const json = await res.json();
+      expect(json.data.usedVectorSearch).toBe(true);
+      expect(json.data.degradedMode).toBe(false);
+      expect(json.data.quota).toMatchObject({
+        used: 5,
+        limit: 30,
+        remaining: 25,
+      });
+      expect(recordAiUsageLogMock).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("AI search chip override helpers", () => {
+  it("removes scalar and skill chips cleanly, strips removed skill aliases from roleTerms, and rebuilds detectedChips", () => {
+    const afterCityRemoved = buildOverridesAfterChipRemoval(
+      {
+        cluster: "software-it",
+        workMode: "remote",
+        employmentType: "internship",
+        experienceLevel: "intern",
+        city: "Jakarta",
+        salaryMin: 4_000_000,
+        skills: ["Golang", "PostgreSQL"],
+      },
+      undefined,
+      { key: "city", value: "Jakarta", label: "Kota: Jakarta" },
+    );
+    expect(afterCityRemoved).toEqual({ city: null });
+
+    const afterSkillRemoved = buildOverridesAfterChipRemoval(
+      {
+        cluster: "software-it",
+        workMode: "remote",
+        employmentType: "internship",
+        experienceLevel: "intern",
+        city: null,
+        salaryMin: 4_000_000,
+        skills: ["Golang", "PostgreSQL"],
+      },
+      afterCityRemoved,
+      { key: "skill", value: "PostgreSQL", label: "PostgreSQL" },
+    );
+    expect(afterSkillRemoved).toEqual({ city: null, skills: ["Golang"] });
+
+    const merged = mergeNlFiltersWithOverrides(DEFAULT_PARSED_FILTERS, afterSkillRemoved);
+    expect(merged.filters.city).toBeNull();
+    expect(merged.filters.skills).toEqual(["Golang"]);
+    expect(merged.roleTerms).toEqual(["backend", "golang"]);
+    expect(merged.detectedChips.map((c) => `${c.key}:${c.value}`)).toEqual([
+      "employmentType:internship",
+      "cluster:software-it",
+      "workMode:remote",
+      "skill:Golang",
+    ]);
+
+    const aliasParsed: ParsedNlFilters = {
+      ...DEFAULT_PARSED_FILTERS,
+      roleTerms: ["backend", "go", "pg", "spring", "boot", "developer"],
+      skills: ["Golang", "PostgreSQL", "Spring Boot"],
+    };
+    const strippedAliases = mergeNlFiltersWithOverrides(aliasParsed, {
+      skills: [],
+    });
+    expect(strippedAliases.roleTerms).toEqual(["backend", "developer"]);
+
+    const mergedExplicit = mergeNlFiltersWithOverrides(
+      {
+        ...DEFAULT_PARSED_FILTERS,
+        detectedChips: [],
+      },
+      {
+        employmentType: "internship",
+        experienceLevel: "junior",
+        city: "Bandung",
+        salaryMin: 6_000_000,
+      },
+    );
+    expect(mergedExplicit.detectedChips).toContainEqual({
+      key: "employmentType",
+      value: "internship",
+      label: "Magang",
+    });
+    expect(mergedExplicit.detectedChips).toContainEqual({
+      key: "experienceLevel",
+      value: "junior",
+      label: "Junior",
+    });
+    expect(mergedExplicit.detectedChips).toContainEqual({
+      key: "city",
+      value: "Bandung",
+      label: "Bandung",
+    });
+    expect(mergedExplicit.detectedChips).toContainEqual({
+      key: "salaryMin",
+      value: "6000000",
+      label: "Min. Rp 6 jt",
+    });
+
+    const cleared = buildClearAllFiltersOverrides();
+    const mergedCleared = mergeNlFiltersWithOverrides(DEFAULT_PARSED_FILTERS, cleared);
+    expect(mergedCleared.detectedChips).toEqual([]);
+    expect(mergedCleared.filters).toEqual({
+      cluster: null,
+      workMode: null,
+      employmentType: null,
+      experienceLevel: null,
+      city: null,
+      salaryMin: null,
+      skills: [],
+    });
+  });
+});

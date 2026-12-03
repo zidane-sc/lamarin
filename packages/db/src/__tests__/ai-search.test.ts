@@ -1,0 +1,1137 @@
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { JOB_CARD_COLUMNS } from "../projections/index";
+import { DEFAULT_EMBEDDING_MODEL, EMBEDDING_DIMENSIONS } from "../schema/index";
+
+interface CapturedSelectCall {
+  projectionKeys: string[];
+  whereExpr: SQL | undefined;
+  leftJoins: Array<{ table: unknown; on: SQL | undefined }>;
+  limitRequested: number;
+}
+
+const mockState = vi.hoisted(() => ({
+  selectQueue: [] as Array<Array<Record<string, unknown>>>,
+  selectCalls: [] as CapturedSelectCall[],
+  insertValues: [] as Array<Record<string, unknown>>,
+  txExecutedQueries: [] as Array<{ sql: string; params: unknown[] }>,
+  txExecuteResponses: [] as unknown[],
+  txCount: 0,
+  checkDbHealthResponse: {
+    ok: true,
+    pgvectorVersion: "0.8.0",
+    supportsIterativeScan: true,
+    latencyMs: 2,
+  },
+  checkDbHealthCalls: 0,
+}));
+
+vi.mock("../client", () => {
+  const makeSelectChain = (projectionKeys: string[]) => {
+    let whereExpr: SQL | undefined;
+    const leftJoins: Array<{ table: unknown; on: SQL | undefined }> = [];
+    let limitRequested = 0;
+    let orderByCalled = false;
+
+    const resolveRows = () => {
+      mockState.selectCalls.push({
+        projectionKeys,
+        whereExpr,
+        leftJoins,
+        limitRequested,
+      });
+      return Promise.resolve(mockState.selectQueue.shift() ?? []);
+    };
+
+    const chain = {
+      from: vi.fn(() => chain),
+      leftJoin: vi.fn((table: unknown, on?: SQL) => {
+        leftJoins.push({ table, on });
+        return chain;
+      }),
+      where: vi.fn((expr?: SQL) => {
+        whereExpr = expr;
+        const wherePromise = Promise.resolve().then(() => (orderByCalled ? [] : resolveRows()));
+        return Object.assign(wherePromise, {
+          orderBy: vi.fn(() => {
+            orderByCalled = true;
+            return {
+              limit: vi.fn((n: number) => {
+                limitRequested = n;
+                return resolveRows();
+              }),
+            };
+          }),
+        });
+      }),
+    };
+    return chain;
+  };
+
+  const dialect = new PgDialect();
+
+  const tx = {
+    execute: vi.fn(async (query: SQL) => {
+      const compiled = dialect.sqlToQuery(query);
+      mockState.txExecutedQueries.push({
+        sql: compiled.sql,
+        params: compiled.params,
+      });
+      return mockState.txExecuteResponses.shift() ?? [];
+    }),
+  };
+
+  const db = {
+    select: vi.fn((projection: Record<string, unknown>) => {
+      const projectionKeys = Object.keys(projection);
+      return makeSelectChain(projectionKeys);
+    }),
+    insert: vi.fn(() => ({
+      values: vi.fn(async (values: Record<string, unknown>) => {
+        mockState.insertValues.push(values);
+        return [];
+      }),
+    })),
+    transaction: vi.fn(async <T>(callback: (txArg: typeof tx) => Promise<T>): Promise<T> => {
+      mockState.txCount += 1;
+      return callback(tx);
+    }),
+  };
+
+  return {
+    db,
+    getDb: vi.fn(() => db),
+    checkDbHealth: vi.fn(async () => {
+      mockState.checkDbHealthCalls += 1;
+      return mockState.checkDbHealthResponse;
+    }),
+  };
+});
+
+import {
+  AI_SEARCH_HOURLY_LIMIT,
+  buildRelaxationMessage,
+  buildRelaxationPlan,
+  computeMatchedTerms,
+  DEFAULT_AI_SEARCH_LIMIT,
+  formatPgVectorLiteral,
+  getAiUsageQuotaStatus,
+  hybridSearchJobs,
+  InvalidSearchVectorError,
+  MAX_AI_SEARCH_LIMIT,
+  recordAiUsageLog,
+  resetIterativeScanSupportCache,
+} from "../repositories/ai-search";
+
+const dialect = new PgDialect();
+
+function makeUnitVector(seed = 0.01): number[] {
+  return Array.from({ length: EMBEDDING_DIMENSIONS }, (_, index) => (index === 0 ? 0.5 : seed));
+}
+
+function makeRawJobRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = new Date("2026-12-03T01:00:00.000Z");
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    sourcePortal: "glints",
+    sourceUrl: "https://glints.com/id/opportunities/jobs/backend-go/1",
+    title: "Backend Engineer (Golang)",
+    companyName: "PT Nusantara Cloud",
+    companyLogoUrl: null,
+    locationRaw: "Jakarta Selatan, DKI Jakarta",
+    city: "Jakarta",
+    workMode: "remote",
+    employmentType: "full_time",
+    categoryCluster: "software-it",
+    experienceLevel: "junior",
+    salaryMin: 9000000,
+    salaryMax: 14000000,
+    salaryCurrency: "IDR",
+    summaryShort: "Membangun layanan API Golang dan PostgreSQL.",
+    requiredSkills: ["Golang", "PostgreSQL", "Docker"],
+    preferredSkills: ["Kubernetes"],
+    isFeatured: true,
+    status: "active",
+    postedAt: now,
+    lastSeenAt: now,
+    vectorSimilarity: 0.86,
+    keywordScore: 0.7,
+    relevanceScore: 84,
+    totalCandidates: 1,
+    ...overrides,
+  };
+}
+
+describe("ai-search repository", () => {
+  beforeEach(() => {
+    mockState.selectQueue = [];
+    mockState.selectCalls = [];
+    mockState.insertValues = [];
+    mockState.txExecutedQueries = [];
+    mockState.txExecuteResponses = [];
+    mockState.txCount = 0;
+    mockState.checkDbHealthResponse = {
+      ok: true,
+      pgvectorVersion: "0.8.0",
+      supportsIterativeScan: true,
+      latencyMs: 2,
+    };
+    mockState.checkDbHealthCalls = 0;
+    resetIterativeScanSupportCache();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe("constants & vector formatting", () => {
+    it("exports expected search limits", () => {
+      expect(AI_SEARCH_HOURLY_LIMIT).toBe(30);
+      expect(DEFAULT_AI_SEARCH_LIMIT).toBe(24);
+      expect(MAX_AI_SEARCH_LIMIT).toBe(30);
+    });
+
+    it("formats valid 768-dim vectors cleanly and normalizes -0", () => {
+      const vec = new Array<number>(EMBEDDING_DIMENSIONS).fill(0);
+      vec[0] = -0;
+      vec[1] = 0.25;
+      vec[767] = -0.125;
+
+      const literal = formatPgVectorLiteral(vec);
+      expect(literal.startsWith("[0,0.25,")).toBe(true);
+      expect(literal.endsWith(",-0.125]")).toBe(true);
+      expect(literal).not.toContain("-0,");
+    });
+
+    it("rejects invalid vector dimensions and non-finite numbers", async () => {
+      expect(() => formatPgVectorLiteral(new Array(512).fill(0.1))).toThrow(
+        InvalidSearchVectorError,
+      );
+
+      const withNaN = makeUnitVector();
+      withNaN[10] = Number.NaN;
+      expect(() => formatPgVectorLiteral(withNaN)).toThrow(InvalidSearchVectorError);
+
+      const withInfinity = makeUnitVector();
+      withInfinity[5] = Number.POSITIVE_INFINITY;
+      expect(() => formatPgVectorLiteral(withInfinity)).toThrow(InvalidSearchVectorError);
+
+      await expect(
+        hybridSearchJobs({
+          query: "backend",
+          normalizedQuery: "backend",
+          filters: {},
+          queryEmbedding: new Array(512).fill(0.1),
+        }),
+      ).rejects.toThrow(InvalidSearchVectorError);
+
+      expect(mockState.txCount).toBe(0);
+    });
+  });
+
+  describe("buildRelaxationPlan & buildRelaxationMessage", () => {
+    it("coalesces active filters into four priority tiers and preserves skills", () => {
+      const plan = buildRelaxationPlan({
+        cluster: "software-it",
+        employmentType: "full_time",
+        experienceLevel: "junior",
+        workMode: "remote",
+        city: "Jakarta",
+        salaryMin: 10_000_000,
+        skills: ["Golang", "PostgreSQL"],
+      });
+
+      expect(plan).toHaveLength(4);
+      // Tier 1: relax salaryMin + city
+      expect(plan[0]?.relaxedFilters).toEqual(["salaryMin", "city"]);
+      expect(plan[0]?.filters.salaryMin).toBeNull();
+      expect(plan[0]?.filters.city).toBeNull();
+      expect(plan[0]?.filters.workMode).toBe("remote");
+      expect(plan[0]?.filters.experienceLevel).toBe("junior");
+      expect(plan[0]?.filters.employmentType).toBe("full_time");
+      expect(plan[0]?.filters.cluster).toBe("software-it");
+      expect(plan[0]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
+
+      // Tier 2: relax workMode + experienceLevel while preserving employmentType & cluster
+      expect(plan[1]?.relaxedFilters).toEqual(["salaryMin", "city", "workMode", "experienceLevel"]);
+      expect(plan[1]?.filters.workMode).toBeNull();
+      expect(plan[1]?.filters.experienceLevel).toBeNull();
+      expect(plan[1]?.filters.employmentType).toBe("full_time");
+      expect(plan[1]?.filters.cluster).toBe("software-it");
+      expect(plan[1]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
+
+      // Tier 3: relax employmentType while preserving cluster
+      expect(plan[2]?.relaxedFilters).toEqual([
+        "salaryMin",
+        "city",
+        "workMode",
+        "experienceLevel",
+        "employmentType",
+      ]);
+      expect(plan[2]?.filters.employmentType).toBeNull();
+      expect(plan[2]?.filters.cluster).toBe("software-it");
+      expect(plan[2]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
+
+      // Tier 4: relax cluster while still preserving skills
+      expect(plan[3]?.relaxedFilters).toEqual([
+        "salaryMin",
+        "city",
+        "workMode",
+        "experienceLevel",
+        "employmentType",
+        "cluster",
+      ]);
+      expect(plan[3]?.filters.cluster).toBeNull();
+      expect(plan[3]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
+
+      const coreOnlyPlan = buildRelaxationPlan({
+        workMode: "remote",
+        cluster: "software-it",
+      });
+      expect(coreOnlyPlan).toEqual([
+        {
+          relaxedFilters: ["workMode"],
+          filters: {
+            cluster: "software-it",
+            workMode: null,
+            employmentType: null,
+            experienceLevel: null,
+            city: null,
+            skills: [],
+            salaryMin: null,
+          },
+        },
+        {
+          relaxedFilters: ["workMode", "cluster"],
+          filters: {
+            cluster: null,
+            workMode: null,
+            employmentType: null,
+            experienceLevel: null,
+            city: null,
+            skills: [],
+            salaryMin: null,
+          },
+        },
+      ]);
+    });
+
+    it("skips inactive filters and returns empty plan when only skills are active", () => {
+      const plan = buildRelaxationPlan({
+        city: "   ",
+        salaryMin: 0,
+        skills: ["React"],
+      });
+      expect(plan).toEqual([]);
+
+      const partialPlan = buildRelaxationPlan({
+        city: "Bandung",
+        workMode: "hybrid",
+      });
+      expect(partialPlan).toEqual([
+        {
+          relaxedFilters: ["city"],
+          filters: {
+            cluster: null,
+            workMode: "hybrid",
+            employmentType: null,
+            experienceLevel: null,
+            city: null,
+            skills: [],
+            salaryMin: null,
+          },
+        },
+        {
+          relaxedFilters: ["city", "workMode"],
+          filters: {
+            cluster: null,
+            workMode: null,
+            employmentType: null,
+            experienceLevel: null,
+            city: null,
+            skills: [],
+            salaryMin: null,
+          },
+        },
+      ]);
+    });
+
+    it("builds natural Indonesian messages for single, double, and multi-filter relaxation", () => {
+      expect(buildRelaxationMessage([], 0)).toBeNull();
+
+      const singleEmpty = buildRelaxationMessage(["city"], 0);
+      expect(singleEmpty).toBe(
+        "Hasil persis kosong — filter lokasi diperluas agar lowongan tetap relevan.",
+      );
+
+      const singleNarrow = buildRelaxationMessage(["salaryMin"], 2);
+      expect(singleNarrow).toBe(
+        "Hasil terlalu sempit — filter estimasi gaji diperluas agar lowongan tetap relevan.",
+      );
+
+      const twoFilters = buildRelaxationMessage(["city", "workMode"], 1);
+      expect(twoFilters).toBe(
+        "Hasil terlalu sempit — filter lokasi & sistem kerja diperluas agar lowongan tetap relevan.",
+      );
+
+      const threeFilters = buildRelaxationMessage(["salaryMin", "city", "experienceLevel"], 0);
+      expect(threeFilters).toBe(
+        "Hasil persis kosong — filter estimasi gaji, lokasi & level pengalaman diperluas agar lowongan tetap relevan.",
+      );
+
+      for (const msg of [singleEmpty, singleNarrow, twoFilters, threeFilters]) {
+        expect(msg).not.toMatch(/pgvector|HNSW|kanonis|M3|->/i);
+      }
+    });
+  });
+
+  describe("getAiUsageQuotaStatus & recordAiUsageLog", () => {
+    it("computes remaining = limit and resetAt = now + windowSeconds when used is 0", async () => {
+      const serverNow = new Date("2026-12-03T01:00:00.000Z");
+      mockState.selectQueue.push([
+        {
+          count: 0,
+          oldestInWindow: null,
+          serverNow,
+        },
+      ]);
+
+      const status = await getAiUsageQuotaStatus({
+        userId: "550e8400-e29b-41d4-a716-446655440000",
+        actionType: "nl_search",
+        limit: 30,
+        windowSeconds: 3600,
+      });
+
+      expect(status).toEqual({
+        used: 0,
+        limit: 30,
+        remaining: 30,
+        resetAt: "2026-12-03T02:00:00.000Z",
+      });
+
+      const whereExpr = mockState.selectCalls[0]?.whereExpr;
+      expect(whereExpr).toBeDefined();
+      if (whereExpr) {
+        const compiled = dialect.sqlToQuery(whereExpr);
+        expect(compiled.sql).toContain("make_interval");
+        expect(compiled.sql).toContain("'success'");
+        expect(compiled.sql).toContain("cacheHit");
+        expect(compiled.params).toEqual([
+          "550e8400-e29b-41d4-a716-446655440000",
+          "nl_search",
+          3600,
+        ]);
+      }
+    });
+
+    it("computes resetAt from oldest_in_window + windowSeconds for partial and exhausted usage", async () => {
+      const serverNow = new Date("2026-12-03T01:45:00.000Z");
+      const oldest = new Date("2026-12-03T01:12:30.000Z");
+
+      mockState.selectQueue.push([
+        {
+          count: 11,
+          oldestInWindow: oldest,
+          serverNow,
+        },
+      ]);
+
+      const partial = await getAiUsageQuotaStatus({
+        userId: "550e8400-e29b-41d4-a716-446655440000",
+        actionType: "nl_search",
+        limit: 30,
+        windowSeconds: 3600,
+      });
+
+      expect(partial).toEqual({
+        used: 11,
+        limit: 30,
+        remaining: 19,
+        resetAt: "2026-12-03T02:12:30.000Z",
+      });
+
+      mockState.selectQueue.push([
+        {
+          count: 34,
+          oldestInWindow: oldest,
+          serverNow,
+        },
+      ]);
+
+      const exhausted = await getAiUsageQuotaStatus({
+        userId: "550e8400-e29b-41d4-a716-446655440000",
+        actionType: "nl_search",
+        limit: 30,
+        windowSeconds: 3600,
+      });
+
+      expect(exhausted).toEqual({
+        used: 34,
+        limit: 30,
+        remaining: 0,
+        resetAt: "2026-12-03T02:12:30.000Z",
+      });
+    });
+
+    it("records usage logs cleanly via insert", async () => {
+      await recordAiUsageLog({
+        userId: "550e8400-e29b-41d4-a716-446655440000",
+        actionType: "nl_search",
+        status: "success",
+        latencyMs: 142.6,
+        metadataJson: { cacheHit: true, relaxed: false },
+      });
+
+      expect(mockState.insertValues).toEqual([
+        {
+          userId: "550e8400-e29b-41d4-a716-446655440000",
+          actionType: "nl_search",
+          status: "success",
+          latencyMs: 143,
+          metadataJson: { cacheHit: true, relaxed: false },
+        },
+      ]);
+    });
+  });
+
+  describe("hybridSearchJobs vector transaction path", () => {
+    it("sets HNSW tuning GUCs (iterative_scan, max_scan_tuples=20000, ef_search=100), filters embedding_model, and computes inline CV matchSummary", async () => {
+      const vec = makeUnitVector();
+      const cvId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            title: "Backend Engineer (Golang)",
+            requiredSkills: ["Golang", "PostgreSQL"],
+            vectorSimilarity: 0.91234,
+            keywordScore: 0.7,
+            relevanceScore: 89,
+            totalCandidates: 12,
+            matchOverallScore: 93,
+            matchMatchedSkills: ["Golang"],
+            matchMissingSkills: ["Redis"],
+          }),
+          makeRawJobRow({
+            id: "22222222-2222-4222-8222-222222222222",
+            title: "Platform Engineer",
+            requiredSkills: ["Golang", "Docker"],
+            preferredSkills: ["Kubernetes"],
+            categoryCluster: "software-it",
+            city: "Jakarta",
+            workMode: "remote",
+            experienceLevel: "junior",
+            vectorSimilarity: 0.84,
+            keywordScore: 0.3,
+            relevanceScore: 80,
+            totalCandidates: 12,
+            matchOverallScore: null,
+            matchMatchedSkills: null,
+            matchMissingSkills: null,
+            cvVectorSimilarity: 0.8,
+            cvHasEmbedding: true,
+            cvParsedJson: {
+              skills: ["Go", "Kubernetes"],
+              inferred_clusters: ["software-it"],
+              years_of_experience: 2,
+              preferred_city: "Jakarta",
+            },
+          }),
+          makeRawJobRow({
+            id: "33333333-3333-4333-8333-333333333333",
+            title: "API Developer",
+            requiredSkills: ["Node.js"],
+            vectorSimilarity: 0.75,
+            keywordScore: 0.2,
+            relevanceScore: 71,
+            totalCandidates: 12,
+            matchOverallScore: null,
+            matchMatchedSkills: null,
+            matchMissingSkills: null,
+            cvVectorSimilarity: null,
+            cvHasEmbedding: false,
+            cvParsedJson: {
+              skills: ["Node.js"],
+            },
+          }),
+        ],
+      ];
+
+      const result = await hybridSearchJobs({
+        query: "backend golang jakarta",
+        normalizedQuery: "backend golang",
+        roleTerms: ["backend"],
+        filters: {
+          city: "Jakarta",
+          skills: ["Golang"],
+        },
+        queryEmbedding: vec,
+        limit: 50,
+        activeUnlockedCvId: cvId,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(1);
+      expect(mockState.txExecutedQueries).toHaveLength(4);
+      expect(mockState.txExecutedQueries[0]?.sql).toBe(
+        "SET LOCAL hnsw.iterative_scan = relaxed_order",
+      );
+      expect(mockState.txExecutedQueries[1]?.sql).toBe("SET LOCAL hnsw.max_scan_tuples = 20000");
+      expect(mockState.txExecutedQueries[2]?.sql).toBe("SET LOCAL hnsw.ef_search = 100");
+
+      const mainSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const mainParams = mockState.txExecutedQueries[3]?.params ?? [];
+      expect(mainSql).toContain("WITH vector_candidates AS MATERIALIZED");
+      expect(mainSql).toContain("j.status = 'active' AND j.embedding IS NOT NULL");
+      expect(mainSql).toContain("j.embedding_model =");
+      expect(mainSql).toContain("j.embedding <=>");
+      expect(mainSql).toContain("share_unlocked_at IS NOT NULL");
+      expect(mainSql).toContain("job_match_reviews");
+      expect(mainSql).toContain("preferredSkills");
+      expect(mainSql).not.toContain("description_raw");
+      expect(mainSql).not.toContain("requirements_json");
+      expect(mainSql).not.toMatch(/\bj\.embedding\b(?!\s*(?:<=>|IS\s+NOT\s+NULL))/i);
+      // limit clamped to MAX_AI_SEARCH_LIMIT (30) -> candidate pool max(30*3, 60) = 90
+      expect(mainParams).toContain(DEFAULT_EMBEDDING_MODEL);
+      expect(mainParams).toContain(90);
+      expect(mainParams).toContain(30);
+      expect(mainParams).toContain(cvId);
+      expect(mainParams).toContain("go");
+
+      expect(result.usedVectorSearch).toBe(true);
+      expect(result.iterativeScanApplied).toBe(true);
+      expect(result.relaxed).toBe(false);
+      expect(result.relaxedFilters).toEqual([]);
+      expect(result.relaxationMessage).toBeNull();
+      expect(result.totalCandidates).toBe(12);
+      expect(result.items).toHaveLength(3);
+
+      const first = result.items[0];
+      expect(first?.vectorSimilarity).toBe(0.9123);
+      expect(first?.relevanceScore).toBe(89);
+      expect(first?.matchedTerms).toEqual(["Golang", "backend"]);
+      expect(first?.matchSummary).toEqual({
+        overallScore: 93,
+        matchedSkills: ["Golang"],
+        missingSkills: ["Redis"],
+      });
+      expect(first).not.toHaveProperty("totalCandidates");
+      expect(first).not.toHaveProperty("embedding");
+      expect(first).not.toHaveProperty("descriptionRaw");
+
+      // Row 2 has jmr.id IS NULL but cvVectorSimilarity + cvParsedJson -> inline 45/35/20 summary!
+      // vectorScore = calibrate(0.80) = 90; skillScore = round((0.8*0.5 + 0.2*1.0)*100) = 60;
+      // fitScore = 45 + 30 + 25 = 100 -> overall = round(0.45*90 + 0.35*60 + 0.20*100) = 82
+      const second = result.items[1];
+      expect(second?.matchSummary).toEqual({
+        overallScore: 82,
+        matchedSkills: ["Golang", "Kubernetes"],
+        missingSkills: ["Docker"],
+      });
+
+      // Row 3 has cvHasEmbedding === false -> matchSummary stays null cleanly
+      const third = result.items[2];
+      expect(third?.matchSummary).toBeNull();
+    });
+
+    it("auto-checks iterative scan support once via cached checkDbHealth() and sets ef_search = 200 on pgvector < 0.8.0", async () => {
+      mockState.checkDbHealthResponse = {
+        ok: true,
+        pgvectorVersion: "0.7.4",
+        supportsIterativeScan: false,
+        latencyMs: 3,
+      };
+      const vec = makeUnitVector();
+      const threeRows = [
+        makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111" }),
+        makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222" }),
+        makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333" }),
+      ];
+
+      mockState.txExecuteResponses = [undefined, threeRows, undefined, threeRows];
+
+      const res1 = await hybridSearchJobs({
+        query: "backend",
+        normalizedQuery: "backend",
+        filters: {},
+        queryEmbedding: vec,
+      });
+
+      const res2 = await hybridSearchJobs({
+        query: "backend",
+        normalizedQuery: "backend",
+        filters: {},
+        queryEmbedding: vec,
+      });
+
+      expect(mockState.checkDbHealthCalls).toBe(1);
+      expect(res1.iterativeScanApplied).toBe(false);
+      expect(res2.iterativeScanApplied).toBe(false);
+      expect(mockState.txExecutedQueries.map((q) => q.sql)).toContain(
+        "SET LOCAL hnsw.ef_search = 200",
+      );
+      expect(mockState.txExecutedQueries.map((q) => q.sql)).not.toContain(
+        "SET LOCAL hnsw.iterative_scan = relaxed_order",
+      );
+    });
+
+    it("expands Jakarta sub-cities and Jabodetabek in SQL filter with exact location ranking boost", async () => {
+      const vec = makeUnitVector();
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            locationRaw: "Jakarta Selatan, DKI Jakarta",
+            city: "Jakarta",
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "22222222-2222-4222-8222-222222222222",
+            locationRaw: "Jakarta Pusat",
+            city: "Jakarta",
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "33333333-3333-4333-8333-333333333333",
+            locationRaw: "Sudirman, Jakarta",
+            city: "Jakarta",
+            totalCandidates: 3,
+          }),
+        ],
+      ];
+
+      const jakselResult = await hybridSearchJobs({
+        query: "backend jakarta selatan",
+        normalizedQuery: "backend",
+        roleTerms: ["backend"],
+        filters: { city: "Jakarta Selatan" },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      expect(jakselResult.items).toHaveLength(3);
+      const jakselSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      expect(jakselSql).toContain("j.city = 'Jakarta'");
+      expect(jakselSql).toContain("j.location_raw ILIKE");
+      expect(jakselSql).toContain("CASE WHEN");
+
+      mockState.txExecutedQueries = [];
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+          makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+        ],
+      ];
+
+      await hybridSearchJobs({
+        query: "backend jabodetabek",
+        normalizedQuery: "backend",
+        roleTerms: ["backend"],
+        filters: { city: "Jabodetabek" },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      const jabodetabekSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      expect(jabodetabekSql).toContain(
+        "j.city IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi')",
+      );
+      expect(jabodetabekSql).toContain("j.location_raw ILIKE");
+    });
+  });
+
+  describe("deterministic fallback & smart relaxation", () => {
+    it("uses deterministic projection mode when queryEmbedding is null and computes inline CV matchSummary", async () => {
+      const cvId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      mockState.selectQueue.push([
+        makeRawJobRow({
+          id: "11111111-1111-4111-8111-111111111111",
+          vectorSimilarity: undefined,
+          keywordScore: 0.85,
+          relevanceScore: 91,
+          totalCandidates: 3,
+          requiredSkills: ["Golang", "PostgreSQL", "Docker"],
+          preferredSkills: ["Kubernetes"],
+          categoryCluster: "software-it",
+          city: "Jakarta",
+          workMode: "remote",
+          experienceLevel: "junior",
+          matchOverallScore: null,
+          cvVectorSimilarity: null,
+          cvHasEmbedding: true,
+          cvParsedJson: {
+            skills: ["Golang", "PostgreSQL"],
+            inferred_clusters: ["software-it"],
+            years_of_experience: 2,
+          },
+        }),
+        makeRawJobRow({
+          id: "22222222-2222-4222-8222-222222222222",
+          title: "Go Backend Developer",
+          vectorSimilarity: undefined,
+          keywordScore: 0.72,
+          relevanceScore: 84,
+          totalCandidates: 3,
+        }),
+        makeRawJobRow({
+          id: "33333333-3333-4333-8333-333333333333",
+          title: "Backend API Engineer",
+          vectorSimilarity: undefined,
+          keywordScore: 0.65,
+          relevanceScore: 76,
+          totalCandidates: 3,
+        }),
+      ]);
+
+      const result = await hybridSearchJobs({
+        query: "backend golang",
+        normalizedQuery: "backend golang",
+        roleTerms: ["backend"],
+        filters: { skills: ["Golang"] },
+        queryEmbedding: null,
+        activeUnlockedCvId: cvId,
+      });
+
+      expect(mockState.txCount).toBe(0);
+      expect(mockState.selectCalls).toHaveLength(1);
+      expect(mockState.selectCalls[0]?.limitRequested).toBe(DEFAULT_AI_SEARCH_LIMIT);
+
+      const projectionKeys = mockState.selectCalls[0]?.projectionKeys ?? [];
+      for (const colKey of Object.keys(JOB_CARD_COLUMNS)) {
+        expect(projectionKeys).toContain(colKey);
+      }
+      expect(projectionKeys).not.toContain("embedding");
+      expect(projectionKeys).not.toContain("descriptionRaw");
+      expect(projectionKeys).not.toContain("requirementsJson");
+
+      const whereExpr = mockState.selectCalls[0]?.whereExpr;
+      expect(whereExpr).toBeDefined();
+      if (whereExpr) {
+        const compiled = dialect.sqlToQuery(whereExpr);
+        expect(compiled.sql).toContain("similarity(");
+        expect(compiled.sql).toContain("required_skills");
+        expect(compiled.sql).toContain("preferred_skills");
+      }
+
+      expect(result.usedVectorSearch).toBe(false);
+      expect(result.iterativeScanApplied).toBe(false);
+      expect(result.relaxed).toBe(false);
+      expect(result.items).toHaveLength(3);
+      expect(result.items[0]?.vectorSimilarity).toBeNull();
+      expect(result.items[0]?.matchedTerms).toEqual(["Golang", "backend"]);
+      expect(result.items[0]?.matchSummary).not.toBeNull();
+      expect(result.items[0]?.matchSummary?.matchedSkills).toEqual(["Golang", "PostgreSQL"]);
+      expect(result.items[0]?.matchSummary?.missingSkills).toEqual(["Docker"]);
+    });
+
+    it("expands aliases and preferred_skills in deterministic skill scoring and sub-city filters", async () => {
+      mockState.selectQueue.push([
+        makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+        makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+        makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+      ]);
+
+      await hybridSearchJobs({
+        query: "backend go jakarta selatan",
+        normalizedQuery: "backend go",
+        roleTerms: ["backend"],
+        filters: { city: "Jakarta Selatan", skills: ["Go"] },
+        queryEmbedding: null,
+      });
+
+      const whereExpr = mockState.selectCalls[0]?.whereExpr;
+      expect(whereExpr).toBeDefined();
+      if (whereExpr) {
+        const compiled = dialect.sqlToQuery(whereExpr);
+        expect(compiled.sql).toContain("= 'Jakarta'");
+        expect(compiled.sql).toContain("preferred_skills");
+        expect(compiled.params).toContain("Golang");
+      }
+    });
+
+    it("keeps vector search active across relaxation steps when strict filter returns 0 rows and returns usedVectorSearch: true", async () => {
+      const vec = makeUnitVector();
+
+      // 1) Strict vector pass with city: "Sabang" returns 0 rows
+      // 2) Relaxed vector pass (city relaxed, workMode preserved) returns 3 rows -> stays vector!
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+          makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+        ],
+      ];
+
+      const result = await hybridSearchJobs({
+        query: "backend golang remote di sabang",
+        normalizedQuery: "backend golang",
+        roleTerms: ["backend"],
+        filters: {
+          city: "Sabang",
+          workMode: "remote",
+          skills: ["Golang"],
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(2);
+      expect(mockState.selectCalls).toHaveLength(0);
+
+      const strictSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const relaxedSql = mockState.txExecutedQueries[7]?.sql ?? "";
+      expect(strictSql).toContain("j.city ILIKE");
+      expect(relaxedSql).not.toContain("j.city ILIKE");
+      expect(relaxedSql).toContain("j.work_mode =");
+
+      expect(result.usedVectorSearch).toBe(true);
+      expect(result.iterativeScanApplied).toBe(true);
+      expect(result.relaxed).toBe(true);
+      expect(result.relaxedFilters).toEqual(["city"]);
+      expect(result.relaxationMessage).toBe(
+        "Hasil persis kosong — filter lokasi diperluas agar lowongan tetap relevan.",
+      );
+      expect(result.items).toHaveLength(3);
+      expect(result.totalCandidates).toBe(3);
+    });
+
+    it("falls back to deterministic mode only when all vector passes (including relaxed) return 0 rows", async () => {
+      const vec = makeUnitVector();
+
+      // 1) All 3 vector passes (strict + Tier 1 + Tier 2) return 0 rows
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        [],
+      ];
+
+      // 2) Deterministic fallback: strict returns 1 row (< 3), Tier 1 (salaryMin + city) returns 4 rows (>= 3)
+      mockState.selectQueue.push(
+        [
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            totalCandidates: 1,
+          }),
+        ],
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 4 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 4 }),
+          makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 4 }),
+          makeRawJobRow({ id: "44444444-4444-4444-8444-444444444444", totalCandidates: 4 }),
+        ],
+      );
+
+      const result = await hybridSearchJobs({
+        query: "backend golang remote di jakarta gaji 12jt",
+        normalizedQuery: "backend golang",
+        roleTerms: ["backend"],
+        filters: {
+          salaryMin: 12_000_000,
+          city: "Jakarta",
+          workMode: "remote",
+          skills: ["Golang"],
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(3);
+      expect(mockState.selectCalls).toHaveLength(2);
+
+      expect(result.usedVectorSearch).toBe(false);
+      expect(result.iterativeScanApplied).toBe(false);
+      expect(result.relaxed).toBe(true);
+      expect(result.relaxedFilters).toEqual(["salaryMin", "city"]);
+      expect(result.relaxationMessage).toBe(
+        "Hasil terlalu sempit — filter estimasi gaji & lokasi diperluas agar lowongan tetap relevan.",
+      );
+      expect(result.items).toHaveLength(4);
+      expect(result.totalCandidates).toBe(4);
+    });
+
+    it("stops 4-tier cascade at Tier 2 when results >= 3 while preserving employmentType and cluster", async () => {
+      mockState.selectQueue.push(
+        // Strict: 0 rows
+        [],
+        // Tier 1 (salaryMin + city relaxed): 1 row (< 3)
+        [makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 1 })],
+        // Tier 2 (workMode + experienceLevel relaxed, employmentType & cluster preserved): 3 rows!
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+          makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+        ],
+      );
+
+      const result = await hybridSearchJobs({
+        query: "magang backend golang remote fresh grad jakarta gaji 10jt",
+        normalizedQuery: "backend golang",
+        roleTerms: ["backend"],
+        filters: {
+          cluster: "software-it",
+          employmentType: "internship",
+          workMode: "remote",
+          experienceLevel: "fresh_grad",
+          city: "Jakarta",
+          salaryMin: 10_000_000,
+          skills: ["Golang"],
+        },
+        queryEmbedding: null,
+      });
+
+      expect(mockState.selectCalls).toHaveLength(3);
+      expect(result.relaxed).toBe(true);
+      expect(result.relaxedFilters).toEqual(["salaryMin", "city", "workMode", "experienceLevel"]);
+
+      const tier2Where = mockState.selectCalls[2]?.whereExpr;
+      expect(tier2Where).toBeDefined();
+      if (tier2Where) {
+        const compiled = dialect.sqlToQuery(tier2Where);
+        expect(compiled.sql).toContain("category_cluster");
+        expect(compiled.sql).toContain("employment_type");
+        expect(compiled.params).toContain("software-it");
+        expect(compiled.params).toContain("internship");
+      }
+    });
+
+    it("uses 0.80/0.20 weighting without skills and relaxes vector queries when strict returns < 3", async () => {
+      const vec = makeUnitVector();
+
+      // Strict vector query returns 1 row, relaxed returns 3 rows
+      mockState.txExecuteResponses = [
+        undefined,
+        [makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 1 })],
+        undefined,
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+          makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+        ],
+      ];
+
+      const result = await hybridSearchJobs({
+        query: "product designer bandung",
+        normalizedQuery: "product designer",
+        roleTerms: ["product", "designer"],
+        filters: { city: "Bandung" },
+        queryEmbedding: vec,
+        supportsIterativeScan: false,
+      });
+
+      expect(mockState.txCount).toBe(2);
+      const vectorSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      expect(vectorSql).toContain("0.80");
+      expect(vectorSql).toContain("0.20");
+      expect(vectorSql).not.toContain("job_match_reviews");
+
+      expect(result.usedVectorSearch).toBe(true);
+      expect(result.iterativeScanApplied).toBe(false);
+      expect(result.relaxed).toBe(true);
+      expect(result.relaxedFilters).toEqual(["city"]);
+      expect(result.relaxationMessage).toBe(
+        "Hasil terlalu sempit — filter lokasi diperluas agar lowongan tetap relevan.",
+      );
+    });
+
+    it("reports 'Hasil persis kosong' when strict returns 0 rows and relaxation unlocks results", async () => {
+      mockState.selectQueue.push(
+        [],
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 2 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 2 }),
+        ],
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 2 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 2 }),
+        ],
+      );
+
+      const result = await hybridSearchJobs({
+        query: "backend di sabang remote",
+        normalizedQuery: "backend",
+        roleTerms: ["backend"],
+        filters: { city: "Sabang", workMode: "remote" },
+        queryEmbedding: null,
+      });
+
+      expect(result.items).toHaveLength(2);
+      expect(result.relaxed).toBe(true);
+      expect(result.relaxedFilters).toEqual(["city"]);
+      expect(result.relaxationMessage).toBe(
+        "Hasil persis kosong — filter lokasi diperluas agar lowongan tetap relevan.",
+      );
+    });
+
+    it("does not report relaxation if relaxing filters yields no additional rows beyond strict results", async () => {
+      mockState.selectQueue.push(
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 2 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 2 }),
+        ],
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 2 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 2 }),
+        ],
+      );
+
+      const result = await hybridSearchJobs({
+        query: "backend di bandung",
+        normalizedQuery: "backend",
+        roleTerms: ["backend"],
+        filters: { city: "Bandung" },
+        queryEmbedding: null,
+      });
+
+      expect(result.items).toHaveLength(2);
+      expect(result.relaxed).toBe(false);
+      expect(result.relaxedFilters).toEqual([]);
+      expect(result.relaxationMessage).toBeNull();
+    });
+
+    it("matches computeMatchedTerms cleanly across requiredSkills, preferredSkills, and boundary terms", () => {
+      expect(
+        computeMatchedTerms(
+          "Backend Developer",
+          ["Golang", "PostgreSQL", "Docker"],
+          ["Go", "PostgreSQL", "Kubernetes"],
+          ["backend", "developer"],
+          ["Kubernetes"],
+        ),
+      ).toEqual(["Golang", "PostgreSQL", "Kubernetes", "backend", "developer"]);
+
+      // Ensure "go" does not false-match "Django"
+      expect(computeMatchedTerms("Django Engineer", ["Python"], ["Go"], ["engineer"])).toEqual([
+        "engineer",
+      ]);
+    });
+  });
+});

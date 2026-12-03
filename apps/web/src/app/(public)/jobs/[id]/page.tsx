@@ -251,8 +251,8 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                 </span>
               )}
 
-              <Link
-                href="/tracker"
+              <a
+                href="#copilot-actions"
                 className={buttonVariants({
                   variant: "secondary",
                   size: "lg",
@@ -260,8 +260,8 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                 })}
               >
                 <Bookmark className="h-4 w-4" aria-hidden="true" />
-                <span>Simpan ke Tracker</span>
-              </Link>
+                <span>Simpan &amp; Copilot Lamaran</span>
+              </a>
             </div>
 
             {/* Role Summary */}
@@ -341,7 +341,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
           </article>
 
           {/* Right Streaming Copilot Sidebar */}
-          <aside className="space-y-4 lg:sticky lg:top-24">
+          <aside id="copilot-actions" className="space-y-4 scroll-mt-24 lg:sticky lg:top-24">
             <Suspense fallback={<JobCopilotSidebarSkeleton />}>
               <JobCopilotSidebar job={job} />
             </Suspense>
