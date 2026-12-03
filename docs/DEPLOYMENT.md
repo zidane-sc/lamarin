@@ -70,6 +70,7 @@ Siapkan juga `GEMINI_API_KEY` (mendukung 1 key atau beberapa key dipisahkan koma
    - **Framework Preset:** `Next.js`
    - **Root Directory:** `apps/web`
    - **Node.js Version:** `22.x`
+   - **Function Region:** `sin1` (Singapore — sudah dikunci via `apps/web/vercel.json` agar satu region dengan Supabase `ap-southeast-1`)
 3. Isi seluruh **Environment Variables** (Production & Preview):
 
 | Variabel | Scope | Keterangan |
