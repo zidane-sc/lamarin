@@ -285,8 +285,9 @@ describe("GET & POST /auth/confirm (CSRF-safe OTP confirmation & recovery pinnin
     expect(signupRes.headers.get("location")).toBe("https://app.lamarin.id/cv");
     expect(signupRes.cookies.get(RECOVERY_PROOF_COOKIE_NAME)).toBeUndefined();
 
-    const recoveryReq = new NextRequest(
-      "https://app.lamarin.id/auth/confirm?type=recovery&next=/reset-password&code=pkce-rec",
+    // Even if attacker appends next=/cv on a recovery PKCE link, destination MUST stay /reset-password
+    const recoveryRes = await GET(
+      new NextRequest("https://app.lamarin.id/auth/confirm?type=recovery&next=/cv&code=pkce-rec"),
     );
     expect(exchangeCodeForSessionMock).toHaveBeenCalledWith("pkce-rec");
     expect(recoveryRes.status).toBe(307);

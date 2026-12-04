@@ -255,6 +255,59 @@ export function hashValueWithSalt(value: string, salt: string): string {
 
 export const hmacHashValue = hashValueWithSalt;
 
+const ALLOWED_TRUSTED_IP_HEADERS: Readonly<Record<string, true>> = {
+  "cf-connecting-ip": true,
+  "true-client-ip": true,
+  "fly-client-ip": true,
+  "fastly-client-ip": true,
+  "x-real-ip": true,
+  "x-forwarded-for": true,
+};
+
+function extractRightmostValidIp(rawHeader: string | null, hopsFromRight = 1): string | undefined {
+  if (!rawHeader) {
+    return undefined;
+  }
+  const validIps = rawHeader
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && isIP(part) !== 0);
+
+  if (validIps.length === 0) {
+    return undefined;
+  }
+
+  const normalizedHops = Number.isInteger(hopsFromRight) && hopsFromRight >= 1 ? hopsFromRight : 1;
+  const targetIndex = Math.max(0, validIps.length - normalizedHops);
+  return validIps[targetIndex];
+}
+
+function parseTrustedProxyHops(): number {
+  const raw = process.env.TRUSTED_PROXY_HOPS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) {
+    return 1;
+  }
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= 16 ? parsed : 1;
+}
+
+export function hasSupabaseAuthCookie(req: Request): boolean {
+  const cookieHeader = req.headers.get("cookie");
+  if (!cookieHeader) {
+    return false;
+  }
+
+  for (const part of cookieHeader.split(";")) {
+    const eqIndex = part.indexOf("=");
+    const name = (eqIndex === -1 ? part : part.slice(0, eqIndex)).trim();
+    if (name.startsWith("sb-")) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function extractClientIp(req: Request): string {
   const isVercel = process.env.VERCEL === "1" || process.env.VERCEL === "true";
   const trustProxyHeaders =

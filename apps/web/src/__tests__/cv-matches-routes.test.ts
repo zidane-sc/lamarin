@@ -1273,6 +1273,36 @@ describe("M4 CV & Job Matches API routes", () => {
       storagePath: `${USER_ID}/cv-active.pdf`,
     });
 
+    // When storage removal fails, DB record MUST NOT be deleted (no orphaned PDFs)
+    mocks.storageRemove.mockResolvedValueOnce({
+      data: null,
+      error: { message: "storage timeout" },
+    });
+    const storageErrRes = await deleteCvById(
+      new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
+        method: "DELETE",
+        headers: makeSameOriginHeaders(),
+      }),
+      { params: Promise.resolve({ id: CV_ID }) },
+    );
+    expect(storageErrRes.status).toBe(500);
+    expect(mocks.deleteCvProfileForUser).not.toHaveBeenCalled();
+    expect(mocks.releaseInFlightLock).toHaveBeenCalledWith(
+      `inflight:cv:${USER_ID}`,
+      "lock-token-1",
+    );
+
+    // When storage removal succeeds, DB record is deleted and lock is released
+    const callOrder: string[] = [];
+    mocks.storageRemove.mockImplementationOnce(async () => {
+      callOrder.push("storage");
+      return { data: [{ name: "cv-active.pdf" }], error: null };
+    });
+    mocks.deleteCvProfileForUser.mockImplementationOnce(async () => {
+      callOrder.push("db");
+      return { id: CV_ID, storagePath: `${USER_ID}/cv-active.pdf` };
+    });
+
     const req = new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
       method: "DELETE",
       headers: makeSameOriginHeaders(),
@@ -1619,5 +1649,20 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(mocks.storageRemove).toHaveBeenCalledTimes(2);
     expect(mocks.storageRemove.mock.calls[0]?.[0]).toHaveLength(100);
     expect(mocks.storageRemove.mock.calls[1]?.[0]).toHaveLength(50);
+    expect(mocks.acquireInFlightLock).toHaveBeenCalledWith(`inflight:cv:${USER_ID}`, 30);
+    expect(mocks.releaseInFlightLock).toHaveBeenCalledWith(
+      `inflight:cv:${USER_ID}`,
+      "lock-token-1",
+    );
+
+    // Concurrent upload/delete lock returns 409 ANALYSIS_IN_PROGRESS
+    mocks.acquireInFlightLock.mockResolvedValueOnce(null);
+    const lockedRes = await deleteAccountCvData(
+      new Request("http://localhost:3000/api/account/cv-data", {
+        method: "DELETE",
+        headers: makeSameOriginHeaders(),
+      }),
+    );
+    expect(lockedRes.status).toBe(409);
   });
 });
