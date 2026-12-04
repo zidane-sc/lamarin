@@ -9,6 +9,7 @@ import {
   type HousekeepingResult,
   type PipelineDependencies,
   type ReembedDependencies,
+  redactScraperErrorMessage,
   reembedJobs,
   runHousekeeping,
   runScraperPipeline,
@@ -261,7 +262,7 @@ export async function runCli(
           vectors: p.vectorIndexedCount,
           skippedUnchanged: p.skippedUnchangedCount,
           deduped: p.deduplicatedCount,
-          error: p.errorSummary,
+          error: p.errorSummary ? redactScraperErrorMessage(p.errorSummary) : null,
         })),
       },
       null,
@@ -290,7 +291,7 @@ function isCliEntrypoint(): boolean {
 
 if (isCliEntrypoint()) {
   runCli().catch((error: unknown) => {
-    console.error("[scraper-cli] failed:", error instanceof Error ? error.message : error);
+    console.error("[scraper-cli] failed:", redactScraperErrorMessage(error));
     process.exitCode = 1;
   });
 }

@@ -139,6 +139,24 @@ export const SCRAPE_RUN_SUMMARY_COLUMNS = {
 } as const;
 
 /**
+ * Public-safe projection for `/status` and `/api/status` run lists.
+ * Explicitly excludes `triggeredByUserId`, `githubRunId`, `errorSummary`, and `logsJson`.
+ */
+export const PUBLIC_SCRAPE_RUN_COLUMNS = {
+  id: scrapeRuns.id,
+  triggeredBy: scrapeRuns.triggeredBy,
+  sourcePortal: scrapeRuns.sourcePortal,
+  status: scrapeRuns.status,
+  jobsFound: scrapeRuns.jobsFound,
+  jobsInserted: scrapeRuns.jobsInserted,
+  jobsUpdated: scrapeRuns.jobsUpdated,
+  jobsArchived: scrapeRuns.jobsArchived,
+  vectorIndexedCount: scrapeRuns.vectorIndexedCount,
+  startedAt: scrapeRuns.startedAt,
+  finishedAt: scrapeRuns.finishedAt,
+} as const;
+
+/**
  * Minimal auth/role projection for server authorization guards.
  */
 export const PROFILE_AUTH_COLUMNS = {

@@ -256,12 +256,30 @@ export function hashValueWithSalt(value: string, salt: string): string {
 export const hmacHashValue = hashValueWithSalt;
 
 function extractClientIp(req: Request): string {
-  const candidates = [
-    req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim(),
-    req.headers.get("cf-connecting-ip")?.split(",")[0]?.trim(),
-    req.headers.get("x-real-ip")?.trim(),
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim(),
-  ];
+  const isVercel = process.env.VERCEL === "1" || process.env.VERCEL === "true";
+  const trustProxyHeaders =
+    process.env.TRUST_PROXY_HEADERS === "1" || process.env.TRUST_PROXY_HEADERS === "true";
+  const isProduction = process.env.NODE_ENV === "production";
+
+  let candidates: Array<string | undefined>;
+
+  if (isVercel) {
+    // On Vercel Edge, x-vercel-forwarded-for and x-real-ip are set authoritatively by the edge proxy.
+    candidates = [
+      req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim(),
+      req.headers.get("x-real-ip")?.trim(),
+    ];
+  } else if (trustProxyHeaders || !isProduction) {
+    candidates = [
+      req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim(),
+      req.headers.get("cf-connecting-ip")?.split(",")[0]?.trim(),
+      req.headers.get("x-real-ip")?.trim(),
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim(),
+    ];
+  } else {
+    // In non-Vercel production without explicit trusted proxy configuration, never trust client-spoofable forwarded headers.
+    return "unknown";
+  }
 
   for (const candidate of candidates) {
     if (candidate && isIP(candidate) !== 0) {

@@ -31,15 +31,55 @@ const HTML_NAMED_ENTITIES: Readonly<Record<string, string>> = {
   ldquo: '"',
 };
 
+function stripControlCharacters(text: string): string {
+  let needsClean = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (
+      (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      (code >= 0x7f && code <= 0x9f)
+    ) {
+      needsClean = true;
+      break;
+    }
+  }
+  if (!needsClean) {
+    return text;
+  }
+
+  let out = "";
+  let sliceStart = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (
+      (code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+      (code >= 0x7f && code <= 0x9f)
+    ) {
+      if (i > sliceStart) {
+        out += text.slice(sliceStart, i);
+      }
+      sliceStart = i + 1;
+    }
+  }
+  if (sliceStart < text.length) {
+    out += text.slice(sliceStart);
+  }
+  return out;
+}
+
 export function decodeHtmlEntities(text: string): string {
   return text
     .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => {
       const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) && cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
+      return Number.isFinite(cp) && cp >= 32 && cp <= 0x10ffff && (cp < 0x7f || cp > 0x9f)
+        ? String.fromCodePoint(cp)
+        : " ";
     })
     .replace(/&#(\d+);/g, (_m, dec: string) => {
       const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) && cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : " ";
+      return Number.isFinite(cp) && cp >= 32 && cp <= 0x10ffff && (cp < 0x7f || cp > 0x9f)
+        ? String.fromCodePoint(cp)
+        : " ";
     })
     .replace(/&([a-z]+);/gi, (match, name: string) => {
       return HTML_NAMED_ENTITIES[name.toLowerCase()] ?? match;
@@ -52,21 +92,22 @@ export function stripHtmlToText(raw: string | null | undefined): string {
   }
 
   let text = raw;
-  if (/<[a-z!/][^>]*>/i.test(text)) {
-    const withBlockBoundaries = text
-      .replace(/<\s*br\s*\/?>/gi, "\n")
-      .replace(/<\/(?:p|div|li|ul|ol|h[1-6]|tr|section|article|blockquote)>/gi, "\n")
-      .replace(/<li[^>]*>/gi, "\n- ");
-    const $ = cheerio.load(withBlockBoundaries);
+  if (/<[a-z!/]/i.test(text)) {
+    const $ = cheerio.load(text);
     $("script, style, noscript, iframe, svg").remove();
+    $("br").replaceWith("\n");
+    $("li").prepend("\n- ");
+    $("p, div, ul, ol, h1, h2, h3, h4, h5, h6, tr, section, article, blockquote").append("\n");
     text = $.root().text();
+  } else {
+    text = decodeHtmlEntities(text);
   }
 
-  const decoded = decodeHtmlEntities(text);
+  const cleaned = stripControlCharacters(text);
   // Normalize whitespace per line without collapsing paragraph boundaries completely
-  return decoded
-    .split(/\r?\n/)
-    .map((line) => line.replace(/[ \t\f\v]+/g, " ").trim())
+  return cleaned
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.replace(/[ \t\f\v\u00a0]+/g, " ").trim())
     .filter((line, idx, arr) => line.length > 0 || (idx > 0 && arr[idx - 1] !== ""))
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")

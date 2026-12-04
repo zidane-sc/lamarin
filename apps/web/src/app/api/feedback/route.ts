@@ -161,7 +161,10 @@ export async function POST(req: Request) {
         status: 201,
         requestId,
         timing,
-        headers: rl.headers,
+        headers: {
+          ...rl.headers,
+          "Cache-Control": "no-store",
+        },
       },
     );
   } catch {

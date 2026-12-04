@@ -2,17 +2,20 @@ import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { apiError, apiSuccess, generateRequestId } from "@/lib/http/response";
 import {
+  acquireInFlightLock,
   type CheckRateLimitResult,
   checkRateLimit,
   rateLimitExceededResponse,
 } from "@/lib/rate-limit";
-import { clientIpHash, verifyHmacSignature } from "@/lib/security";
+import { clientIpHash, hashValueWithSalt, verifyHmacSignature } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
 const MAX_WEBHOOK_BYTES = 16_384;
 const REVALIDATE_RATE_LIMIT = 30;
 const REVALIDATE_RATE_WINDOW_SECONDS = 60;
+const REVALIDATE_MAX_SKEW_SECONDS = 300;
+const REVALIDATE_REPLAY_TTL_SECONDS = REVALIDATE_MAX_SKEW_SECONDS + 5;
 const ALLOWED_TAGS = ["jobs-catalog", "portal-status"] as const;
 
 const revalidateBodySchema = z
@@ -94,11 +97,42 @@ export async function POST(req: Request) {
     });
   }
 
-  if (!verifyHmacSignature(rawBody, signature, timestamp, secret, 300)) {
+  if (!verifyHmacSignature(rawBody, signature, timestamp, secret, REVALIDATE_MAX_SKEW_SECONDS)) {
     return apiError({
       code: "FORBIDDEN",
       status: 403,
       message: "Tanda tangan webhook tidak valid atau kadaluwarsa.",
+      requestId,
+    });
+  }
+
+  const normalizedTimestamp = timestamp.trim();
+  const normalizedSignature = signature
+    .trim()
+    .replace(/^sha256=/i, "")
+    .toLowerCase();
+  const replayKeyHash = hashValueWithSalt(`${normalizedTimestamp}.${normalizedSignature}`, secret);
+
+  let replayLock: string | null;
+  try {
+    replayLock = await acquireInFlightLock(
+      `webhook:revalidate:replay:${replayKeyHash}`,
+      REVALIDATE_REPLAY_TTL_SECONDS,
+    );
+  } catch {
+    return apiError({
+      code: "INTERNAL_ERROR",
+      status: 503,
+      message: "Layanan revalidasi sementara tidak tersedia.",
+      requestId,
+    });
+  }
+
+  if (!replayLock) {
+    return apiError({
+      code: "FORBIDDEN",
+      status: 403,
+      message: "Permintaan webhook duplikat (replay) ditolak.",
       requestId,
     });
   }

@@ -22,7 +22,13 @@ import {
 } from "@lamarin/db";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
-import { acquireInFlightLock, releaseInFlightLock } from "@/lib/rate-limit";
+import {
+  acquireInFlightLock,
+  type CheckRateLimitResult,
+  checkRateLimit,
+  rateLimitExceededResponse,
+  releaseInFlightLock,
+} from "@/lib/rate-limit";
 import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
@@ -30,7 +36,13 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const CV_REVIEW_DAILY_LIMIT = 10 as const;
+const CV_REVIEW_DAILY_ATTEMPT_LIMIT = 15 as const;
 const CV_REVIEW_WINDOW_SECONDS = 86_400 as const;
+const CV_REVIEW_BURST_LIMIT = 5 as const;
+const CV_REVIEW_BURST_WINDOW_SECONDS = 60 as const;
+const CV_INFLIGHT_LOCK_SECONDS = 65 as const;
+const MAX_CV_MULTIPART_BYTES = MAX_CV_PDF_BYTES + 65_536;
+const MAX_UPLOAD_FILENAME_CHARS = 180;
 
 const ALLOWED_PDF_MIME_TYPES: Record<string, true> = {
   "": true,
@@ -41,6 +53,34 @@ const ALLOWED_PDF_MIME_TYPES: Record<string, true> = {
 
 function isNamedError(err: unknown, name: string): err is Error {
   return err instanceof Error && err.name === name;
+}
+
+function didAttemptOcr(err: unknown): boolean {
+  if (err instanceof UnreadablePdfError) {
+    return err.ocrAttempted === true;
+  }
+  return (
+    typeof err === "object" && err !== null && "ocrAttempted" in err && err.ocrAttempted === true
+  );
+}
+
+function sanitizeUploadFileName(rawName: string | undefined): string {
+  if (!rawName || typeof rawName !== "string") {
+    return "cv.pdf";
+  }
+
+  const baseName = rawName.split(/[\\/]/).pop() ?? "";
+  let cleaned = "";
+  for (let i = 0; i < baseName.length; i += 1) {
+    const code = baseName.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      continue;
+    }
+    cleaned += baseName[i];
+  }
+
+  const trimmed = cleaned.trim().slice(0, MAX_UPLOAD_FILENAME_CHARS);
+  return trimmed.length > 0 ? trimmed : "cv.pdf";
 }
 
 function buildDailyQuotaHeaders(
@@ -83,6 +123,20 @@ export async function POST(req: Request) {
   }
 
   const userId = auth.user.userId;
+
+  const rawContentLength = req.headers.get("content-length");
+  if (rawContentLength) {
+    const parsedLength = Number(rawContentLength);
+    if (Number.isFinite(parsedLength) && parsedLength > MAX_CV_MULTIPART_BYTES) {
+      return apiError({
+        code: "VALIDATION_ERROR",
+        status: 413,
+        message: "Ukuran file CV PDF maksimal 3 MB.",
+        requestId,
+        timing,
+      });
+    }
+  }
 
   let formData: FormData;
   try {
@@ -128,7 +182,7 @@ export async function POST(req: Request) {
     });
   }
 
-  if (!ALLOWED_PDF_MIME_TYPES[rawFile.type]) {
+  if (!Object.hasOwn(ALLOWED_PDF_MIME_TYPES, rawFile.type)) {
     return apiError({
       code: "VALIDATION_ERROR",
       status: 400,
@@ -189,9 +243,49 @@ export async function POST(req: Request) {
     });
   }
 
+  let burstRl: CheckRateLimitResult;
+  try {
+    burstRl = await timing.measure("ratelimit", () =>
+      checkRateLimit({
+        bucketKey: `api:cv:analyze:burst:${userId}`,
+        limit: CV_REVIEW_BURST_LIMIT,
+        windowSeconds: CV_REVIEW_BURST_WINDOW_SECONDS,
+      }),
+    );
+  } catch {
+    return apiError({
+      code: "INTERNAL_ERROR",
+      status: 503,
+      message: "Layanan pembatas permintaan sementara tidak tersedia. Silakan coba lagi.",
+      requestId,
+      timing,
+    });
+  }
+
+  if (!burstRl.allowed) {
+    return rateLimitExceededResponse(
+      burstRl,
+      "Terlalu banyak permintaan analisis CV dalam waktu singkat. Silakan tunggu sebentar.",
+      requestId,
+    );
+  }
+
   const fileSha256 = computeBufferSha256(bytes);
+  const safeFileName = sanitizeUploadFileName(rawFile.name);
   const lockBucketKey = `inflight:cv:${userId}`;
-  const lockToken = await acquireInFlightLock(lockBucketKey, 45);
+
+  let lockToken: string | null;
+  try {
+    lockToken = await acquireInFlightLock(lockBucketKey, CV_INFLIGHT_LOCK_SECONDS);
+  } catch {
+    return apiError({
+      code: "INTERNAL_ERROR",
+      status: 503,
+      message: "Layanan analisis CV sementara tidak tersedia. Silakan coba lagi.",
+      requestId,
+      timing,
+    });
+  }
 
   if (!lockToken) {
     return apiError({
@@ -248,6 +342,31 @@ export async function POST(req: Request) {
       });
     }
 
+    const attemptQuota = await timing.measure("db.cv.attemptQuota", () =>
+      getAiUsageQuotaStatus({
+        userId,
+        actionType: "cv_review",
+        limit: CV_REVIEW_DAILY_ATTEMPT_LIMIT,
+        windowSeconds: CV_REVIEW_WINDOW_SECONDS,
+        includeStatuses: ["success", "error"],
+      }),
+    );
+
+    if (attemptQuota.remaining <= 0) {
+      return apiError({
+        code: "RATE_LIMITED",
+        status: 429,
+        message:
+          "Batas percobaan analisis CV harian tercapai. Pastikan file PDF jelas lalu coba lagi besok.",
+        requestId,
+        timing,
+        headers: buildDailyQuotaHeaders(attemptQuota, {
+          remainingOverride: 0,
+          includeRetryAfter: true,
+        }),
+      });
+    }
+
     const startedAt = Date.now();
 
     let extracted: ExtractedPdfTextResult;
@@ -270,6 +389,23 @@ export async function POST(req: Request) {
         });
       }
       if (err instanceof UnreadablePdfError || isNamedError(err, "UnreadablePdfError")) {
+        if (didAttemptOcr(err)) {
+          try {
+            await recordAiUsageLog({
+              userId,
+              actionType: "cv_review",
+              status: "error",
+              latencyMs: Date.now() - startedAt,
+              metadataJson: {
+                reason: "ocr_unreadable",
+                ocrAttempted: true,
+                fileSha256,
+              },
+            });
+          } catch {
+            // Best-effort error log
+          }
+        }
         return apiError({
           code: "VALIDATION_ERROR",
           status: 422,
@@ -416,7 +552,7 @@ export async function POST(req: Request) {
           targetRoleSource: targetRole ? "user" : analysis.targetRoleSource,
           sourceType: "pdf",
           storagePath,
-          fileName: rawFile.name || "cv.pdf",
+          fileName: safeFileName,
           fileSizeBytes: bytes.byteLength,
           fileSha256,
           rawText: extracted.rawText,
@@ -425,7 +561,7 @@ export async function POST(req: Request) {
           embedding,
         }),
       );
-    } catch (saveErr) {
+    } catch {
       if (storagePath) {
         try {
           const admin = createAdminSupabaseClient();
@@ -434,7 +570,13 @@ export async function POST(req: Request) {
           // Best-effort orphan file cleanup
         }
       }
-      throw saveErr;
+      return apiError({
+        code: "INTERNAL_ERROR",
+        status: 500,
+        message: "Gagal menyimpan hasil analisis CV. Silakan coba lagi.",
+        requestId,
+        timing,
+      });
     }
 
     const latencyMs = Date.now() - startedAt;
@@ -472,6 +614,14 @@ export async function POST(req: Request) {
         },
       },
     );
+  } catch {
+    return apiError({
+      code: "INTERNAL_ERROR",
+      status: 500,
+      message: "Gagal memproses analisis CV. Silakan coba lagi.",
+      requestId,
+      timing,
+    });
   } finally {
     try {
       await releaseInFlightLock(lockBucketKey, lockToken);

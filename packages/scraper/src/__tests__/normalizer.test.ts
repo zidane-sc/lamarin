@@ -1,11 +1,13 @@
 import type { CategoryCluster, EmploymentType, ExperienceLevel, WorkMode } from "@lamarin/db";
 import { describe, expect, it } from "vitest";
+import { sanitizeSlugSegment, trimChar, trimTrailingChar } from "../adapters/shared";
 import {
   buildSummaryShort,
   computeJobContentHash,
   extractCanonicalSkills,
   normalizeJob,
   parseSalaryRange,
+  stripHtmlToText,
 } from "../normalizer/index";
 import type { RawScrapedJob } from "../types";
 
@@ -624,5 +626,44 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
 
     expect(hashA).toBe(hashB);
     expect(hashA).not.toBe(hashChanged);
+  });
+
+  it("trims slugs and strips malformed HTML in linear O(N) time without ReDoS", () => {
+    expect(trimChar("---hello---", "-")).toBe("hello");
+    expect(trimTrailingChar("/jobs/123///", "/")).toBe("/jobs/123");
+    expect(sanitizeSlugSegment("--hello-world--")).toBe("hello-world");
+
+    const longSlugStart = performance.now();
+    const slugResult = sanitizeSlugSegment(`-a${"-".repeat(100_000)}b`);
+    const slugDurationMs = performance.now() - longSlugStart;
+    expect(slugResult).toBe(`a${"-".repeat(100_000)}b`);
+    expect(slugDurationMs).toBeLessThan(50);
+
+    const unclosedLiStart = performance.now();
+    const unclosedLiResult = stripHtmlToText("<li".repeat(50_000));
+    const unclosedLiMs = performance.now() - unclosedLiStart;
+    expect(unclosedLiResult).toBe("");
+    expect(unclosedLiMs).toBeLessThan(100);
+
+    const unclosedAStart = performance.now();
+    const unclosedAResult = stripHtmlToText("<a".repeat(50_000));
+    const unclosedAMs = performance.now() - unclosedAStart;
+    expect(unclosedAResult).toBe("");
+    expect(unclosedAMs).toBeLessThan(100);
+  });
+
+  it("decodes HTML entities once without double-decoding and strips disallowed control characters", () => {
+    expect(stripHtmlToText("&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;")).toBe(
+      "&lt;script&gt;alert(1)&lt;/script&gt;",
+    );
+    expect(stripHtmlToText("<p>&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;</p>")).toBe(
+      "&lt;script&gt;alert(1)&lt;/script&gt;",
+    );
+
+    expect(
+      stripHtmlToText(
+        "<ul><li>First item</li><li>Second item</li></ul><script>alert(1)</script><p>Line\u0000\u0007\u001b\u007f\u0085 2\tclean</p>",
+      ),
+    ).toBe("- First item\n- Second item\nLine 2 clean");
   });
 });

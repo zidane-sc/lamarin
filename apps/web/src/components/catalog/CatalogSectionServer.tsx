@@ -67,6 +67,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       sort: parsedQuery.sort,
       limit: parsedQuery.limit,
       activeCvId: unlockedCvId,
+      activeCvUserId: unlockedCvId && session?.isVerified ? session.userId : null,
     }),
     getCachedCatalogFacets(),
   ]);

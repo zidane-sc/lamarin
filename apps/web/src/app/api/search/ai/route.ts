@@ -261,6 +261,7 @@ export async function POST(req: Request) {
         queryEmbedding: embedRes.embedding,
         limit,
         activeUnlockedCvId,
+        activeCvUserId: activeUnlockedCvId ? userId : null,
         supportsIterativeScan,
       }),
     );

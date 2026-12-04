@@ -5,6 +5,7 @@ import {
   JOB_CARD_COLUMNS,
   JOB_DETAIL_COLUMNS,
   PROFILE_AUTH_COLUMNS,
+  PUBLIC_SCRAPE_RUN_COLUMNS,
   SCRAPE_RUN_SUMMARY_COLUMNS,
   TRACKER_BOARD_COLUMNS,
 } from "../projections/index";
@@ -22,6 +23,7 @@ describe("explicit database projections", () => {
       CV_LOCKED_PREVIEW_COLUMNS,
       TRACKER_BOARD_COLUMNS,
       SCRAPE_RUN_SUMMARY_COLUMNS,
+      PUBLIC_SCRAPE_RUN_COLUMNS,
       PROFILE_AUTH_COLUMNS,
     ];
 
@@ -72,6 +74,14 @@ describe("explicit database projections", () => {
     expect(scrapeSummarySqlColumns).not.toContain("logs_json");
     expect(scrapeSummarySqlColumns).toContain("source_portal");
     expect(scrapeSummarySqlColumns).toContain("status");
+
+    const publicScrapeSqlColumns = getColumnNames(PUBLIC_SCRAPE_RUN_COLUMNS);
+    expect(publicScrapeSqlColumns).not.toContain("logs_json");
+    expect(publicScrapeSqlColumns).not.toContain("triggered_by_user_id");
+    expect(publicScrapeSqlColumns).not.toContain("github_run_id");
+    expect(publicScrapeSqlColumns).not.toContain("error_summary");
+    expect(publicScrapeSqlColumns).toContain("source_portal");
+    expect(publicScrapeSqlColumns).toContain("status");
   });
 
   it("includes expected auth columns in PROFILE_AUTH_COLUMNS", () => {

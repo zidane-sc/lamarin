@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import type * as UnpdfModule from "unpdf";
+import type { PDFDocumentProxy } from "unpdf/pdfjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   analyzeCvWithGemini,
   buildCvAnalysisPrompts,
@@ -20,6 +23,23 @@ import {
   validatePdfMagicBytes,
 } from "../cv/pdf-extract";
 import { GEMINI_FLASH_MODEL, type GeminiClientLike } from "../provider/gemini";
+
+const unpdfOverrides = vi.hoisted(() => ({
+  getDocumentProxy: null as ((data: Uint8Array) => Promise<PDFDocumentProxy>) | null,
+}));
+
+vi.mock("unpdf", async () => {
+  const actual = await vi.importActual<typeof UnpdfModule>("unpdf");
+  return {
+    ...actual,
+    getDocumentProxy: async (data: Uint8Array) => {
+      if (unpdfOverrides.getDocumentProxy) {
+        return unpdfOverrides.getDocumentProxy(data);
+      }
+      return actual.getDocumentProxy(data);
+    },
+  };
+});
 
 function buildMultiPagePdfBuffer(pageCount: number, linesPerPage: readonly string[]): Uint8Array {
   const safePages = Math.max(1, Math.trunc(pageCount));
@@ -121,6 +141,9 @@ function buildMinimalPdfBuffer(lines: readonly string[]): Uint8Array {
 }
 
 describe("PDF validation, hashing, sanitization, and extraction", () => {
+  afterEach(() => {
+    unpdfOverrides.getDocumentProxy = null;
+  });
   it("validates genuine %PDF- magic bytes and allows up to 3 leading whitespace/BOM bytes", () => {
     const plainPdf = Buffer.from("%PDF-1.4\n1 0 obj\nendobj", "utf8");
     const bomPdf = Buffer.concat([
@@ -213,6 +236,7 @@ describe("PDF validation, hashing, sanitization, and extraction", () => {
     ).rejects.toThrowError(
       new UnreadablePdfError(
         "Teks di dalam PDF tidak dapat terbaca. Pastikan file CV jelas dan tidak terkunci kata sandi.",
+        { ocrAttempted: true },
       ),
     );
   });
@@ -223,6 +247,7 @@ describe("PDF validation, hashing, sanitization, and extraction", () => {
         embedContent: vi.fn(),
         generateContent: vi.fn(async (params) => {
           expect(params.model).toBe(GEMINI_FLASH_MODEL);
+          expect(String(params.config?.systemInstruction ?? "")).toContain("TIDAK DIPERCAYA");
           return {
             text: "  Rina Kusuma\nUI/UX Designer di Jakarta\nBerpengalaman merancang mobile app dan design system di Figma selama 2 tahun.  ",
           };
@@ -239,6 +264,7 @@ describe("PDF validation, hashing, sanitization, and extraction", () => {
       geminiClient: mockClient,
     });
     expect(ocrResult.usedOcrFallback).toBe(true);
+    expect(ocrResult.ocrAttempted).toBe(true);
     expect(ocrResult.rawText).toContain("Rina Kusuma");
   });
 
@@ -279,7 +305,98 @@ describe("PDF validation, hashing, sanitization, and extraction", () => {
           throw new Error("INVALID_ARGUMENT: Unable to process corrupt PDF stream");
         },
       }),
-    ).rejects.toBeInstanceOf(UnreadablePdfError);
+    ).rejects.toSatisfy((err: unknown) => {
+      return err instanceof UnreadablePdfError && err.ocrAttempted === true;
+    });
+  });
+
+  it("checks page limit BEFORE extracting any page text, rejects structural parse errors without OCR, tracks ocrAttempted, and enforces parseTimeoutMs", async () => {
+    const validOnePagePdf = buildMinimalPdfBuffer(["Canva CV"]);
+
+    // 1. Page limit pre-check: getPage must NEVER be called when numPages > MAX_CV_PDF_PAGES
+    const getPageSpy = vi.fn();
+    const destroySpy = vi.fn(async () => undefined);
+    const ocrSpy = vi.fn(async () => "should not run");
+
+    unpdfOverrides.getDocumentProxy = async () => {
+      const mockProxy = {
+        numPages: MAX_CV_PDF_PAGES + 1,
+        getPage: getPageSpy,
+        loadingTask: { destroy: destroySpy },
+      };
+      return mockProxy as unknown as PDFDocumentProxy;
+    };
+
+    await expect(
+      extractTextFromPdfBuffer(validOnePagePdf, { ocrFallbackFn: ocrSpy }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof UnreadablePdfError &&
+        err.ocrAttempted === false &&
+        err.message.includes(`${MAX_CV_PDF_PAGES} halaman`)
+      );
+    });
+    expect(getPageSpy).not.toHaveBeenCalled();
+    expect(destroySpy).toHaveBeenCalledTimes(1);
+    expect(ocrSpy).not.toHaveBeenCalled();
+
+    // 2. Structural parse failure (corrupted PDF or numPages < 1) rejects immediately WITHOUT OCR
+    unpdfOverrides.getDocumentProxy = null;
+    const corruptPdf = new Uint8Array(Buffer.from("%PDF-1.4\ncorrupted-xref-and-catalog", "utf8"));
+    await expect(extractTextFromPdfBuffer(corruptPdf, { ocrFallbackFn: ocrSpy })).rejects.toSatisfy(
+      (err: unknown) => {
+        return err instanceof UnreadablePdfError && err.ocrAttempted === false;
+      },
+    );
+    expect(ocrSpy).not.toHaveBeenCalled();
+
+    unpdfOverrides.getDocumentProxy = async () => {
+      const zeroPageProxy = {
+        numPages: 0,
+        getPage: getPageSpy,
+        loadingTask: { destroy: destroySpy },
+      };
+      return zeroPageProxy as unknown as PDFDocumentProxy;
+    };
+    await expect(
+      extractTextFromPdfBuffer(validOnePagePdf, { ocrFallbackFn: ocrSpy }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return err instanceof UnreadablePdfError && err.ocrAttempted === false;
+    });
+    expect(getPageSpy).not.toHaveBeenCalled();
+    expect(ocrSpy).not.toHaveBeenCalled();
+
+    // 3. Valid scanned PDF where OCR yields insufficient text sets ocrAttempted: true on UnreadablePdfError
+    unpdfOverrides.getDocumentProxy = null;
+    const emptyScannedPdf = buildMinimalPdfBuffer(["Scan"]);
+    await expect(
+      extractTextFromPdfBuffer(emptyScannedPdf, { ocrFallbackFn: async () => "short" }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return err instanceof UnreadablePdfError && err.ocrAttempted === true;
+    });
+
+    // 4. Digital extraction > MIN_EXTRACTED_PDF_CHARS sets ocrAttempted: false
+    const digitalPdf = buildMinimalPdfBuffer([
+      "Siti Rahmawati - Software Engineer",
+      "Email: siti.rahma@example.id | Domisili: Bandung",
+      "Pengalaman: Backend Developer di PT Nusantara Teknologi (2022 - 2024)",
+      "Keahlian: TypeScript, Node.js, PostgreSQL, Docker, REST API, Git",
+    ]);
+    const digitalRes = await extractTextFromPdfBuffer(digitalPdf);
+    expect(digitalRes.usedOcrFallback).toBe(false);
+    expect(digitalRes.ocrAttempted).toBe(false);
+
+    // 5. Enforces parseTimeoutMs without triggering OCR fallback
+    unpdfOverrides.getDocumentProxy = () => new Promise<PDFDocumentProxy>(() => undefined);
+    await expect(
+      extractTextFromPdfBuffer(validOnePagePdf, {
+        parseTimeoutMs: 15,
+        ocrFallbackFn: ocrSpy,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return err instanceof UnreadablePdfError && err.ocrAttempted === false;
+    });
+    expect(ocrSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -565,5 +682,47 @@ Pengalaman: Data Analyst Intern - Mengolah data SQL, Python, dan Tableau sehingg
     expect(result.targetRoleSource).toBe("user");
     expect(result.review.readiness_label).toBe("Siap Melamar");
     expect(result.review.general_review).toHaveLength(2);
+  });
+
+  it("enforces max length and max array bounds on geminiCvAnalysisSchema", async () => {
+    await expect(
+      analyzeCvWithGemini({
+        rawText: "Rama - Software Engineer TypeScript Node.js",
+        targetRole: "Backend Engineer",
+        allowFallback: false,
+        generateFn: async () => ({
+          resolved_target_role: "Backend Engineer",
+          parsed_profile: {
+            identity: {
+              full_name: "Rama",
+              email: null,
+              phone: null,
+              location: "Jakarta",
+            },
+            years_of_experience: 1,
+            primary_industry: "Teknologi",
+            work_experiences: [],
+            educations: [],
+            skills: Array.from({ length: 120 }, (_, idx) => `Skill${idx}`),
+            headline: "Backend Engineer",
+            summary: "Engineer",
+            inferred_level: "junior",
+            inferred_clusters: ["software-it"],
+            preferred_city: "Jakarta",
+          },
+          review: {
+            overall_score: 75,
+            general_review: ["Cukup baik."],
+            sections: {
+              profile_contact: { score: 75, positives: ["OK"], improvements: [] },
+              work_experience: { score: 75, positives: ["OK"], improvements: [] },
+              education_achievements: { score: 75, positives: ["OK"], improvements: [] },
+              skills_target_fit: { score: 75, positives: ["OK"], improvements: [] },
+            },
+            rewrite_suggestions: [],
+          },
+        }),
+      }),
+    ).rejects.toThrow(z.ZodError);
   });
 });

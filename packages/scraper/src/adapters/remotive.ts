@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { PORTAL_HOST_ALLOWLIST, politeFetch } from "../polite-http";
+import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
   AdapterFetchResult,
   JobScraperAdapter,
   RawScrapedJob,
 } from "../types";
-import { clampAdapterLimit, sanitizeSlugSegment } from "./shared";
+import { clampAdapterLimit, sanitizeSlugSegment, trimTrailingChar } from "./shared";
 
 const remotiveJobSchema = z.object({
   id: z.union([z.number(), z.string()]),
@@ -43,7 +43,7 @@ function buildCanonicalRemotiveUrl(
         parsed.hostname = "remotive.com";
         parsed.search = "";
         parsed.hash = "";
-        const normalizedPath = parsed.pathname.replace(/\/+$/, "") || "/";
+        const normalizedPath = trimTrailingChar(parsed.pathname, "/") || "/";
         parsed.pathname = normalizedPath;
         return parsed.toString();
       }
@@ -136,7 +136,8 @@ export const remotiveAdapter: JobScraperAdapter = {
         ...(jobs.length === 0 ? { errorSummary: "No valid Remotive job items extracted" } : {}),
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown Remotive error";
+      const message =
+        error instanceof Error ? redactScraperErrorMessage(error) : "Unknown Remotive error";
       options.logger?.error("Remotive adapter failed", { error: message });
       return {
         jobs: [],

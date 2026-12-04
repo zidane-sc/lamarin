@@ -16,11 +16,22 @@ import {
   parseJsonBody,
   ServerTiming,
 } from "@/lib/http/response";
+import {
+  acquireInFlightLock,
+  type CheckRateLimitResult,
+  checkRateLimit,
+  rateLimitExceededResponse,
+  releaseInFlightLock,
+} from "@/lib/rate-limit";
 import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+const CV_PATCH_RATE_LIMIT = 10 as const;
+const CV_PATCH_WINDOW_SECONDS = 60 as const;
+const CV_PATCH_LOCK_SECONDS = 30 as const;
 
 const categoryClusterEnum = z.enum([
   "software-it",
@@ -125,102 +136,178 @@ export async function PATCH(req: Request, context: RouteContext) {
   const userId = auth.user.userId;
   const { parsedProfile, targetRole } = bodyResult.data;
 
-  const existing = await timing.measure("db.cv.byId", () => getCvProfileByIdForUser(userId, id));
-  if (!existing) {
+  let rl: CheckRateLimitResult;
+  try {
+    rl = await timing.measure("ratelimit", () =>
+      checkRateLimit({
+        bucketKey: `api:cv:patch:${userId}`,
+        limit: CV_PATCH_RATE_LIMIT,
+        windowSeconds: CV_PATCH_WINDOW_SECONDS,
+      }),
+    );
+  } catch {
     return apiError({
-      code: "NOT_FOUND",
-      status: 404,
-      message: "Profil CV tidak ditemukan.",
+      code: "INTERNAL_ERROR",
+      status: 503,
+      message: "Layanan pembatas permintaan sementara tidak tersedia. Silakan coba lagi.",
       requestId,
       timing,
     });
   }
 
-  const normalizedTargetRole =
-    targetRole === undefined ? undefined : targetRole && targetRole.length > 0 ? targetRole : null;
+  if (!rl.allowed) {
+    return rateLimitExceededResponse(
+      rl,
+      "Terlalu banyak pembaruan profil CV dalam waktu singkat. Silakan tunggu sebentar.",
+      requestId,
+    );
+  }
 
-  const effectiveTargetRoleSource: TargetRoleSource =
-    normalizedTargetRole === undefined
-      ? existing.targetRoleSource
-      : normalizedTargetRole
-        ? "user"
-        : "auto_detected";
-
-  const baseParsed = existing.parsedProfile;
-  const mergedWorkExperiences = parsedProfile?.work_experiences ?? baseParsed.work_experiences;
-  const mergedHeadline =
-    parsedProfile?.headline !== undefined ? parsedProfile.headline : baseParsed.headline;
-
-  const effectiveTargetRole =
-    normalizedTargetRole === undefined
-      ? (existing.targetRole ?? baseParsed.target_role_used ?? null)
-      : (normalizedTargetRole ?? mergedHeadline ?? mergedWorkExperiences?.[0]?.role ?? null);
-
-  const mergedProfile: CvParsedProfile = {
-    ...baseParsed,
-    ...(parsedProfile ?? {}),
-    skills: parsedProfile?.skills ?? baseParsed.skills,
-    identity: parsedProfile?.identity
-      ? {
-          ...baseParsed.identity,
-          ...parsedProfile.identity,
-        }
-      : baseParsed.identity,
-    work_experiences: mergedWorkExperiences,
-    educations: parsedProfile?.educations ?? baseParsed.educations,
-    target_role_used: effectiveTargetRole,
-    target_role_source: effectiveTargetRoleSource,
-  };
-
-  let updatedEmbedding: number[] | undefined;
-  const hasParsedChange = parsedProfile !== undefined;
-  const hasTargetRoleChange =
-    normalizedTargetRole !== undefined && normalizedTargetRole !== existing.targetRole;
-
-  if (hasParsedChange || hasTargetRoleChange) {
-    try {
-      const embeddingText = buildCvEmbeddingText(mergedProfile, effectiveTargetRole);
-      const vector = await timing.measure("ai.cv.reembed", () =>
-        embedSingleText(embeddingText, {
-          taskType: "RETRIEVAL_QUERY",
-        }),
-      );
-      if (Array.isArray(vector) && vector.length > 0 && !vector.every((val) => val === 0)) {
-        updatedEmbedding = vector;
-      }
-    } catch {
-      // Skip embedding update cleanly if Gemini is temporarily unavailable
+  try {
+    const existing = await timing.measure("db.cv.byId", () => getCvProfileByIdForUser(userId, id));
+    if (!existing) {
+      return apiError({
+        code: "NOT_FOUND",
+        status: 404,
+        message: "Profil CV tidak ditemukan.",
+        requestId,
+        timing,
+      });
     }
-  }
 
-  const updated = await timing.measure("db.cv.update", () =>
-    updateCvParsedProfileForUser({
-      userId,
-      cvId: id,
-      parsedProfile: mergedProfile,
-      targetRole: normalizedTargetRole,
-      targetRoleSource: normalizedTargetRole !== undefined ? effectiveTargetRoleSource : undefined,
-      embedding: updatedEmbedding,
-    }),
-  );
+    const normalizedTargetRole =
+      targetRole === undefined
+        ? undefined
+        : targetRole && targetRole.length > 0
+          ? targetRole
+          : null;
 
-  if (!updated) {
+    const effectiveTargetRoleSource: TargetRoleSource =
+      normalizedTargetRole === undefined
+        ? existing.targetRoleSource
+        : normalizedTargetRole
+          ? "user"
+          : "auto_detected";
+
+    const baseParsed = existing.parsedProfile;
+    const mergedWorkExperiences = parsedProfile?.work_experiences ?? baseParsed.work_experiences;
+    const mergedHeadline =
+      parsedProfile?.headline !== undefined ? parsedProfile.headline : baseParsed.headline;
+
+    const existingEffectiveTargetRole = existing.targetRole ?? baseParsed.target_role_used ?? null;
+    const effectiveTargetRole =
+      normalizedTargetRole === undefined
+        ? existingEffectiveTargetRole
+        : (normalizedTargetRole ?? mergedHeadline ?? mergedWorkExperiences?.[0]?.role ?? null);
+
+    const mergedProfile: CvParsedProfile = {
+      ...baseParsed,
+      ...(parsedProfile ?? {}),
+      skills: parsedProfile?.skills ?? baseParsed.skills,
+      identity: parsedProfile?.identity
+        ? {
+            ...baseParsed.identity,
+            ...parsedProfile.identity,
+          }
+        : baseParsed.identity,
+      work_experiences: mergedWorkExperiences,
+      educations: parsedProfile?.educations ?? baseParsed.educations,
+      target_role_used: effectiveTargetRole,
+      target_role_source: effectiveTargetRoleSource,
+    };
+
+    const hasParsedChange = parsedProfile !== undefined;
+    const hasTargetRoleChange =
+      normalizedTargetRole !== undefined && normalizedTargetRole !== existing.targetRole;
+
+    const previousEmbeddingText = buildCvEmbeddingText(baseParsed, existingEffectiveTargetRole);
+    const nextEmbeddingText = buildCvEmbeddingText(mergedProfile, effectiveTargetRole);
+    const needsReembed =
+      (hasParsedChange || hasTargetRoleChange) && nextEmbeddingText !== previousEmbeddingText;
+
+    let updatedEmbedding: number[] | undefined;
+
+    if (needsReembed) {
+      const lockBucketKey = `inflight:cv-patch:${userId}`;
+      let lockToken: string | null;
+      try {
+        lockToken = await acquireInFlightLock(lockBucketKey, CV_PATCH_LOCK_SECONDS);
+      } catch {
+        return apiError({
+          code: "INTERNAL_ERROR",
+          status: 503,
+          message: "Layanan pembaruan profil CV sementara tidak tersedia. Silakan coba lagi.",
+          requestId,
+          timing,
+        });
+      }
+
+      if (!lockToken) {
+        return apiError({
+          code: "ANALYSIS_IN_PROGRESS",
+          status: 409,
+          message:
+            "Pembaruan embedding profil CV sebelumnya masih diproses. Mohon tunggu sebentar.",
+          requestId,
+          timing,
+        });
+      }
+
+      try {
+        const vector = await timing.measure("ai.cv.reembed", () =>
+          embedSingleText(nextEmbeddingText, {
+            taskType: "RETRIEVAL_QUERY",
+          }),
+        );
+        if (Array.isArray(vector) && vector.length > 0 && !vector.every((val) => val === 0)) {
+          updatedEmbedding = vector;
+        }
+      } catch {
+        // Skip embedding update cleanly if Gemini is temporarily unavailable
+      } finally {
+        await releaseInFlightLock(lockBucketKey, lockToken).catch(() => undefined);
+      }
+    }
+
+    const updated = await timing.measure("db.cv.update", () =>
+      updateCvParsedProfileForUser({
+        userId,
+        cvId: id,
+        parsedProfile: mergedProfile,
+        targetRole: normalizedTargetRole,
+        targetRoleSource:
+          normalizedTargetRole !== undefined ? effectiveTargetRoleSource : undefined,
+        embedding: updatedEmbedding,
+      }),
+    );
+
+    if (!updated) {
+      return apiError({
+        code: "NOT_FOUND",
+        status: 404,
+        message: "Profil CV tidak ditemukan.",
+        requestId,
+        timing,
+      });
+    }
+
+    return apiSuccess(updated, {
+      requestId,
+      timing,
+      headers: {
+        ...rl.headers,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch {
     return apiError({
-      code: "NOT_FOUND",
-      status: 404,
-      message: "Profil CV tidak ditemukan.",
+      code: "INTERNAL_ERROR",
+      status: 500,
+      message: "Gagal memperbarui profil CV. Silakan coba lagi.",
       requestId,
       timing,
     });
   }
-
-  return apiSuccess(updated, {
-    requestId,
-    timing,
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
 }
 
 export async function DELETE(req: Request, context: RouteContext) {
@@ -248,42 +335,52 @@ export async function DELETE(req: Request, context: RouteContext) {
     });
   }
 
-  const deleted = await timing.measure("db.cv.delete", () =>
-    deleteCvProfileForUser({
-      userId: auth.user.userId,
-      cvId: id,
-    }),
-  );
+  try {
+    const deleted = await timing.measure("db.cv.delete", () =>
+      deleteCvProfileForUser({
+        userId: auth.user.userId,
+        cvId: id,
+      }),
+    );
 
-  if (!deleted) {
+    if (!deleted) {
+      return apiError({
+        code: "NOT_FOUND",
+        status: 404,
+        message: "Profil CV tidak ditemukan.",
+        requestId,
+        timing,
+      });
+    }
+
+    if (deleted.storagePath) {
+      try {
+        const admin = createAdminSupabaseClient();
+        await admin.storage.from("cv-files").remove([deleted.storagePath]);
+      } catch {
+        // Best-effort storage deletion
+      }
+    }
+
+    return apiSuccess(
+      {
+        deletedId: id,
+      },
+      {
+        requestId,
+        timing,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      },
+    );
+  } catch {
     return apiError({
-      code: "NOT_FOUND",
-      status: 404,
-      message: "Profil CV tidak ditemukan.",
+      code: "INTERNAL_ERROR",
+      status: 500,
+      message: "Gagal menghapus profil CV. Silakan coba lagi.",
       requestId,
       timing,
     });
   }
-
-  if (deleted.storagePath) {
-    try {
-      const admin = createAdminSupabaseClient();
-      await admin.storage.from("cv-files").remove([deleted.storagePath]);
-    } catch {
-      // Best-effort storage deletion
-    }
-  }
-
-  return apiSuccess(
-    {
-      deletedId: id,
-    },
-    {
-      requestId,
-      timing,
-      headers: {
-        "Cache-Control": "no-store",
-      },
-    },
-  );
 }

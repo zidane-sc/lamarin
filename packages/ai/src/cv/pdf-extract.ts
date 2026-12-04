@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { extractText } from "unpdf";
+import { getDocumentProxy } from "unpdf";
+import type { PDFDocumentProxy } from "unpdf/pdfjs";
 import { createGeminiClient, type GeminiClientLike } from "../provider/gemini";
 import { isRetryableGeminiError } from "../provider/retry";
 import { extractPdfTextViaGeminiOcr } from "./cv-analyzer";
@@ -9,6 +10,7 @@ export const MAX_CV_PDF_PAGES = 15;
 export const MIN_EXTRACTED_PDF_CHARS = 120;
 export const MIN_READABLE_PDF_CHARS = 40;
 export const DEFAULT_MAX_PDF_TEXT_CHARS = 12_000;
+const DEFAULT_PDF_PARSE_TIMEOUT_MS = 10_000;
 
 const PDF_MAGIC_BYTES = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // %PDF-
 
@@ -24,12 +26,15 @@ export class InvalidPdfError extends Error {
 
 export class UnreadablePdfError extends Error {
   readonly code = "UNREADABLE_PDF" as const;
+  public readonly ocrAttempted: boolean;
 
   constructor(
     message = "Teks di dalam PDF tidak dapat terbaca. Pastikan file CV jelas dan tidak terkunci kata sandi.",
+    options?: { ocrAttempted?: boolean },
   ) {
     super(message);
     this.name = "UnreadablePdfError";
+    this.ocrAttempted = options?.ocrAttempted ?? false;
     Object.setPrototypeOf(this, UnreadablePdfError.prototype);
   }
 }
@@ -73,12 +78,14 @@ export interface ExtractPdfTextOptions {
   geminiClient?: GeminiClientLike;
   geminiApiKey?: string;
   maxChars?: number;
+  parseTimeoutMs?: number;
 }
 
 export interface ExtractedPdfTextResult {
   rawText: string;
   pageCount: number;
   usedOcrFallback: boolean;
+  ocrAttempted: boolean;
   charCount: number;
   fileSha256: string;
 }
@@ -162,6 +169,92 @@ export function sanitizeExtractedCvText(
   return normalized.slice(0, maxChars).trimEnd();
 }
 
+async function destroyPdfProxy(pdf: PDFDocumentProxy | undefined): Promise<void> {
+  if (!pdf) {
+    return;
+  }
+  try {
+    const maybeLoadingTask = pdf.loadingTask;
+    if (maybeLoadingTask && typeof maybeLoadingTask.destroy === "function") {
+      await Promise.resolve(maybeLoadingTask.destroy());
+      return;
+    }
+    if ("destroy" in pdf && typeof pdf.destroy === "function") {
+      await Promise.resolve(pdf.destroy());
+    }
+  } catch {
+    // Best-effort cleanup of PDF.js document/worker resources.
+  }
+}
+
+async function extractDigitalPdfWithTimeout(
+  bufferCopy: Uint8Array,
+  parseTimeoutMs: number,
+): Promise<{ pageCount: number; digitalText: string }> {
+  let pdf: PDFDocumentProxy | undefined;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const parsePromise = (async () => {
+    const loadedPdf = await getDocumentProxy(bufferCopy);
+    if (timedOut) {
+      await destroyPdfProxy(loadedPdf);
+      throw new Error("PDF_PARSE_TIMEOUT");
+    }
+    pdf = loadedPdf;
+
+    const totalPages = loadedPdf.numPages;
+    if (!Number.isInteger(totalPages) || totalPages < 1) {
+      throw new UnreadablePdfError();
+    }
+    if (totalPages > MAX_CV_PDF_PAGES) {
+      throw new UnreadablePdfError(
+        `Dokumen CV melebihi batas maksimal ${MAX_CV_PDF_PAGES} halaman. Ringkas CV-mu lalu unggah ulang.`,
+      );
+    }
+
+    const pageTexts: string[] = [];
+    for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+      if (timedOut) {
+        throw new Error("PDF_PARSE_TIMEOUT");
+      }
+      const page = await loadedPdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      let pageText = "";
+      for (const item of content.items) {
+        if ("str" in item && typeof item.str === "string") {
+          pageText += item.str + (item.hasEOL ? "\n" : "");
+        }
+      }
+      pageTexts.push(pageText);
+    }
+
+    const digitalText = pageTexts
+      .join("\n")
+      .replace(/[^\S\n]+/g, " ")
+      .replace(/ ?\n ?/g, "\n")
+      .replace(/\n{3,}/g, "\n\n");
+
+    return { pageCount: totalPages, digitalText };
+  })();
+
+  parsePromise.catch(() => undefined);
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error("PDF_PARSE_TIMEOUT"));
+    }, parseTimeoutMs);
+  });
+
+  try {
+    return await Promise.race([parsePromise, timeoutPromise]);
+  } finally {
+    clearTimeout(timer);
+    await destroyPdfProxy(pdf);
+  }
+}
+
 export async function extractTextFromPdfBuffer(
   buffer: Uint8Array,
   options: ExtractPdfTextOptions = {},
@@ -179,6 +272,9 @@ export async function extractTextFromPdfBuffer(
   }
 
   const maxChars = options.maxChars ?? DEFAULT_MAX_PDF_TEXT_CHARS;
+  const rawTimeout = options.parseTimeoutMs ?? DEFAULT_PDF_PARSE_TIMEOUT_MS;
+  const parseTimeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : DEFAULT_PDF_PARSE_TIMEOUT_MS;
   const fileSha256 = computeBufferSha256(buffer);
 
   let pageCount = 0;
@@ -186,27 +282,19 @@ export async function extractTextFromPdfBuffer(
 
   try {
     const bufferCopy = new Uint8Array(buffer);
-    const extracted = await extractText(bufferCopy, { mergePages: true });
-    pageCount = extracted.totalPages;
-    digitalText = typeof extracted.text === "string" ? extracted.text : "";
+    const parsed = await extractDigitalPdfWithTimeout(bufferCopy, parseTimeoutMs);
+    pageCount = parsed.pageCount;
+    digitalText = parsed.digitalText;
   } catch (err) {
-    if (
-      err instanceof Error &&
-      (err.name === "PasswordException" || /\bpassword\b/i.test(err.message))
-    ) {
-      throw new UnreadablePdfError();
+    if (err instanceof UnreadablePdfError) {
+      throw err;
     }
-    digitalText = "";
-  }
-
-  if (pageCount > MAX_CV_PDF_PAGES) {
-    throw new UnreadablePdfError(
-      `Dokumen CV melebihi batas maksimal ${MAX_CV_PDF_PAGES} halaman. Ringkas CV-mu lalu unggah ulang.`,
-    );
+    throw new UnreadablePdfError();
   }
 
   let rawText = sanitizeExtractedCvText(digitalText, maxChars);
   let usedOcrFallback = false;
+  let ocrAttempted = false;
 
   const canRunOcr = Boolean(options.ocrFallbackFn) || options.allowGeminiOcr === true;
 
@@ -224,6 +312,7 @@ export async function extractTextFromPdfBuffer(
         return extractPdfTextViaGeminiOcr(base64, client);
       });
 
+    ocrAttempted = true;
     try {
       const ocrRawText = await ocrFallbackFn(pdfBase64);
       const sanitizedOcr = sanitizeExtractedCvText(ocrRawText, maxChars);
@@ -231,27 +320,25 @@ export async function extractTextFromPdfBuffer(
         rawText = sanitizedOcr;
         usedOcrFallback = true;
       }
-      if (pageCount === 0 && rawText.length > 0) {
-        pageCount = 1;
-      }
     } catch (err) {
       if (rawText.length < MIN_READABLE_PDF_CHARS) {
         if (isOcrServiceUnavailableError(err)) {
           throw err instanceof PdfOcrUnavailableError ? err : new PdfOcrUnavailableError();
         }
-        throw new UnreadablePdfError();
+        throw new UnreadablePdfError(undefined, { ocrAttempted: true });
       }
     }
   }
 
   if (rawText.length < MIN_READABLE_PDF_CHARS) {
-    throw new UnreadablePdfError();
+    throw new UnreadablePdfError(undefined, { ocrAttempted });
   }
 
   return {
     rawText,
     pageCount: Math.max(1, pageCount),
     usedOcrFallback,
+    ocrAttempted,
     charCount: rawText.length,
     fileSha256,
   };

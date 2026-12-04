@@ -790,16 +790,16 @@ const MIN_PLAUSIBLE_IDR = 100_000;
 const MAX_PLAUSIBLE_IDR = 500_000_000;
 
 const SALARY_RANGE_UNIT_REGEX =
-  /(?:(?:gaji|salary|uang\s+saku|saku|tunjangan|upah|penghasilan|min(?:imal|imum)?|di\s*atas|diatas|mulai(?:\s+dari)?|>=|>|rp\.?|idr)\s*)*(?:rp\.?\s*)?(\d+(?:[.,]\d{1,2})?)\s*(?:-|–|—|s\/d|sd|sampai|to)\s*\d+(?:[.,]\d{1,2})?\s*(juta|jt|ribu|rb)\b\s*\+?/i;
+  /(?:(?:gaji|salary|uang\s+saku|saku|tunjangan|upah|penghasilan|min(?:imal|imum)?|di\s*atas|diatas|mulai(?:\s+dari)?|>=|>|rp\.?|idr)\s*){0,4}(?:rp\.?\s*)?(\d+(?:[.,]\d{1,2})?)\s*(?:-|–|—|s\/d|sd|sampai|to)\s*\d+(?:[.,]\d{1,2})?\s*(juta|jt|ribu|rb)\b\s*\+?/i;
 
 const UPPER_BOUND_SALARY_PHRASE_REGEX =
   /(?:(?:gaji|salary|uang\s+saku|saku|tunjangan|upah|penghasilan)\s+)?(?:\b(?:maks(?:imal|imum)?|max(?:imum)?|di\s*bawah|dibawah|kurang\s+dari|up\s+to|hingga|sampai(?:\s+dengan)?)\b|<=|<)\s*(?:rp\.?\s*)?(?:\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(?:juta|jt|ribu|rb)?\b/gi;
 
 const SALARY_SINGLE_UNIT_REGEX =
-  /(?:(?:gaji|salary|uang\s+saku|saku|tunjangan|upah|penghasilan|min(?:imal|imum)?|di\s*atas|diatas|mulai(?:\s+dari)?|>=|>|rp\.?|idr)\s*)*(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(juta|jt|ribu|rb)\b\s*\+?/i;
+  /(?:(?:gaji|salary|uang\s+saku|saku|tunjangan|upah|penghasilan|min(?:imal|imum)?|di\s*atas|diatas|mulai(?:\s+dari)?|>=|>|rp\.?|idr)\s*){0,4}(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(juta|jt|ribu|rb)\b\s*\+?/i;
 
 const SALARY_BARE_CUED_REGEX =
-  /(?:(?:gaji|salary|uang\s+saku|saku|tunjangan|upah|penghasilan|min(?:imal|imum)?|di\s*atas|diatas|mulai(?:\s+dari)?|>=|>|rp\.?|idr)\s*)+(\d{1,3}(?:\.\d{3}){2,}|\d{1,3}(?:,\d{3}){2,}|\d{6,9})\b/i;
+  /(?:(?:gaji|salary|uang\s+saku|saku|tunjangan|upah|penghasilan|min(?:imal|imum)?|di\s*atas|diatas|mulai(?:\s+dari)?|>=|>|rp\.?|idr)\s*){1,4}(\d{1,3}(?:\.\d{3}){2,}|\d{1,3}(?:,\d{3}){2,}|\d{6,9})\b/i;
 
 const SALARY_FORMATTED_MILLIONS_REGEX = /(?<![\d.])(\d{1,3}(?:\.\d{3}){2})(?![\d.])/;
 
@@ -1357,7 +1357,7 @@ function buildDetectedChips(filters: {
  * catalog filters and search terms using deterministic rules (0 LLM calls).
  */
 export function parseNaturalLanguageQuery(query: string): ParsedNlFilters {
-  const rawQuery = typeof query === "string" ? query : "";
+  const rawQuery = typeof query === "string" ? query.slice(0, 500) : "";
   const workingText = rawQuery.trim().replace(/\s+/g, " ");
   const normalizedQuery = normalizeSearchQueryText(rawQuery);
 

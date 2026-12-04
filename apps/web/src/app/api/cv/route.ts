@@ -1,6 +1,6 @@
 import { getActiveCvProfileForUser } from "@lamarin/db";
 import { requireVerifiedUser } from "@/lib/auth";
-import { apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
+import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 
 export const dynamic = "force-dynamic";
 
@@ -13,15 +13,25 @@ export async function GET() {
     return auth.response;
   }
 
-  const cv = await timing.measure("db.cv.active", () =>
-    getActiveCvProfileForUser(auth.user.userId),
-  );
+  try {
+    const cv = await timing.measure("db.cv.active", () =>
+      getActiveCvProfileForUser(auth.user.userId),
+    );
 
-  return apiSuccess(cv, {
-    requestId,
-    timing,
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
+    return apiSuccess(cv, {
+      requestId,
+      timing,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch {
+    return apiError({
+      code: "INTERNAL_ERROR",
+      status: 500,
+      message: "Gagal memuat profil CV aktif. Silakan coba lagi.",
+      requestId,
+      timing,
+    });
+  }
 }

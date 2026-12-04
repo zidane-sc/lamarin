@@ -79,9 +79,64 @@ export function clampAdapterLimit(limit: number): number {
   return Math.min(Math.floor(limit), 100);
 }
 
+export function trimChar(
+  value: string,
+  char: string,
+  options: { start?: boolean; end?: boolean } = {},
+): string {
+  if (value.length === 0 || char.length === 0) {
+    return value;
+  }
+
+  const trimStart = options.start ?? true;
+  const trimEnd = options.end ?? true;
+  if (!trimStart && !trimEnd) {
+    return value;
+  }
+
+  if (char.length === 1) {
+    const code = char.charCodeAt(0);
+    let start = 0;
+    let end = value.length;
+
+    if (trimStart) {
+      while (start < end && value.charCodeAt(start) === code) {
+        start += 1;
+      }
+    }
+
+    if (trimEnd) {
+      while (end > start && value.charCodeAt(end - 1) === code) {
+        end -= 1;
+      }
+    }
+
+    return start === 0 && end === value.length ? value : value.slice(start, end);
+  }
+
+  let start = 0;
+  let end = value.length;
+
+  if (trimStart) {
+    while (end - start >= char.length && value.startsWith(char, start)) {
+      start += char.length;
+    }
+  }
+
+  if (trimEnd) {
+    while (end - start >= char.length && value.endsWith(char, end)) {
+      end -= char.length;
+    }
+  }
+
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
+export function trimTrailingChar(value: string, char: string): string {
+  return trimChar(value, char, { start: false, end: true });
+}
+
 export function sanitizeSlugSegment(raw: string): string {
-  return raw
-    .trim()
-    .replace(/[^a-zA-Z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  const collapsed = raw.trim().replace(/[^a-zA-Z0-9._-]+/g, "-");
+  return trimChar(collapsed, "-");
 }

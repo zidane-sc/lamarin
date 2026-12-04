@@ -111,9 +111,12 @@ vi.mock("@lamarin/ai", () => {
     }
   }
   class UnreadablePdfError extends Error {
-    constructor(message = "Unreadable PDF") {
+    public readonly ocrAttempted: boolean;
+
+    constructor(message = "Unreadable PDF", options?: { ocrAttempted?: boolean }) {
       super(message);
       this.name = "UnreadablePdfError";
+      this.ocrAttempted = options?.ocrAttempted ?? false;
     }
   }
   class PdfOcrUnavailableError extends Error {
@@ -360,7 +363,10 @@ describe("M4 CV & Job Matches API routes", () => {
       targetRoleSource: "user",
       usedFallback: false,
     });
-    mocks.buildCvEmbeddingText.mockReturnValue("Frontend Engineer React TypeScript Jakarta");
+    mocks.buildCvEmbeddingText.mockImplementation(
+      (profile: { skills?: string[]; headline?: string | null }, role?: string | null) =>
+        `${role ?? ""}|${profile.headline ?? ""}|${(profile.skills ?? []).join(",")}`,
+    );
     mocks.embedSingleText.mockResolvedValue(Array.from({ length: 768 }, () => 0.05));
     mocks.storageUpload.mockResolvedValue({ data: { path: `${USER_ID}/mock.pdf` }, error: null });
     mocks.storageRemove.mockResolvedValue({ data: [{ name: "mock.pdf" }], error: null });
@@ -446,7 +452,7 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(json.data.cached).toBe(true);
     expect(json.data.usedOcrFallback).toBe(false);
     expect(json.data.cv.id).toBe(CV_ID);
-    expect(mocks.acquireInFlightLock).toHaveBeenCalledWith(`inflight:cv:${USER_ID}`, 45);
+    expect(mocks.acquireInFlightLock).toHaveBeenCalledWith(`inflight:cv:${USER_ID}`, 65);
     expect(mocks.getAiUsageQuotaStatus).not.toHaveBeenCalled();
     expect(mocks.recordAiUsageLog).not.toHaveBeenCalled();
     expect(mocks.extractTextFromPdfBuffer).not.toHaveBeenCalled();
@@ -657,15 +663,16 @@ describe("M4 CV & Job Matches API routes", () => {
 
     const formData2 = new FormData();
     formData2.append("file", makePdfFile());
-    await expect(
-      postAnalyzeCv(
-        new Request("http://localhost:3000/api/cv/analyze", {
-          method: "POST",
-          headers: makeSameOriginHeaders(),
-          body: formData2,
-        }),
-      ),
-    ).rejects.toThrow("DB insert error");
+    const dbErrRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: formData2,
+      }),
+    );
+    const dbErrJson = (await dbErrRes.json()) as { error: { code: string } };
+    expect(dbErrRes.status).toBe(500);
+    expect(dbErrJson.error.code).toBe("INTERNAL_ERROR");
 
     expect(mocks.storageRemove).toHaveBeenCalledWith([
       expect.stringMatching(new RegExp(`^${USER_ID}/.*\\.pdf$`)),
@@ -1275,5 +1282,267 @@ describe("M4 CV & Job Matches API routes", () => {
       cvId: CV_ID,
     });
     expect(mocks.storageRemove).toHaveBeenCalledWith([`${USER_ID}/cv-active.pdf`]);
+  });
+
+  it("POST /api/cv/analyze rejects oversized Content-Length (413), prototype MIME names (400), and sanitizes fileName", async () => {
+    const oversizedReq = new Request("http://localhost:3000/api/cv/analyze", {
+      method: "POST",
+      headers: makeSameOriginHeaders({
+        "content-length": String(4 * 1024 * 1024),
+      }),
+      body: "stub",
+    });
+    const oversizedRes = await postAnalyzeCv(oversizedReq);
+    expect(oversizedRes.status).toBe(413);
+
+    const protoMimeForm = new FormData();
+    protoMimeForm.append("file", makePdfFile("%PDF-1.4\nhello", "cv.pdf", "constructor"));
+    const protoRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: protoMimeForm,
+      }),
+    );
+    expect(protoRes.status).toBe(400);
+
+    const dirtyNameForm = new FormData();
+    dirtyNameForm.append(
+      "file",
+      makePdfFile("%PDF-1.4\nhello", "../../evil\x00\nresume.pdf", "application/pdf"),
+    );
+    const okRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: dirtyNameForm,
+      }),
+    );
+    expect(okRes.status).toBe(201);
+    expect(mocks.saveAnalyzedCvProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fileName: "evilresume.pdf",
+      }),
+    );
+  });
+
+  it("POST /api/cv/analyze enforces burst rate limit (429), daily attempt quota (429), and logs OCR unreadable errors", async () => {
+    mocks.checkRateLimit.mockResolvedValueOnce({
+      allowed: false,
+      limit: 5,
+      remaining: 0,
+      resetAt: new Date(Date.now() + 60_000),
+      retryAfterSeconds: 45,
+      headers: {
+        "X-RateLimit-Limit": "5",
+        "X-RateLimit-Remaining": "0",
+        "Retry-After": "45",
+      },
+    });
+    const burstForm = new FormData();
+    burstForm.append("file", makePdfFile());
+    const burstRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: burstForm,
+      }),
+    );
+    expect(burstRes.status).toBe(429);
+
+    mocks.getAiUsageQuotaStatus.mockImplementation(
+      async ({ limit, includeStatuses }: { limit: number; includeStatuses?: string[] }) => ({
+        used: includeStatuses?.includes("error") ? limit : 0,
+        limit,
+        remaining: includeStatuses?.includes("error") ? 0 : limit,
+        resetAt: new Date(Date.now() + 86_400_000).toISOString(),
+      }),
+    );
+    const attemptForm = new FormData();
+    attemptForm.append("file", makePdfFile());
+    const attemptRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: attemptForm,
+      }),
+    );
+    expect(attemptRes.status).toBe(429);
+
+    mocks.getAiUsageQuotaStatus.mockImplementation(async ({ limit }: { limit: number }) => ({
+      used: 0,
+      limit,
+      remaining: limit,
+      resetAt: new Date(Date.now() + 86_400_000).toISOString(),
+    }));
+    mocks.extractTextFromPdfBuffer.mockRejectedValueOnce(
+      new UnreadablePdfError("Buram", { ocrAttempted: true }),
+    );
+    const ocrErrForm = new FormData();
+    ocrErrForm.append("file", makePdfFile());
+    const ocrErrRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: ocrErrForm,
+      }),
+    );
+    expect(ocrErrRes.status).toBe(422);
+    expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        actionType: "cv_review",
+        status: "error",
+        metadataJson: expect.objectContaining({
+          reason: "ocr_unreadable",
+          ocrAttempted: true,
+        }),
+      }),
+    );
+  });
+
+  it("PATCH /api/cv/[id] skips re-embedding when canonical text is unchanged and enforces rate limit & lock", async () => {
+    const existingCv = makeLockedCvDto({ targetRole: "Frontend Engineer" });
+    mocks.getCvProfileByIdForUser.mockResolvedValue(existingCv);
+    mocks.updateCvParsedProfileForUser.mockResolvedValue(existingCv);
+
+    const sameRoleRes = await patchCvById(
+      new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
+        method: "PATCH",
+        headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ targetRole: "Frontend Engineer" }),
+      }),
+      { params: Promise.resolve({ id: CV_ID }) },
+    );
+    expect(sameRoleRes.status).toBe(200);
+    expect(mocks.embedSingleText).not.toHaveBeenCalled();
+
+    mocks.checkRateLimit.mockResolvedValueOnce({
+      allowed: false,
+      limit: 10,
+      remaining: 0,
+      resetAt: new Date(Date.now() + 60_000),
+      retryAfterSeconds: 30,
+      headers: { "X-RateLimit-Limit": "10", "X-RateLimit-Remaining": "0", "Retry-After": "30" },
+    });
+    const rateLimitedRes = await patchCvById(
+      new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
+        method: "PATCH",
+        headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ targetRole: "Backend Engineer" }),
+      }),
+      { params: Promise.resolve({ id: CV_ID }) },
+    );
+    expect(rateLimitedRes.status).toBe(429);
+
+    mocks.acquireInFlightLock.mockResolvedValueOnce(null);
+    const lockedRes = await patchCvById(
+      new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
+        method: "PATCH",
+        headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ targetRole: "Backend Engineer" }),
+      }),
+      { params: Promise.resolve({ id: CV_ID }) },
+    );
+    expect(lockedRes.status).toBe(409);
+    expect(mocks.embedSingleText).not.toHaveBeenCalled();
+  });
+
+  it("GET /api/matches?refresh=1 enforces refresh rate limit (429) and in-flight lock (409)", async () => {
+    mocks.getActiveCvProfileForUser.mockResolvedValue(makeUnlockedCvDto());
+    mocks.listSavedMatchesForCv.mockResolvedValue([]);
+
+    mocks.checkRateLimit
+      .mockResolvedValueOnce({
+        allowed: true,
+        limit: 60,
+        remaining: 59,
+        resetAt: new Date(Date.now() + 60_000),
+        retryAfterSeconds: 0,
+        headers: { "X-RateLimit-Limit": "60", "X-RateLimit-Remaining": "59" },
+      })
+      .mockResolvedValueOnce({
+        allowed: false,
+        limit: 6,
+        remaining: 0,
+        resetAt: new Date(Date.now() + 60_000),
+        retryAfterSeconds: 50,
+        headers: { "X-RateLimit-Limit": "6", "X-RateLimit-Remaining": "0", "Retry-After": "50" },
+      });
+
+    const rlRes = await getMatches(
+      new Request("http://localhost:3000/api/matches?refresh=1", { method: "GET" }),
+    );
+    expect(rlRes.status).toBe(429);
+
+    mocks.acquireInFlightLock.mockResolvedValueOnce(null);
+    const lockRes = await getMatches(
+      new Request("http://localhost:3000/api/matches?refresh=1", { method: "GET" }),
+    );
+    expect(lockRes.status).toBe(409);
+    expect(mocks.findTopVectorJobCandidatesForCv).not.toHaveBeenCalled();
+  });
+
+  it("POST /api/matches/[jobId]/deep-review enforces burst rate limit (429) and in-flight lock (409) against TOCTOU bypass", async () => {
+    mocks.getActiveCvProfileForUser.mockResolvedValue(makeUnlockedCvDto());
+    mocks.getJobMatchReviewForUser.mockResolvedValue(null);
+
+    mocks.checkRateLimit.mockResolvedValueOnce({
+      allowed: false,
+      limit: 5,
+      remaining: 0,
+      resetAt: new Date(Date.now() + 60_000),
+      retryAfterSeconds: 40,
+      headers: { "X-RateLimit-Limit": "5", "X-RateLimit-Remaining": "0", "Retry-After": "40" },
+    });
+    const rlRes = await postDeepReview(
+      new Request(`http://localhost:3000/api/matches/${JOB_ID_1}/deep-review`, {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+      }),
+      { params: Promise.resolve({ jobId: JOB_ID_1 }) },
+    );
+    expect(rlRes.status).toBe(429);
+
+    mocks.acquireInFlightLock.mockResolvedValueOnce(null);
+    const lockRes = await postDeepReview(
+      new Request(`http://localhost:3000/api/matches/${JOB_ID_1}/deep-review`, {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+      }),
+      { params: Promise.resolve({ jobId: JOB_ID_1 }) },
+    );
+    expect(lockRes.status).toBe(409);
+    expect(mocks.generateDeepMatchAdvice).not.toHaveBeenCalled();
+    expect(mocks.acquireInFlightLock).toHaveBeenCalledWith(`inflight:deep-match:${USER_ID}`, 65);
+  });
+
+  it("DELETE /api/account/cv-data removes >100 storage objects in batches of 100", async () => {
+    const paths = Array.from({ length: 150 }, (_, idx) => `${USER_ID}/cv-${idx}.pdf`);
+    mocks.listUserCvStoragePaths.mockResolvedValue(paths);
+    mocks.storageRemove.mockImplementation(async (batch: string[]) => ({
+      data: batch.map((name) => ({ name })),
+      error: null,
+    }));
+    mocks.deleteAllUserCvData.mockResolvedValue({
+      deletedCvCount: 150,
+      deletedStoragePaths: paths,
+    });
+
+    const res = await deleteAccountCvData(
+      new Request("http://localhost:3000/api/account/cv-data", {
+        method: "DELETE",
+        headers: makeSameOriginHeaders(),
+      }),
+    );
+    const json = (await res.json()) as {
+      data: { deletedCvCount: number; deletedStorageFilesCount: number };
+    };
+
+    expect(res.status).toBe(200);
+    expect(json.data.deletedStorageFilesCount).toBe(150);
+    expect(mocks.storageRemove).toHaveBeenCalledTimes(2);
+    expect(mocks.storageRemove.mock.calls[0]?.[0]).toHaveLength(100);
+    expect(mocks.storageRemove.mock.calls[1]?.[0]).toHaveLength(50);
   });
 });

@@ -1,8 +1,18 @@
+import { createHash } from "node:crypto";
 import { type ContentListUnion, type ContentUnion, GoogleGenAI } from "@google/genai";
 import { EMBEDDING_DIMENSIONS } from "@lamarin/db";
 import type { z } from "zod";
 import { InvalidEmbeddingVectorError, normalizeEmbeddingVector } from "../embedding/normalize";
-import { isRetryableGeminiError, type TokenPacer, withRetry } from "./retry";
+import {
+  collectErrorNodes,
+  extractHttpStatus,
+  isRetryableGeminiError,
+  sanitizeErrorMessage,
+  type TokenPacer,
+  withRetry,
+} from "./retry";
+
+export { sanitizeErrorMessage };
 
 export type EmbeddingTaskType = "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY";
 
@@ -13,8 +23,43 @@ const DEFAULT_EMBED_BATCH_SIZE = 32;
 const MAX_EMBED_BATCH_SIZE = 50;
 const DEFAULT_EMBED_TIMEOUT_MS = 20_000;
 const DEFAULT_GENERATE_TIMEOUT_MS = 25_000;
+const DEFAULT_MAX_KEY_FAILOVERS = 3;
+const INVALID_KEY_COOLDOWN_MS = 5 * 60 * 1000;
+
+const TIMEOUT_OR_ABORT_CODES: Record<string, true> = {
+  ABORT_ERR: true,
+  ABORTED: true,
+  DEADLINE_EXCEEDED: true,
+  ERR_ABORTED: true,
+  ESOCKETTIMEDOUT: true,
+  ETIMEDOUT: true,
+  UND_ERR_BODY_TIMEOUT: true,
+  UND_ERR_CONNECT_TIMEOUT: true,
+  UND_ERR_HEADERS_TIMEOUT: true,
+};
 
 let keyPoolCursor = 0;
+const invalidKeyCooldownUntil = new Map<string, number>();
+
+function filterActiveGeminiKeys(keys: readonly string[], now = Date.now()): string[] {
+  const active: string[] = [];
+  for (const key of keys) {
+    const bucket = createHash("sha256").update(key).digest("hex");
+    const until = invalidKeyCooldownUntil.get(bucket);
+    if (until === undefined) {
+      active.push(key);
+    } else if (now >= until) {
+      invalidKeyCooldownUntil.delete(bucket);
+      active.push(key);
+    }
+  }
+  return active.length > 0 ? active : [...keys];
+}
+
+export function resetGeminiKeyCooldownsForTests(): void {
+  invalidKeyCooldownUntil.clear();
+  keyPoolCursor = 0;
+}
 
 export function getGeminiFlashModel(): string {
   const configured = process.env.GEMINI_FLASH_MODEL?.trim();
@@ -102,6 +147,7 @@ export interface EmbedTextsOptions {
   client?: GeminiClientLike;
   createClient?: (apiKey: string) => GeminiClientLike;
   maxRetries?: number;
+  maxKeyFailovers?: number;
   pacer?: TokenPacer;
 }
 
@@ -112,6 +158,7 @@ export interface EmbedSingleTextOptions {
   client?: GeminiClientLike;
   createClient?: (apiKey: string) => GeminiClientLike;
   maxRetries?: number;
+  maxKeyFailovers?: number;
   pacer?: TokenPacer;
 }
 
@@ -127,6 +174,7 @@ export interface GenerateStructuredJsonOptions<T> {
   client?: GeminiClientLike;
   createClient?: (apiKey: string) => GeminiClientLike;
   maxRetries?: number;
+  maxKeyFailovers?: number;
 }
 
 export interface GeminiExecutionOptions {
@@ -134,28 +182,96 @@ export interface GeminiExecutionOptions {
   apiKey?: string;
   createClient?: (apiKey: string) => GeminiClientLike;
   maxRetries?: number;
+  maxKeyFailovers?: number;
 }
 
-function isKeyFailoverError(err: unknown): boolean {
-  if (isRetryableGeminiError(err)) {
+export function isTimeoutOrAbortError(err: unknown): boolean {
+  if (!err) {
+    return false;
+  }
+  if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
     return true;
   }
-  if (err && typeof err === "object") {
-    const status =
-      ("status" in err ? err.status : undefined) ??
-      ("statusCode" in err ? err.statusCode : undefined);
-    if (status === 401 || status === 403) {
+  for (const node of collectErrorNodes(err)) {
+    if (
+      typeof node.name === "string" &&
+      (node.name === "TimeoutError" || node.name === "AbortError")
+    ) {
       return true;
+    }
+    for (const candidate of [node.code, node.rpcStatus, node.status]) {
+      if (
+        typeof candidate === "string" &&
+        TIMEOUT_OR_ABORT_CODES[candidate.trim().toUpperCase()] === true
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function isAuthKeyError(err: unknown): boolean {
+  if (!err) {
+    return false;
+  }
+  const status = extractHttpStatus(err);
+  if (status === 401 || status === 403) {
+    return true;
+  }
+  for (const node of collectErrorNodes(err)) {
+    for (const value of [node.code, node.status, node.statusText, node.rpcStatus]) {
+      if (typeof value === "string") {
+        const upper = value.trim().toUpperCase();
+        if (
+          upper === "PERMISSION_DENIED" ||
+          upper === "UNAUTHENTICATED" ||
+          upper === "API_KEY_INVALID"
+        ) {
+          return true;
+        }
+      }
     }
   }
   const message = err instanceof Error ? err.message : String(err ?? "");
-  return /\b(401|403|PERMISSION_DENIED|UNAUTHENTICATED|API_KEY_INVALID|API key not valid|quota)\b/i.test(
+  return /\b(401|403|PERMISSION_DENIED|UNAUTHENTICATED|API_KEY_INVALID|API key not valid)\b/i.test(
     message,
   );
 }
 
+function isKeyFailoverError(err: unknown): boolean {
+  if (isTimeoutOrAbortError(err)) {
+    return false;
+  }
+  if (isAuthKeyError(err)) {
+    return true;
+  }
+  if (isRetryableGeminiError(err)) {
+    return true;
+  }
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return /\bquota\b/i.test(message);
+}
+
+function sanitizeThrownError(err: unknown): unknown {
+  if (err instanceof Error) {
+    const sanitized = sanitizeErrorMessage(err);
+    if (sanitized !== err.message) {
+      try {
+        err.message = sanitized;
+      } catch {
+        const wrapped = new Error(sanitized);
+        wrapped.name = err.name;
+        return wrapped;
+      }
+    }
+    return err;
+  }
+  return err;
+}
+
 export function createGeminiClient(apiKey?: string): GoogleGenAI {
-  const keys = resolveGeminiApiKeys(apiKey);
+  const keys = filterActiveGeminiKeys(resolveGeminiApiKeys(apiKey));
   const firstKey = keys[0];
   if (keys.length <= 1 || !firstKey) {
     return new GoogleGenAI({ apiKey: firstKey });
@@ -171,48 +287,74 @@ export async function executeWithGeminiClient<T>(
 ): Promise<T> {
   const explicitClient = options.client;
   if (explicitClient) {
-    return withRetry(() => operation(explicitClient), { maxRetries: options.maxRetries });
+    try {
+      return await withRetry(() => operation(explicitClient), { maxRetries: options.maxRetries });
+    } catch (err) {
+      throw sanitizeThrownError(err);
+    }
   }
 
-  const keys = resolveGeminiApiKeys(options.apiKey);
+  const allKeys = resolveGeminiApiKeys(options.apiKey);
+  const candidateKeys = filterActiveGeminiKeys(allKeys);
   const clientFactory = options.createClient ?? ((key: string) => new GoogleGenAI({ apiKey: key }));
 
-  if (keys.length === 1) {
-    const onlyKey = keys[0];
+  if (candidateKeys.length === 1) {
+    const onlyKey = candidateKeys[0];
     if (!onlyKey) {
       throw new Error(
         "Missing GEMINI_API_KEY: pass an explicit apiKey or set process.env.GEMINI_API_KEY.",
       );
     }
     const singleClient = clientFactory(onlyKey);
-    return withRetry(() => operation(singleClient), { maxRetries: options.maxRetries });
+    try {
+      return await withRetry(() => operation(singleClient), { maxRetries: options.maxRetries });
+    } catch (err) {
+      if (isAuthKeyError(err)) {
+        invalidKeyCooldownUntil.set(
+          createHash("sha256").update(onlyKey).digest("hex"),
+          Date.now() + INVALID_KEY_COOLDOWN_MS,
+        );
+      }
+      throw sanitizeThrownError(err);
+    }
   }
 
-  const startIdx = keyPoolCursor % keys.length;
-  keyPoolCursor = (keyPoolCursor + 1) % keys.length;
+  const rawMaxFailovers = options.maxKeyFailovers ?? DEFAULT_MAX_KEY_FAILOVERS;
+  const maxKeysToTry = Number.isFinite(rawMaxFailovers)
+    ? Math.max(1, Math.min(candidateKeys.length, Math.trunc(rawMaxFailovers)))
+    : Math.min(candidateKeys.length, DEFAULT_MAX_KEY_FAILOVERS);
+
+  const startIdx = keyPoolCursor % candidateKeys.length;
+  keyPoolCursor = (keyPoolCursor + 1) % candidateKeys.length;
 
   let lastError: unknown;
-  for (let offset = 0; offset < keys.length; offset += 1) {
-    const key = keys[(startIdx + offset) % keys.length];
+  for (let offset = 0; offset < maxKeysToTry; offset += 1) {
+    const key = candidateKeys[(startIdx + offset) % candidateKeys.length];
     if (!key) {
       continue;
     }
-    const isLastKey = offset === keys.length - 1;
+    const isLastAttemptedKey = offset === maxKeysToTry - 1;
     const client = clientFactory(key);
     try {
       return await withRetry(() => operation(client), {
-        maxRetries: isLastKey ? options.maxRetries : 0,
+        maxRetries: isLastAttemptedKey ? options.maxRetries : 0,
       });
     } catch (err) {
+      if (isAuthKeyError(err)) {
+        invalidKeyCooldownUntil.set(
+          createHash("sha256").update(key).digest("hex"),
+          Date.now() + INVALID_KEY_COOLDOWN_MS,
+        );
+      }
       lastError = err;
-      if (!isLastKey && isKeyFailoverError(err)) {
+      if (!isLastAttemptedKey && isKeyFailoverError(err)) {
         continue;
       }
-      throw err;
+      throw sanitizeThrownError(err);
     }
   }
 
-  throw lastError;
+  throw sanitizeThrownError(lastError);
 }
 
 function stripJsonCodeFence(rawText: string): string {
@@ -285,6 +427,7 @@ export async function embedTexts(
           apiKey: options.apiKey,
           createClient: options.createClient,
           maxRetries: options.maxRetries,
+          maxKeyFailovers: options.maxKeyFailovers,
         },
         (client) =>
           client.models.embedContent({
@@ -328,6 +471,7 @@ export async function embedSingleText(
     client: options.client,
     createClient: options.createClient,
     maxRetries: options.maxRetries,
+    maxKeyFailovers: options.maxKeyFailovers,
     pacer: options.pacer,
     batchSize: 1,
   });
@@ -364,20 +508,29 @@ export async function generateStructuredJson<T>(
     config.maxOutputTokens = options.maxOutputTokens;
   }
 
-  const response = await executeWithGeminiClient(
-    {
-      client: options.client,
-      apiKey: options.apiKey,
-      createClient: options.createClient,
-      maxRetries: options.maxRetries,
-    },
-    (client) =>
-      client.models.generateContent({
-        model,
-        contents: validatedContents,
-        config,
-      }),
-  );
+  let response: GeminiGenerateContentResponse;
+  try {
+    response = await executeWithGeminiClient(
+      {
+        client: options.client,
+        apiKey: options.apiKey,
+        createClient: options.createClient,
+        maxRetries: options.maxRetries,
+        maxKeyFailovers: options.maxKeyFailovers,
+      },
+      (client) =>
+        client.models.generateContent({
+          model,
+          contents: validatedContents,
+          config,
+        }),
+    );
+  } catch (err) {
+    if (err instanceof Error) {
+      throw sanitizeThrownError(err);
+    }
+    throw new Error(sanitizeErrorMessage(err));
+  }
 
   const rawText = response.text;
   if (typeof rawText !== "string" || rawText.trim().length === 0) {
@@ -389,8 +542,7 @@ export async function generateStructuredJson<T>(
   try {
     parsedJson = JSON.parse(stripped);
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(`Gemini returned malformed JSON: ${detail}`);
+    throw new Error(`Gemini returned malformed JSON: ${sanitizeErrorMessage(err)}`);
   }
 
   return options.schema.parse(parsedJson);

@@ -50,7 +50,8 @@ const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const ID_MOBILE_PHONE_PATTERN = /(?:\+?62|0)[\s.-]?8\d(?:[\s.-]?\d){6,11}\b/g;
 const INTL_PHONE_PATTERN = /(?:\+\d{1,3}[\s.-]?)(?:\(?\d{2,4}\)?[\s.-]?){2,4}\d{3,4}\b/g;
 const FORMATTED_PHONE_PATTERN = /\(\d{2,4}\)[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b/g;
-const STREET_ADDRESS_PATTERN = /\b(?:jl\.?|jalan)\s+[a-z0-9.\s'-]{3,60}(?:no\.?\s*\d+[a-z]?)?/gi;
+const STREET_ADDRESS_PATTERN =
+  /\b(?:jl\.?|jalan)\s+[a-z0-9.'-]+(?:\s+[a-z0-9.'-]+){0,6}(?:\s+no\.?\s*\d+[a-z]?)?/gi;
 const URL_PROFILE_PATTERN = /\bhttps?:\/\/[^\s,;]+/gi;
 
 function decodeHtmlEntities(text: string): string {

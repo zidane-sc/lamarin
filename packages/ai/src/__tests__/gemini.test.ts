@@ -6,6 +6,7 @@ import {
   createGeminiClient,
   embedSingleText,
   embedTexts,
+  executeWithGeminiClient,
   GEMINI_EMBEDDING_MODEL,
   GEMINI_FLASH_MODEL,
   type GeminiClientLike,
@@ -13,7 +14,11 @@ import {
   type GeminiGenerateContentParams,
   generateStructuredJson,
   getGeminiFlashModel,
+  isAuthKeyError,
+  isTimeoutOrAbortError,
+  resetGeminiKeyCooldownsForTests,
   resolveGeminiApiKeys,
+  sanitizeErrorMessage,
 } from "../provider/gemini";
 import { createTokenPacer, isRetryableGeminiError, withRetry } from "../provider/retry";
 
@@ -28,6 +33,7 @@ describe("Gemini provider & retry resilience", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    resetGeminiKeyCooldownsForTests();
     if (originalApiKey === undefined) {
       delete process.env.GEMINI_API_KEY;
     } else {
@@ -432,5 +438,266 @@ describe("Gemini provider & retry resilience", () => {
     expect(embedKeys).toHaveLength(2);
     expect(new Set(embedKeys).size).toBe(2);
     expect(vectorL2Norm(vectors[0] ?? [])).toBeCloseTo(1.0, 6);
+  });
+
+  it("does NOT fail over across keys on TimeoutError or AbortError", async () => {
+    expect(
+      isTimeoutOrAbortError(Object.assign(new Error("timed out"), { name: "TimeoutError" })),
+    ).toBe(true);
+    expect(isTimeoutOrAbortError(Object.assign(new Error("aborted"), { name: "AbortError" }))).toBe(
+      true,
+    );
+    expect(
+      isTimeoutOrAbortError(Object.assign(new Error("socket timeout"), { code: "ETIMEDOUT" })),
+    ).toBe(true);
+    expect(isTimeoutOrAbortError(Object.assign(new Error("429"), { status: 429 }))).toBe(false);
+
+    const attemptedKeysOnTimeout: string[] = [];
+    await expect(
+      executeWithGeminiClient(
+        {
+          apiKey: "tkey-1,tkey-2,tkey-3,tkey-4",
+          createClient: (key) => ({
+            models: {
+              embedContent: vi.fn(),
+              generateContent: vi.fn(async () => {
+                attemptedKeysOnTimeout.push(key);
+                throw Object.assign(new Error("Request timed out"), { name: "TimeoutError" });
+              }),
+            },
+          }),
+        },
+        (client) =>
+          client.models.generateContent({
+            model: GEMINI_FLASH_MODEL,
+            contents: "Ping",
+          }),
+      ),
+    ).rejects.toThrow(/timed out/i);
+
+    expect(attemptedKeysOnTimeout).toHaveLength(1);
+
+    const attemptedKeysOnAbort: string[] = [];
+    await expect(
+      executeWithGeminiClient(
+        {
+          apiKey: "akey-1,akey-2,akey-3",
+          createClient: (key) => ({
+            models: {
+              embedContent: vi.fn(),
+              generateContent: vi.fn(async () => {
+                attemptedKeysOnAbort.push(key);
+                throw Object.assign(new Error("Aborted"), { name: "AbortError" });
+              }),
+            },
+          }),
+        },
+        (client) =>
+          client.models.generateContent({
+            model: GEMINI_FLASH_MODEL,
+            contents: "Ping",
+          }),
+      ),
+    ).rejects.toThrow(/Aborted/i);
+
+    expect(attemptedKeysOnAbort).toHaveLength(1);
+  });
+
+  it("enforces maxKeyFailovers default (3) and explicit maxKeyFailovers limit", async () => {
+    const defaultAttempted: string[] = [];
+    await expect(
+      executeWithGeminiClient(
+        {
+          apiKey: "m1,m2,m3,m4,m5",
+          maxRetries: 0,
+          createClient: (key) => ({
+            models: {
+              embedContent: vi.fn(),
+              generateContent: vi.fn(async () => {
+                defaultAttempted.push(key);
+                throw Object.assign(new Error("429 RESOURCE_EXHAUSTED"), { status: 429 });
+              }),
+            },
+          }),
+        },
+        (client) =>
+          client.models.generateContent({
+            model: GEMINI_FLASH_MODEL,
+            contents: "Ping",
+          }),
+      ),
+    ).rejects.toThrow(/429/);
+
+    expect(defaultAttempted).toHaveLength(3);
+
+    const boundedAttempted: string[] = [];
+    await expect(
+      executeWithGeminiClient(
+        {
+          apiKey: "b1,b2,b3,b4,b5",
+          maxRetries: 0,
+          maxKeyFailovers: 2,
+          createClient: (key) => ({
+            models: {
+              embedContent: vi.fn(),
+              generateContent: vi.fn(async () => {
+                boundedAttempted.push(key);
+                throw Object.assign(new Error("503 UNAVAILABLE"), { status: 503 });
+              }),
+            },
+          }),
+        },
+        (client) =>
+          client.models.generateContent({
+            model: GEMINI_FLASH_MODEL,
+            contents: "Ping",
+          }),
+      ),
+    ).rejects.toThrow(/503/);
+
+    expect(boundedAttempted).toHaveLength(2);
+  });
+
+  it("cools down 401/403 invalid keys on subsequent calls and falls back to full pool if all cooled down", async () => {
+    expect(isAuthKeyError(Object.assign(new Error("unauthorized"), { status: 401 }))).toBe(true);
+    expect(isAuthKeyError(Object.assign(new Error("forbidden"), { status: 403 }))).toBe(true);
+    expect(isAuthKeyError(new Error("API_KEY_INVALID"))).toBe(true);
+    expect(isAuthKeyError(Object.assign(new Error("rate limit"), { status: 429 }))).toBe(false);
+
+    resetGeminiKeyCooldownsForTests();
+    const firstCallKeys: string[] = [];
+    const schema = z.object({ ok: z.boolean() });
+
+    const res1 = await generateStructuredJson({
+      contents: "Ping",
+      schema,
+      apiKey: "cool-bad-1,cool-good-2,cool-good-3",
+      createClient: (key) => ({
+        models: {
+          embedContent: vi.fn(),
+          generateContent: vi.fn(async () => {
+            firstCallKeys.push(key);
+            if (key === "cool-bad-1") {
+              throw Object.assign(new Error("403 PERMISSION_DENIED"), { status: 403 });
+            }
+            return { text: '{"ok": true}' };
+          }),
+        },
+      }),
+    });
+
+    expect(res1).toEqual({ ok: true });
+    expect(firstCallKeys).toEqual(["cool-bad-1", "cool-good-2"]);
+
+    // Subsequent calls must skip cool-bad-1 while it is in cooldown
+    const secondCallKeys: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      await generateStructuredJson({
+        contents: "Ping",
+        schema,
+        apiKey: "cool-bad-1,cool-good-2,cool-good-3",
+        createClient: (key) => ({
+          models: {
+            embedContent: vi.fn(),
+            generateContent: vi.fn(async () => {
+              secondCallKeys.push(key);
+              return { text: '{"ok": true}' };
+            }),
+          },
+        }),
+      });
+    }
+    expect(secondCallKeys).not.toContain("cool-bad-1");
+    expect(secondCallKeys.length).toBe(4);
+
+    // If ALL keys get cooled down, fallback to full pool instead of hard failing
+    resetGeminiKeyCooldownsForTests();
+    await expect(
+      executeWithGeminiClient(
+        {
+          apiKey: "all-bad-1,all-bad-2",
+          maxRetries: 0,
+          createClient: (key) => ({
+            models: {
+              embedContent: vi.fn(),
+              generateContent: vi.fn(async () => {
+                throw Object.assign(new Error(`401 UNAUTHENTICATED for ${key}`), { status: 401 });
+              }),
+            },
+          }),
+        },
+        (client) =>
+          client.models.generateContent({
+            model: GEMINI_FLASH_MODEL,
+            contents: "Ping",
+          }),
+      ),
+    ).rejects.toThrow(/401/);
+
+    const fallbackPoolKeys: string[] = [];
+    const recovered = await generateStructuredJson({
+      contents: "Ping",
+      schema,
+      apiKey: "all-bad-1,all-bad-2",
+      createClient: (key) => ({
+        models: {
+          embedContent: vi.fn(),
+          generateContent: vi.fn(async () => {
+            fallbackPoolKeys.push(key);
+            return { text: '{"ok": true}' };
+          }),
+        },
+      }),
+    });
+    expect(recovered).toEqual({ ok: true });
+    expect(fallbackPoolKeys).toHaveLength(1);
+  });
+
+  it("redacts API keys, Bearer tokens, headers, and DB URLs in sanitizeErrorMessage and generateStructuredJson errors", async () => {
+    const fakeKey1 = ["AIza", "SyDummy", "SecretKey", "1234567890"].join("");
+    const fakeKey2 = ["AIza", "SyAnother", "SecretKey", "987654321"].join("");
+    const fakeJwt = ["eyJhbGciOiJIUzI1NiJ9", "payload", "sig"].join(".");
+    const fakeDbUrl = [
+      "postgres://",
+      "app:supersecret",
+      "@db.internal:5432/lamarin?sslmode=require",
+    ].join("");
+    const raw = `Failed calling https://generativelanguage.googleapis.com/v1?key=${fakeKey1} with Bearer ${fakeJwt} x-goog-api-key: ${fakeKey2} and ${fakeDbUrl}`;
+
+    const sanitized = sanitizeErrorMessage(new Error(raw));
+    expect(sanitized).not.toContain(fakeKey1);
+    expect(sanitized).not.toContain(fakeJwt);
+    expect(sanitized).not.toContain(fakeKey2);
+    expect(sanitized).not.toContain("supersecret@db.internal");
+    expect(sanitized).toContain("[REDACTED]");
+
+    const fakeKey3 = ["AIza", "SyLeakyKey", "12345678901234"].join("");
+    const fakeBearer = ["tok", "secret", "123"].join("_");
+    const fakePgUrl = ["postgresql://", "user:pass", "@localhost:5432/db"].join("");
+
+    const schema = z.object({ ok: z.boolean() });
+    const leakyJsonClient: GeminiClientLike = {
+      models: {
+        embedContent: vi.fn(),
+        generateContent: vi.fn(async () => {
+          throw new Error(
+            `Upstream failure at ${fakePgUrl} with Bearer ${fakeBearer} and ?key=${fakeKey3}`,
+          );
+        }),
+      },
+    };
+
+    await expect(
+      generateStructuredJson({
+        contents: "test",
+        schema,
+        client: leakyJsonClient,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      return (
+        !msg.includes("user:pass@localhost") && !msg.includes(fakeBearer) && !msg.includes(fakeKey3)
+      );
+    });
   });
 });

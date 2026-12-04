@@ -20,7 +20,8 @@ interface HeadersLike {
   [key: string]: unknown;
 }
 
-interface ErrorNodeShape {
+export interface ErrorNodeShape {
+  name?: unknown;
   status?: unknown;
   statusCode?: unknown;
   httpStatus?: unknown;
@@ -100,7 +101,34 @@ function defaultSleep(ms: number): Promise<void> {
   });
 }
 
-function collectErrorNodes(err: unknown): ErrorNodeShape[] {
+export function sanitizeErrorMessage(err: unknown): string {
+  let raw: string;
+  if (typeof err === "string") {
+    raw = err;
+  } else if (err instanceof Error) {
+    raw = err.message || err.name || "Unknown error";
+  } else if (
+    err &&
+    typeof err === "object" &&
+    "message" in err &&
+    typeof err.message === "string"
+  ) {
+    raw = err.message;
+  } else if (err === null || err === undefined) {
+    raw = "Unknown error";
+  } else {
+    raw = String(err);
+  }
+
+  return raw
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_API_KEY]")
+    .replace(/Bearer\s+[^\s"']+/gi, "Bearer [REDACTED]")
+    .replace(/x-goog-api-key[:=\s]+[^\s,;"']+/gi, "x-goog-api-key: [REDACTED]")
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[REDACTED_DB_URL]")
+    .replace(/key=[^&\s"']+/gi, "key=[REDACTED]");
+}
+
+export function collectErrorNodes(err: unknown): ErrorNodeShape[] {
   const nodes: ErrorNodeShape[] = [];
   const visited = new Set<unknown>();
   const queue: unknown[] = [err];
@@ -124,7 +152,7 @@ function collectErrorNodes(err: unknown): ErrorNodeShape[] {
   return nodes;
 }
 
-function extractHttpStatus(err: unknown): number | null {
+export function extractHttpStatus(err: unknown): number | null {
   for (const node of collectErrorNodes(err)) {
     for (const value of [node.status, node.statusCode, node.httpStatus, node.code]) {
       if (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 599) {

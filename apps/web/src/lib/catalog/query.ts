@@ -3,10 +3,10 @@ import type {
   CatalogSortOption,
   CategoryCluster,
   EmploymentType,
-  PortalStatusSummaryDto,
+  PublicPortalStatusSummaryDto,
   WorkMode,
 } from "@lamarin/db";
-import { getCatalogFacets, getPortalStatusSummary } from "@lamarin/db";
+import { getCatalogFacets, getPublicPortalStatusSummary } from "@lamarin/db";
 import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import {
@@ -251,9 +251,9 @@ export const getCachedCatalogFacets: () => Promise<CatalogFacetsDto> = unstable_
   },
 );
 
-export const getCachedPortalStatus: () => Promise<PortalStatusSummaryDto> = unstable_cache(
-  async () => getPortalStatusSummary(),
-  ["lamarin-portal-status-v1"],
+export const getCachedPortalStatus: () => Promise<PublicPortalStatusSummaryDto> = unstable_cache(
+  async () => getPublicPortalStatusSummary(),
+  ["lamarin-portal-status-public-v2"],
   {
     tags: ["portal-status"],
     revalidate: 300,

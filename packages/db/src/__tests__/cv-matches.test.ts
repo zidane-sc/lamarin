@@ -79,7 +79,17 @@ vi.mock("../client", () => {
         whereExpr = expr;
         return chain;
       }),
-      orderBy: vi.fn(() => chain),
+      orderBy: vi.fn(() => {
+        let limitCalled = false;
+        const promise = Promise.resolve().then(() => (limitCalled ? [] : resolveRows()));
+        return Object.assign(promise, {
+          limit: vi.fn((n: number) => {
+            limitCalled = true;
+            limitRequested = n;
+            return resolveRows();
+          }),
+        });
+      }),
       limit: vi.fn((n: number) => {
         limitRequested = n;
         return resolveRows();
@@ -539,6 +549,17 @@ describe("cv & matches repositories", () => {
       ]);
       const paths = await listUserCvStoragePaths(USER_ID);
       expect(paths).toEqual(["11111111/a.pdf", "11111111/b.pdf"]);
+      expect(mockState.queries[1]?.limitRequested).toBe(0);
+
+      const overHundredRows = Array.from({ length: 125 }, (_, i) => ({
+        storagePath: `11111111/cv-${i + 1}.pdf`,
+      }));
+      mockState.selectQueue.push(overHundredRows);
+      const allPaths = await listUserCvStoragePaths(USER_ID);
+      expect(allPaths).toHaveLength(125);
+      expect(allPaths[0]).toBe("11111111/cv-1.pdf");
+      expect(allPaths[124]).toBe("11111111/cv-125.pdf");
+      expect(mockState.queries[2]?.limitRequested).toBe(0);
     });
 
     it("findCvBySha256ForUser matches same PDF + same target role, reactivates inactive CV, and rejects mismatched target role", async () => {
@@ -693,6 +714,18 @@ describe("cv & matches repositories", () => {
         deletedCvCount: 2,
         deletedStoragePaths: ["11111111/cv-1.pdf"],
       });
+
+      const bulkDeletedRows = Array.from({ length: 115 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        storagePath: `11111111/bulk-${i + 1}.pdf`,
+      }));
+      mockState.deleteQueue.push(bulkDeletedRows);
+      mockState.deleteQueue.push([]);
+
+      const bulkWiped = await deleteAllUserCvData(USER_ID);
+      expect(bulkWiped.deletedCvCount).toBe(115);
+      expect(bulkWiped.deletedStoragePaths).toHaveLength(115);
+      expect(bulkWiped.deletedStoragePaths[114]).toBe("11111111/bulk-115.pdf");
     });
   });
 

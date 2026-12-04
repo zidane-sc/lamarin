@@ -530,6 +530,20 @@ describe("parseNaturalLanguageQuery", () => {
     );
     expect(stopwordsQuery.roleTerms).toEqual(["data", "analyst"]);
   });
+
+  it("caps oversized queries to 500 chars and parses adversarial repeated salary cues in linear time", () => {
+    const adversarialQuery = `${"gaji minimal rp idr uang saku ".repeat(1500)}backend golang jakarta`;
+    const startMs = performance.now();
+    const result = parseNaturalLanguageQuery(adversarialQuery);
+    const elapsedMs = performance.now() - startMs;
+
+    expect(elapsedMs).toBeLessThan(150);
+    expect(result.rawQuery.length).toBe(500);
+    expect(result.salaryMin).toBeNull();
+
+    const multiCueSalary = parseNaturalLanguageQuery("gaji minimal rp 6 juta backend golang");
+    expect(multiCueSalary.salaryMin).toBe(6_000_000);
+  });
 });
 
 describe("normalizeQueryCacheKey & QueryEmbeddingCache", () => {

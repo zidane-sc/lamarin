@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Schibsted_Grotesk } from "next/font/google";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
 import { Footer } from "@/components/ui/Footer";
 import { Masthead } from "@/components/ui/Masthead";
@@ -24,6 +25,7 @@ export default async function RootLayout({
 }: Readonly<{
   children: ReactNode;
 }>) {
+  await connection();
   const session = await getAuthSessionContext().catch(() => null);
 
   return (

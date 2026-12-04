@@ -581,6 +581,7 @@ describe("M6 Admin CSV Guard & Admin API Routes", () => {
         "https://api.github.com/repos/lamarin-org/lamarin-app/actions/workflows/scrape-jobs.yml/dispatches",
       );
       expect(calledInit.method).toBe("POST");
+      expect(calledInit.redirect).toBe("manual");
       expect(JSON.parse(String(calledInit.body))).toEqual({
         ref: "main",
         inputs: { portal: "kalibrr" },
@@ -616,6 +617,43 @@ describe("M6 Admin CSV Guard & Admin API Routes", () => {
       const body = await res.json();
       expect(body.data.dispatched).toBe(true);
       expect(body.data.queuedRunId).toBeNull();
+    });
+
+    it("rejects malformed GITHUB_REPO_OWNER or GITHUB_REPO_NAME with 503 before calling fetch", async () => {
+      vi.stubEnv("GITHUB_DISPATCH_TOKEN", "ghp_test_token");
+      vi.stubEnv("GITHUB_REPO_OWNER", "../evil");
+      vi.stubEnv("GITHUB_REPO_NAME", "lamarin-app");
+      const fetchMock = vi.fn();
+      globalThis.fetch = fetchMock;
+
+      const badOwnerRes = await triggerAdminScraper(
+        buildSameOriginRequest("http://localhost:3000/api/admin/scraper/trigger", {
+          method: "POST",
+          body: { portal: "all" },
+        }),
+      );
+      expect(badOwnerRes.status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      vi.stubEnv("GITHUB_REPO_OWNER", "lamarin-org");
+      vi.stubEnv("GITHUB_REPO_NAME", "..");
+      const badRepoRes = await triggerAdminScraper(
+        buildSameOriginRequest("http://localhost:3000/api/admin/scraper/trigger", {
+          method: "POST",
+          body: { portal: "all" },
+        }),
+      );
+      expect(badRepoRes.status).toBe(503);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("enforces per-admin rate limit (60/60s) on GET /api/admin/scraper", async () => {
+      checkRateLimitMock.mockResolvedValueOnce(BLOCKED_DISPATCH_RL);
+      const res = await getAdminScraper(
+        buildSameOriginRequest("http://localhost:3000/api/admin/scraper"),
+      );
+      expect(res.status).toBe(429);
+      expect(getPortalStatusSummaryMock).not.toHaveBeenCalled();
     });
   });
 

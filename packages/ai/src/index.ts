@@ -89,6 +89,9 @@ export {
   type GenerateStructuredJsonOptions,
   generateStructuredJson,
   getGeminiFlashModel,
+  isAuthKeyError,
+  isTimeoutOrAbortError,
+  resetGeminiKeyCooldownsForTests,
   resolveGeminiApiKeys,
 } from "./provider/gemini";
 export {
@@ -96,6 +99,7 @@ export {
   extractRetryDelayMs,
   isRetryableGeminiError,
   type RetryOptions,
+  sanitizeErrorMessage,
   type TokenPacer,
   withRetry,
 } from "./provider/retry";

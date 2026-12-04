@@ -8,6 +8,14 @@ const ALLOWED_OTP_TYPES = ["signup", "recovery", "email"] as const;
 
 export const dynamic = "force-dynamic";
 
+function redirectNoStore(url: URL): NextResponse {
+  return NextResponse.redirect(url, {
+    headers: {
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 export async function GET(request: NextRequest) {
   const appOrigin = getTrustedAppOrigin(request);
   if (!appOrigin) {
@@ -24,13 +32,13 @@ export async function GET(request: NextRequest) {
   const nextParam = searchParams.get("next");
 
   if (!hasSupabasePublicEnv()) {
-    return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+    return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
   }
 
   if (tokenHash) {
     const otpType = ALLOWED_OTP_TYPES.find((candidate) => candidate === rawType);
     if (!otpType) {
-      return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+      return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
     }
 
     try {
@@ -41,14 +49,14 @@ export async function GET(request: NextRequest) {
       });
 
       if (error) {
-        return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+        return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
       }
 
       const fallbackPath = otpType === "recovery" ? "/reset-password" : "/cv";
       const destination = safeRedirectPath(nextParam, fallbackPath);
-      return NextResponse.redirect(new URL(destination, appOrigin));
+      return redirectNoStore(new URL(destination, appOrigin));
     } catch {
-      return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+      return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
     }
   }
 
@@ -58,16 +66,16 @@ export async function GET(request: NextRequest) {
       const { error } = await supabase.auth.exchangeCodeForSession(code);
 
       if (error) {
-        return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+        return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
       }
 
       const fallbackPath = rawType === "recovery" ? "/reset-password" : "/cv";
       const destination = safeRedirectPath(nextParam, fallbackPath);
-      return NextResponse.redirect(new URL(destination, appOrigin));
+      return redirectNoStore(new URL(destination, appOrigin));
     } catch {
-      return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+      return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
     }
   }
 
-  return NextResponse.redirect(new URL("/login?error=verify_failed", appOrigin));
+  return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
 }

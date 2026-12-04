@@ -150,4 +150,27 @@ describe("canonical embedding text builders", () => {
     expect(text).toContain("Education: -");
     expect(text.length).toBeLessThanOrEqual(CANONICAL_EMBEDDING_MAX_CHARS);
   });
+
+  it("handles adversarial long street-address-like inputs in fast linear time without ReDoS", () => {
+    const adversarial = `Jl. ${"sudirman ".repeat(3000)}Kav. 10!`;
+    const parsed: CvParsedProfile = {
+      target_role_used: "Backend Engineer",
+      skills: ["Go", "PostgreSQL"],
+      work_experiences: [
+        {
+          role: "Backend Engineer",
+          skills: ["Go"],
+          description: `${adversarial} Membangun API di Jl. Thamrin No. 10 Jakarta.`,
+        },
+      ],
+    };
+
+    const startMs = performance.now();
+    const text = buildCvEmbeddingText(parsed);
+    const elapsedMs = performance.now() - startMs;
+
+    expect(elapsedMs).toBeLessThan(150);
+    expect(text).not.toContain("Thamrin No. 10");
+    expect(text.length).toBeLessThanOrEqual(CANONICAL_EMBEDDING_MAX_CHARS);
+  });
 });

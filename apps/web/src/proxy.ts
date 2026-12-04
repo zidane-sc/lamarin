@@ -4,6 +4,65 @@ import { safeRedirectPath } from "@/lib/security/url";
 
 const PROTECTED_PAGE_PREFIXES = ["/cv", "/tracker", "/ai-search", "/admin"] as const;
 
+function generateCspNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
+function buildSupabaseConnectSources(): string[] {
+  const rawSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  if (rawSupabaseUrl) {
+    try {
+      const parsed = new URL(rawSupabaseUrl);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
+        return [parsed.origin, `${wsProtocol}//${parsed.host}`];
+      }
+    } catch {
+      // Fall back to wildcard Supabase hosts if NEXT_PUBLIC_SUPABASE_URL is invalid.
+    }
+  }
+  return ["https://*.supabase.co", "wss://*.supabase.co"];
+}
+
+export function buildContentSecurityPolicy(nonce: string): string {
+  const isProd = process.env.NODE_ENV === "production";
+  const isHttpsOrigin =
+    (process.env.NEXT_PUBLIC_APP_URL ?? "").trim().startsWith("https://") ||
+    Boolean(process.env.VERCEL);
+
+  const connectSources = [
+    "'self'",
+    ...buildSupabaseConnectSources(),
+    ...(isProd
+      ? []
+      : ["http://localhost:*", "http://127.0.0.1:*", "ws://localhost:*", "ws://127.0.0.1:*"]),
+  ];
+
+  const directives = [
+    "default-src 'self'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    isProd
+      ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`
+      : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`,
+    `connect-src ${connectSources.join(" ")}`,
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    ...(isProd && isHttpsOrigin ? ["upgrade-insecure-requests"] : []),
+  ];
+
+  return directives.join("; ");
+}
+
 function buildRedirectUrl(request: NextRequest, targetPathname: string): URL {
   const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
   if (configuredAppUrl) {
@@ -30,6 +89,23 @@ export async function proxy(request: NextRequest) {
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
 
+  const nonce = generateCspNonce();
+  const cspHeader = buildContentSecurityPolicy(nonce);
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", cspHeader);
+
+  const createNextResponse = () => {
+    const res = NextResponse.next({
+      request: {
+        headers: requestHeaders,
+      },
+    });
+    res.headers.set("Content-Security-Policy", cspHeader);
+    return res;
+  };
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -37,12 +113,15 @@ export async function proxy(request: NextRequest) {
     if (isProtectedPage) {
       const loginUrl = buildRedirectUrl(request, "/login");
       loginUrl.searchParams.set("next", safeRedirectPath(`${pathname}${search}`, "/cv"));
-      return NextResponse.redirect(loginUrl);
+      const redirectResponse = NextResponse.redirect(loginUrl);
+      redirectResponse.headers.set("Content-Security-Policy", cspHeader);
+      redirectResponse.headers.set("Cache-Control", "no-store");
+      return redirectResponse;
     }
-    return NextResponse.next();
+    return createNextResponse();
   }
 
-  let response = NextResponse.next({ request });
+  let response = createNextResponse();
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
     cookies: {
@@ -53,7 +132,8 @@ export async function proxy(request: NextRequest) {
         for (const { name, value } of cookiesToSet) {
           request.cookies.set(name, value);
         }
-        response = NextResponse.next({ request });
+        requestHeaders.set("cookie", request.cookies.toString());
+        response = createNextResponse();
         for (const { name, value, options } of cookiesToSet) {
           response.cookies.set(name, value, options);
         }
@@ -78,6 +158,8 @@ export async function proxy(request: NextRequest) {
       loginUrl.searchParams.set("next", safeRedirectPath(`${pathname}${search}`, "/cv"));
 
       const redirectResponse = NextResponse.redirect(loginUrl);
+      redirectResponse.headers.set("Content-Security-Policy", cspHeader);
+      redirectResponse.headers.set("Cache-Control", "no-store");
       for (const cookie of response.cookies.getAll()) {
         redirectResponse.cookies.set(cookie);
       }
@@ -91,6 +173,8 @@ export async function proxy(request: NextRequest) {
       }
 
       const redirectResponse = NextResponse.redirect(verifyUrl);
+      redirectResponse.headers.set("Content-Security-Policy", cspHeader);
+      redirectResponse.headers.set("Cache-Control", "no-store");
       for (const cookie of response.cookies.getAll()) {
         redirectResponse.cookies.set(cookie);
       }

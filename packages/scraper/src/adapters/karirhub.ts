@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PORTAL_HOST_ALLOWLIST, politeFetch } from "../polite-http";
+import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
   AdapterFetchResult,
@@ -328,7 +328,8 @@ export const karirhubAdapter: JobScraperAdapter = {
         ...(jobs.length === 0 ? { errorSummary: "No valid Karirhub vacancy items extracted" } : {}),
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown Karirhub error";
+      const message =
+        error instanceof Error ? redactScraperErrorMessage(error) : "Unknown Karirhub error";
       options.logger?.error("Karirhub adapter failed", { error: message });
       return {
         jobs: [],

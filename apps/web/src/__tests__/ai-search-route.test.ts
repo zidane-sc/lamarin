@@ -468,6 +468,7 @@ describe("GET & POST /api/search/ai", () => {
         queryEmbedding: [0.1, 0.2, 0.3],
         limit: 24,
         activeUnlockedCvId: TEST_CV_ID,
+        activeCvUserId: TEST_USER_ID,
         supportsIterativeScan: true,
       });
 

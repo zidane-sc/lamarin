@@ -52,29 +52,39 @@ export async function POST(req: Request, context: RouteContext) {
     return bodyResult.response;
   }
 
-  const unlocked = await timing.measure("db.cv.unlockShare", () =>
-    unlockCvShareForUser({
-      userId: auth.user.userId,
-      cvId: id,
-      channel: bodyResult.data.channel,
-    }),
-  );
+  try {
+    const unlocked = await timing.measure("db.cv.unlockShare", () =>
+      unlockCvShareForUser({
+        userId: auth.user.userId,
+        cvId: id,
+        channel: bodyResult.data.channel,
+      }),
+    );
 
-  if (!unlocked) {
+    if (!unlocked) {
+      return apiError({
+        code: "NOT_FOUND",
+        status: 404,
+        message: "Profil CV tidak ditemukan.",
+        requestId,
+        timing,
+      });
+    }
+
+    return apiSuccess(unlocked, {
+      requestId,
+      timing,
+      headers: {
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch {
     return apiError({
-      code: "NOT_FOUND",
-      status: 404,
-      message: "Profil CV tidak ditemukan.",
+      code: "INTERNAL_ERROR",
+      status: 500,
+      message: "Gagal membuka hasil evaluasi CV. Silakan coba lagi.",
       requestId,
       timing,
     });
   }
-
-  return apiSuccess(unlocked, {
-    requestId,
-    timing,
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
 }

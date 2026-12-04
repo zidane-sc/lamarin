@@ -361,6 +361,55 @@ describe("getRateLimitSalt, hashValueWithSalt, and clientIpHash", () => {
     expect(() => getRateLimitSalt()).toThrow(/RATE_LIMIT_SALT/);
     expect(() => clientIpHash(req)).toThrow(/RATE_LIMIT_SALT/);
   });
+
+  it("ignores spoofed proxy headers in non-Vercel production and restricts to Vercel headers on Vercel", () => {
+    vi.stubEnv("RATE_LIMIT_SALT", "prod-salt");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("TRUST_PROXY_HEADERS", "");
+
+    const spoofedReq = new Request("https://lamarin.id/api/test", {
+      headers: {
+        "x-vercel-forwarded-for": "198.51.100.99",
+        "cf-connecting-ip": "198.51.100.88",
+        "x-real-ip": "203.0.113.10",
+        "x-forwarded-for": "198.51.100.1",
+      },
+    });
+    expect(clientIpHash(spoofedReq)).toBe(hashValueWithSalt("unknown", "prod-salt"));
+
+    vi.stubEnv("VERCEL", "1");
+    expect(clientIpHash(spoofedReq)).toBe(hashValueWithSalt("198.51.100.99", "prod-salt"));
+
+    const spoofedCfOnlyOnVercel = new Request("https://lamarin.id/api/test", {
+      headers: {
+        "cf-connecting-ip": "198.51.100.88",
+        "x-forwarded-for": "198.51.100.1",
+      },
+    });
+    expect(clientIpHash(spoofedCfOnlyOnVercel)).toBe(hashValueWithSalt("unknown", "prod-salt"));
+
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("TRUST_PROXY_HEADERS", "true");
+    expect(clientIpHash(spoofedCfOnlyOnVercel)).toBe(
+      hashValueWithSalt("198.51.100.88", "prod-salt"),
+    );
+  });
+
+  it("blocks documentation/benchmark IPv4 & special IPv6 ranges and handles trailing dots linearly in safeExternalUrl", () => {
+    expect(safeExternalUrl("https://192.0.2.1/job")).toBeNull();
+    expect(safeExternalUrl("https://198.18.0.1/job")).toBeNull();
+    expect(safeExternalUrl("https://198.51.100.1/job")).toBeNull();
+    expect(safeExternalUrl("https://203.0.113.1/job")).toBeNull();
+    expect(safeExternalUrl("https://[2001:db8::1]/job")).toBeNull();
+    expect(safeExternalUrl("https://[fec0::1]/job")).toBeNull();
+    expect(safeExternalUrl("https://[100::1]/job")).toBeNull();
+    expect(safeExternalUrl("https://[2001::1]/job")).toBeNull();
+
+    const start = performance.now();
+    safeExternalUrl(`https://example.com${".".repeat(50_000)}/jobs`);
+    expect(performance.now() - start).toBeLessThan(250);
+  });
 });
 
 describe("verifyHmacSignature", () => {

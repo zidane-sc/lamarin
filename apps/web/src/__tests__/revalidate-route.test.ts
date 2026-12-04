@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/internal/revalidate/route";
 import type * as RateLimitModule from "@/lib/rate-limit";
 
-const { revalidateTagMock, checkRateLimitMock } = vi.hoisted(() => ({
+const { revalidateTagMock, checkRateLimitMock, acquireInFlightLockMock } = vi.hoisted(() => ({
   revalidateTagMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
+  acquireInFlightLockMock: vi.fn(),
 }));
 
 vi.mock("next/cache", () => ({
@@ -17,6 +18,7 @@ vi.mock("@/lib/rate-limit", async (importOriginal) => {
   return {
     ...actual,
     checkRateLimit: checkRateLimitMock,
+    acquireInFlightLock: acquireInFlightLockMock,
   };
 });
 
@@ -37,6 +39,7 @@ describe("POST /api/internal/revalidate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     checkRateLimitMock.mockResolvedValue({ ...ALLOWED_RATE_LIMIT_RESULT });
+    acquireInFlightLockMock.mockResolvedValue("replay-token-1");
   });
 
   afterEach(() => {
@@ -151,7 +154,71 @@ describe("POST /api/internal/revalidate", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("X-RateLimit-Limit")).toBe("30");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(acquireInFlightLockMock).toHaveBeenCalledWith(
+      expect.stringMatching(/^webhook:revalidate:replay:[0-9a-f]{64}$/),
+      305,
+    );
     expect(revalidateTagMock).toHaveBeenCalledTimes(1);
     expect(revalidateTagMock).toHaveBeenCalledWith("jobs-catalog", { expire: 0 });
+  });
+
+  it("rejects replayed HMAC webhook requests with 403 and skips revalidateTag", async () => {
+    const rawSecret = "super-secret-webhook-key";
+    vi.stubEnv("REVALIDATE_WEBHOOK_SECRET", rawSecret);
+    vi.stubEnv("RATE_LIMIT_SALT", "test-rate-limit-salt");
+    acquireInFlightLockMock.mockResolvedValueOnce(null);
+
+    const body = JSON.stringify({ tags: ["jobs-catalog"] });
+    const nowSec = String(Math.floor(Date.now() / 1000));
+    const signature = createHmac("sha256", rawSecret)
+      .update(nowSec)
+      .update(".")
+      .update(body)
+      .digest("hex");
+
+    const res = await POST(
+      new Request("https://app.lamarin.id/api/internal/revalidate", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-lamarin-timestamp": nowSec,
+          "x-lamarin-signature": signature,
+        },
+        body,
+      }),
+    );
+
+    expect(res.status).toBe(403);
+    expect(revalidateTagMock).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with 503 if replay deduplication backend throws", async () => {
+    const rawSecret = "super-secret-webhook-key";
+    vi.stubEnv("REVALIDATE_WEBHOOK_SECRET", rawSecret);
+    vi.stubEnv("RATE_LIMIT_SALT", "test-rate-limit-salt");
+    acquireInFlightLockMock.mockRejectedValueOnce(new Error("db error"));
+
+    const body = JSON.stringify({ tags: ["portal-status"] });
+    const nowSec = String(Math.floor(Date.now() / 1000));
+    const signature = createHmac("sha256", rawSecret)
+      .update(nowSec)
+      .update(".")
+      .update(body)
+      .digest("hex");
+
+    const res = await POST(
+      new Request("https://app.lamarin.id/api/internal/revalidate", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-lamarin-timestamp": nowSec,
+          "x-lamarin-signature": signature,
+        },
+        body,
+      }),
+    );
+
+    expect(res.status).toBe(503);
+    expect(revalidateTagMock).not.toHaveBeenCalled();
   });
 });

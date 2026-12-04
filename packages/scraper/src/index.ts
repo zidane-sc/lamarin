@@ -10,6 +10,11 @@ export {
   techinasiaAdapter,
 } from "./adapters/index";
 export {
+  sanitizeSlugSegment,
+  trimChar,
+  trimTrailingChar,
+} from "./adapters/shared";
+export {
   buildSummaryShort,
   classifyCategoryCluster,
   computeJobContentHash,
@@ -51,6 +56,7 @@ export {
   type PipelineStore,
   type ReembedDependencies,
   type ReembedJobRow,
+  redactScraperErrorMessage,
   reembedJobs,
   runHousekeeping,
   runScraperPipeline,
@@ -60,6 +66,7 @@ export {
 } from "./pipeline";
 export {
   assertPublicHostname,
+  createPinnedLookup,
   DEFAULT_MAX_REDIRECTS,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_POLITE_DELAY_RANGE_MS,
@@ -72,6 +79,7 @@ export {
   type PoliteFetchOptions,
   politeFetch,
   ResponseTooLargeError,
+  resolvePublicHostnameRecords,
   SCRAPER_USER_AGENT,
   SsrfBlockedError,
   sanitizeExternalJobUrl,

@@ -1,13 +1,13 @@
 import * as cheerio from "cheerio";
 import { z } from "zod";
-import { PORTAL_HOST_ALLOWLIST, politeFetch } from "../polite-http";
+import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
   AdapterFetchResult,
   JobScraperAdapter,
   RawScrapedJob,
 } from "../types";
-import { clampAdapterLimit, firstNonEmpty } from "./shared";
+import { clampAdapterLimit, firstNonEmpty, trimTrailingChar } from "./shared";
 
 const CHALLENGE_MARKERS = [
   "cf-browser-verification",
@@ -76,7 +76,7 @@ function buildCanonicalTiaUrl(rawUrl: string | undefined, slugFallback: string):
         parsed.hostname = "www.techinasia.com";
         parsed.search = "";
         parsed.hash = "";
-        parsed.pathname = parsed.pathname.replace(/\/+$/, "") || "/";
+        parsed.pathname = trimTrailingChar(parsed.pathname, "/") || "/";
         return parsed.toString();
       }
     } catch {
@@ -257,7 +257,8 @@ export const techinasiaAdapter: JobScraperAdapter = {
         status: "success",
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown Tech in Asia error";
+      const message =
+        error instanceof Error ? redactScraperErrorMessage(error) : "Unknown Tech in Asia error";
       options.logger?.error("Tech in Asia adapter failed", { error: message });
       return {
         jobs: [],

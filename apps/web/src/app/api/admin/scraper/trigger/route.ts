@@ -22,6 +22,8 @@ export const dynamic = "force-dynamic";
 const DISPATCH_COOLDOWN_BUCKET = "admin:scraper:workflow-dispatch" as const;
 const DISPATCH_COOLDOWN_SECONDS = 300;
 const GITHUB_DISPATCH_TIMEOUT_MS = 10_000;
+const GITHUB_OWNER_REGEX = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const GITHUB_REPO_REGEX = /^[A-Za-z0-9._-]{1,100}$/;
 
 const triggerScraperBodySchema = z
   .object({
@@ -57,7 +59,15 @@ export async function POST(req: Request) {
   const repoOwner = process.env.GITHUB_REPO_OWNER?.trim();
   const repoName = process.env.GITHUB_REPO_NAME?.trim();
 
-  if (!dispatchToken || !repoOwner || !repoName) {
+  if (
+    !dispatchToken ||
+    !repoOwner ||
+    !repoName ||
+    !GITHUB_OWNER_REGEX.test(repoOwner) ||
+    !GITHUB_REPO_REGEX.test(repoName) ||
+    repoName === "." ||
+    repoName === ".."
+  ) {
     return apiError({
       code: "AI_UNAVAILABLE",
       status: 503,
@@ -101,6 +111,7 @@ export async function POST(req: Request) {
     githubResponse = await timing.measure("github_dispatch", () =>
       fetch(dispatchUrl, {
         method: "POST",
+        redirect: "manual",
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${dispatchToken}`,

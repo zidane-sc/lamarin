@@ -13,7 +13,9 @@ import {
   type WorkMode,
 } from "@lamarin/db";
 import { ADAPTERS } from "./adapters/index";
+import { trimChar, trimTrailingChar } from "./adapters/shared";
 import { normalizeJob } from "./normalizer/index";
+import { isPrivateOrReservedIp, redactScraperErrorMessage } from "./polite-http";
 import {
   type DnsLookupFn,
   type JobScraperAdapter,
@@ -27,6 +29,8 @@ import {
   type ReembedOptions,
   type ReembedResult,
 } from "./types";
+
+export { redactScraperErrorMessage } from "./polite-http";
 
 export const DEFAULT_PIPELINE_LIMIT = 30;
 export const DEFAULT_ARCHIVE_STALE_DAYS = 30;
@@ -257,7 +261,13 @@ export function createPgPipelineStore(): PipelineStore {
 
     async finishScrapeRun(input) {
       const sql = getPgClient("direct");
-      const logsJson = JSON.stringify(input.logs.slice(0, 200));
+      const safeErrorSummary =
+        input.errorSummary !== null ? redactScraperErrorMessage(input.errorSummary) : null;
+      const safeLogs = input.logs.slice(0, 200).map((entry) => ({
+        ...entry,
+        message: redactScraperErrorMessage(entry.message),
+      }));
+      const logsJson = JSON.stringify(safeLogs);
       await sql`
         UPDATE public.scrape_runs
         SET
@@ -267,7 +277,7 @@ export function createPgPipelineStore(): PipelineStore {
           jobs_updated = ${input.jobsUpdated},
           jobs_archived = ${input.jobsArchived},
           vector_indexed_count = ${input.vectorIndexedCount},
-          error_summary = ${input.errorSummary},
+          error_summary = ${safeErrorSummary},
           logs_json = ${logsJson}::jsonb,
           finished_at = now()
         WHERE id = ${input.runId}::uuid
@@ -670,15 +680,47 @@ export async function triggerRevalidation(
   try {
     parsedUrl = new URL(url.trim());
   } catch {
-    logger.warn("Invalid APP_REVALIDATE_URL; skipping webhook", { url });
+    logger.warn("Invalid APP_REVALIDATE_URL; skipping webhook", {
+      url: redactScraperErrorMessage(url),
+    });
     return false;
   }
 
-  const isLocalHttp =
-    parsedUrl.protocol === "http:" &&
-    (parsedUrl.hostname === "localhost" || parsedUrl.hostname === "127.0.0.1");
+  const normalizedHost = trimTrailingChar(parsedUrl.hostname.toLowerCase(), ".");
+  const unwrappedHost =
+    normalizedHost.startsWith("[") && normalizedHost.endsWith("]")
+      ? normalizedHost.slice(1, -1)
+      : normalizedHost;
+  const isLoopbackHost =
+    normalizedHost === "localhost" || unwrappedHost === "127.0.0.1" || unwrappedHost === "::1";
+  const isLocalHttp = parsedUrl.protocol === "http:" && isLoopbackHost;
+
   if (parsedUrl.protocol !== "https:" && !isLocalHttp) {
-    logger.warn("APP_REVALIDATE_URL must use https:; skipping webhook", { url });
+    logger.warn("APP_REVALIDATE_URL must use https:; skipping webhook", {
+      url: redactScraperErrorMessage(url),
+    });
+    return false;
+  }
+
+  if (parsedUrl.username || parsedUrl.password) {
+    logger.warn("APP_REVALIDATE_URL must not contain credentials; skipping webhook");
+    return false;
+  }
+
+  if (
+    parsedUrl.protocol === "https:" &&
+    !isLoopbackHost &&
+    (isPrivateOrReservedIp(unwrappedHost) ||
+      normalizedHost === "local" ||
+      normalizedHost === "internal" ||
+      normalizedHost === "localdomain" ||
+      normalizedHost.endsWith(".local") ||
+      normalizedHost.endsWith(".internal") ||
+      normalizedHost.endsWith(".localdomain"))
+  ) {
+    logger.warn(
+      "APP_REVALIDATE_URL host must not be a private or internal address; skipping webhook",
+    );
     return false;
   }
 
@@ -691,6 +733,7 @@ export async function triggerRevalidation(
   try {
     const response = await fetchFn(parsedUrl.toString(), {
       method: "POST",
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
       headers: {
         "Content-Type": "application/json",
@@ -700,6 +743,7 @@ export async function triggerRevalidation(
     });
 
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       logger.warn("Revalidate webhook returned non-OK status", { status: response.status });
       return false;
     }
@@ -707,7 +751,7 @@ export async function triggerRevalidation(
     return true;
   } catch (error) {
     logger.warn("Revalidate webhook failed", {
-      error: error instanceof Error ? error.message : String(error),
+      error: redactScraperErrorMessage(error),
     });
     return false;
   }
@@ -753,7 +797,7 @@ export async function cleanupOrphanCvFiles(options: {
 
   const fetchFn = options.fetchImpl ?? fetch;
   const nowMs = options.nowMs ?? Date.now();
-  const baseUrl = supabaseUrl.replace(/\/+$/, "");
+  const baseUrl = trimTrailingChar(supabaseUrl.trim(), "/");
 
   const headers = {
     Authorization: `Bearer ${serviceRoleKey}`,
@@ -766,6 +810,7 @@ export async function cleanupOrphanCvFiles(options: {
     for (let offset = 0; offset < 1000; offset += 100) {
       const response = await fetchFn(`${baseUrl}/storage/v1/object/list/cv-files`, {
         method: "POST",
+        redirect: "manual",
         signal: AbortSignal.timeout(10_000),
         headers,
         body: JSON.stringify({
@@ -791,13 +836,15 @@ export async function cleanupOrphanCvFiles(options: {
 
   try {
     const referencedPaths = new Set(
-      (await options.store.listReferencedCvPaths()).map((path) => path.replace(/^\/+/, "")),
+      (await options.store.listReferencedCvPaths()).map((path) =>
+        trimChar(path, "/", { start: true, end: false }),
+      ),
     );
     const topLevel = await listPrefix("");
     const orphanPaths: string[] = [];
 
     const checkObject = (fullPath: string, item: SupabaseStorageObject) => {
-      const normalizedPath = fullPath.replace(/^\/+/, "");
+      const normalizedPath = trimChar(fullPath, "/", { start: true, end: false });
       if (referencedPaths.has(normalizedPath)) {
         return;
       }
@@ -837,6 +884,7 @@ export async function cleanupOrphanCvFiles(options: {
 
     const deleteResponse = await fetchFn(`${baseUrl}/storage/v1/object/cv-files`, {
       method: "DELETE",
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
       headers,
       body: JSON.stringify({ prefixes: orphanPaths }),
@@ -851,7 +899,7 @@ export async function cleanupOrphanCvFiles(options: {
     return orphanPaths.length;
   } catch (error) {
     logger.warn("Orphan CV cleanup skipped due to error", {
-      error: error instanceof Error ? error.message : String(error),
+      error: redactScraperErrorMessage(error),
     });
     return 0;
   }
@@ -924,7 +972,7 @@ export async function runScraperPipeline(
         } catch (error) {
           logger.error("Failed to insert initial scrape_runs record", {
             portal,
-            error: error instanceof Error ? error.message : String(error),
+            error: redactScraperErrorMessage(error),
           });
         }
       }
@@ -950,12 +998,14 @@ export async function runScraperPipeline(
           dnsLookup: deps.dnsLookup,
         });
 
-        warnings = [...fetchResult.warnings];
+        warnings = fetchResult.warnings.map((w) => redactScraperErrorMessage(w));
         for (const w of warnings) {
           logs.push(createLogEntry("warn", w, { portal }, now));
         }
         status = fetchResult.status;
-        errorSummary = fetchResult.errorSummary ?? null;
+        errorSummary = fetchResult.errorSummary
+          ? redactScraperErrorMessage(fetchResult.errorSummary)
+          : null;
         jobsFound = fetchResult.jobs.length;
 
         const normalized: NormalizedJobRecord[] = [];
@@ -963,7 +1013,7 @@ export async function runScraperPipeline(
           try {
             normalized.push(normalizeJob(rawJob));
           } catch (normErr) {
-            const msg = normErr instanceof Error ? normErr.message : String(normErr);
+            const msg = redactScraperErrorMessage(normErr);
             warnings.push(`Skipped invalid job ${rawJob.externalId}: ${msg}`);
             logs.push(
               createLogEntry(
@@ -1069,7 +1119,7 @@ export async function runScraperPipeline(
                 }
               }
             } catch (embedErr) {
-              const msg = embedErr instanceof Error ? embedErr.message : String(embedErr);
+              const msg = redactScraperErrorMessage(embedErr);
               warnings.push(`Embedding generation partial/skipped: ${msg}`);
               logs.push(createLogEntry("warn", `Embedding error: ${msg}`, { portal }, now));
               if (status === "success") {
@@ -1106,7 +1156,7 @@ export async function runScraperPipeline(
         }
       } catch (portalErr) {
         status = "failed";
-        errorSummary = portalErr instanceof Error ? portalErr.message : String(portalErr);
+        errorSummary = redactScraperErrorMessage(portalErr);
         warnings.push(errorSummary);
         logs.push(
           createLogEntry("error", `Portal ${portal} failed: ${errorSummary}`, undefined, now),
@@ -1130,7 +1180,7 @@ export async function runScraperPipeline(
           logger.error("Failed to finalize scrape_runs record", {
             portal,
             runId,
-            error: finishErr instanceof Error ? finishErr.message : String(finishErr),
+            error: redactScraperErrorMessage(finishErr),
           });
         }
       }
@@ -1161,7 +1211,7 @@ export async function runScraperPipeline(
         rateLimitsCleaned = await store.cleanupExpiredRateLimits();
       } catch (err) {
         logger.warn("Expired rate limit cleanup failed", {
-          error: err instanceof Error ? err.message : String(err),
+          error: redactScraperErrorMessage(err),
         });
       }
 
@@ -1237,7 +1287,7 @@ export async function runHousekeeping(
       rateLimitsCleaned = await store.cleanupExpiredRateLimits();
     } catch (err) {
       logger.warn("Expired rate limit cleanup failed", {
-        error: err instanceof Error ? err.message : String(err),
+        error: redactScraperErrorMessage(err),
       });
     }
 
@@ -1351,7 +1401,7 @@ export async function reembedJobs(
       return { scanned: rows.length, updated, failed };
     } catch (error) {
       logger.error("Reembed batch failed", {
-        error: error instanceof Error ? error.message : String(error),
+        error: redactScraperErrorMessage(error),
       });
       return { scanned: rows.length, updated: 0, failed: rows.length };
     }

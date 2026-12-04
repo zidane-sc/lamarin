@@ -44,6 +44,7 @@ describe("GET /auth/confirm", () => {
     expect(exchangeCodeForSessionMock).not.toHaveBeenCalled();
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toBe("https://app.lamarin.id/tracker");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
   });
 
   it("defaults recovery token_hash redirects to /reset-password and blocks open redirects", async () => {

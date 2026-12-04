@@ -1,5 +1,5 @@
 import * as cheerio from "cheerio";
-import { PORTAL_HOST_ALLOWLIST, politeFetch } from "../polite-http";
+import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
   AdapterFetchResult,
@@ -271,7 +271,8 @@ export const glintsAdapter: JobScraperAdapter = {
         status: "success",
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown Glints error";
+      const message =
+        error instanceof Error ? redactScraperErrorMessage(error) : "Unknown Glints error";
       options.logger?.error("Glints adapter failed", { error: message });
       return {
         jobs: [],

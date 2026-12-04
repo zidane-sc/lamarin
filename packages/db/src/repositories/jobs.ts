@@ -44,6 +44,7 @@ export interface ListActiveJobsInput {
   cursor?: string | null;
   limit?: number;
   activeCvId?: string | null;
+  activeCvUserId?: string | null;
 }
 
 export interface JobMatchSummaryDto {
@@ -601,7 +602,14 @@ export async function listActiveJobs(
   input: ListActiveJobsInput = {},
 ): Promise<ListActiveJobsResult> {
   const pageSize = clampPageSize(input.limit);
-  const normalizedActiveCvId = isValidUuid(input.activeCvId) ? input.activeCvId.trim() : null;
+  const hasActiveCvUserScope = input.activeCvUserId !== undefined;
+  const normalizedActiveCvUserId = isValidUuid(input.activeCvUserId)
+    ? input.activeCvUserId.trim()
+    : null;
+  const normalizedActiveCvId =
+    isValidUuid(input.activeCvId) && (!hasActiveCvUserScope || normalizedActiveCvUserId !== null)
+      ? input.activeCvId.trim()
+      : null;
   const requestedSort: CatalogSortOption = input.sort ?? "featured_recent";
   const effectiveSort: CatalogSortOption =
     requestedSort === "match_desc" && !normalizedActiveCvId ? "featured_recent" : requestedSort;
@@ -688,6 +696,14 @@ export async function listActiveJobs(
         : [desc(jobs.isFeatured), desc(jobs.lastSeenAt), desc(jobs.id)];
 
   if (normalizedActiveCvId) {
+    const cvJoinConditions = [
+      eq(cvProfiles.id, normalizedActiveCvId),
+      ...(normalizedActiveCvUserId !== null
+        ? [eq(cvProfiles.userId, normalizedActiveCvUserId)]
+        : []),
+      isNotNull(cvProfiles.shareUnlockedAt),
+    ];
+
     const rows = await db
       .select({
         ...JOB_CARD_COLUMNS,
@@ -697,10 +713,7 @@ export async function listActiveJobs(
         matchMissingSkills: jobMatchReviews.missingSkills,
       })
       .from(jobs)
-      .leftJoin(
-        cvProfiles,
-        and(eq(cvProfiles.id, normalizedActiveCvId), isNotNull(cvProfiles.shareUnlockedAt)),
-      )
+      .leftJoin(cvProfiles, and(...cvJoinConditions))
       .leftJoin(
         jobMatchReviews,
         and(eq(jobMatchReviews.jobId, jobs.id), eq(jobMatchReviews.cvProfileId, cvProfiles.id)),

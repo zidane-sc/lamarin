@@ -39,7 +39,7 @@ export interface GenerateDeepMatchAdviceInput {
 }
 
 const adviceStringListSchema = z
-  .union([z.array(z.string()), z.string()])
+  .union([z.array(z.string().max(1000)).max(10), z.string().max(4000)])
   .transform((value) => {
     const rawItems =
       typeof value === "string"
@@ -49,11 +49,11 @@ const adviceStringListSchema = z
         : value;
     return rawItems.map((item) => item.trim()).filter((item) => item.length > 0);
   })
-  .pipe(z.array(z.string().min(1)).min(1).max(5));
+  .pipe(z.array(z.string().min(1).max(500)).min(1).max(5));
 
 const deepMatchAdviceSchema = z.object({
   why_fit: adviceStringListSchema,
-  biggest_gap: z.string().trim().min(1),
+  biggest_gap: z.string().trim().min(1).max(600),
   cv_highlights: adviceStringListSchema,
   interview_questions: adviceStringListSchema,
 });
@@ -68,6 +68,14 @@ const INTL_PHONE_PATTERN = /(?:\+\d{1,3}[\s.-]?)(?:\(?\d{2,4}\)?[\s.-]?){2,4}\d{
 
 function stripXmlBreakouts(text: string): string {
   return text.replace(/<\/?\s*(?:candidate_profile|job_listing)\b[^>]*>/gi, "[disensor]");
+}
+
+function sanitizePromptField(value: string | null | undefined, maxChars: number): string {
+  if (!value) {
+    return "";
+  }
+  const bounded = value.trim().slice(0, maxChars * 2);
+  return stripXmlBreakouts(bounded.replace(/\s+/g, " ").trim()).slice(0, maxChars).trim();
 }
 
 function scrubPiiFromText(
@@ -127,55 +135,77 @@ export function buildDeepMatchAdvicePrompts(
     scrubPiiFromText(
       input.targetRole ?? input.parsedProfile.target_role_used ?? input.parsedProfile.headline,
       identityTokens,
-    ) || "Kandidat";
+    ).slice(0, 120) || "Kandidat";
 
+  const rawYoe = input.parsedProfile.years_of_experience;
   const yoe =
-    typeof input.parsedProfile.years_of_experience === "number"
-      ? `${input.parsedProfile.years_of_experience} tahun`
+    typeof rawYoe === "number" && Number.isFinite(rawYoe)
+      ? `${Math.max(0, Math.min(60, rawYoe))} tahun`
       : "Tidak disebutkan";
 
   const compactExperiences = (input.parsedProfile.work_experiences ?? []).slice(0, 4).map((exp) => {
-    const role = scrubPiiFromText(exp.role, identityTokens) || "Peran";
+    const role = scrubPiiFromText(exp.role, identityTokens).slice(0, 120) || "Peran";
     const expSkills = (exp.skills ?? [])
-      .map((s) => scrubPiiFromText(s, identityTokens))
-      .filter(Boolean)
-      .slice(0, 5);
+      .slice(0, 5)
+      .map((s) => scrubPiiFromText(s, identityTokens).slice(0, 60))
+      .filter(Boolean);
     const desc = scrubPiiFromText(exp.description, identityTokens).slice(0, 180);
     return `${role}${expSkills.length > 0 ? ` (${expSkills.join(", ")})` : ""}${desc ? `: ${desc}` : ""}`;
   });
 
   const compactEducations = (input.parsedProfile.educations ?? [])
     .slice(0, 2)
-    .map((edu) => scrubPiiFromText(edu.degree_major, identityTokens))
+    .map((edu) => scrubPiiFromText(edu.degree_major, identityTokens).slice(0, 120))
     .filter(Boolean);
 
   const compactSkills = input.parsedProfile.skills
-    .map((s) => scrubPiiFromText(s, identityTokens))
-    .filter(Boolean)
-    .slice(0, 15);
+    .slice(0, 15)
+    .map((s) => scrubPiiFromText(s, identityTokens).slice(0, 60))
+    .filter(Boolean);
+
+  const safeInferredLevel =
+    sanitizePromptField(input.parsedProfile.inferred_level, 30) || "Belum diketahui";
+  const safeProfileSummary = scrubPiiFromText(input.parsedProfile.summary, identityTokens).slice(
+    0,
+    220,
+  );
 
   const candidateProfileBlock = [
     `Target Role: ${effectiveRole}`,
-    `Level: ${input.parsedProfile.inferred_level ?? "Belum diketahui"} | Pengalaman: ${yoe}`,
+    `Level: ${safeInferredLevel} | Pengalaman: ${yoe}`,
     `Skills: ${compactSkills.join(", ") || "-"}`,
-    `Riwayat Singkat: ${compactExperiences.join(" | ") || scrubPiiFromText(input.parsedProfile.summary, identityTokens).slice(0, 220) || "-"}`,
+    `Riwayat Singkat: ${compactExperiences.join(" | ") || safeProfileSummary || "-"}`,
     `Pendidikan: ${compactEducations.join("; ") || "-"}`,
   ].join("\n");
 
-  const safeJobTitle = stripXmlBreakouts(input.job.title.trim());
-  const safeCompany = stripXmlBreakouts(input.job.companyName.trim());
-  const safeSummary = stripXmlBreakouts((input.job.summaryShort ?? "").trim().slice(0, 350));
+  const safeJobTitle = sanitizePromptField(input.job.title, 150) || "Lowongan";
+  const safeCompany = sanitizePromptField(input.job.companyName, 120) || "Perusahaan";
+  const safeCity = sanitizePromptField(input.job.city, 100) || "Indonesia";
+  const safeWorkMode = sanitizePromptField(input.job.workMode, 30);
+  const safeEmploymentType = sanitizePromptField(input.job.employmentType, 30);
+  const safeSummary = sanitizePromptField(input.job.summaryShort, 350);
   const safeRequiredSkills = input.job.requiredSkills
-    .map((s) => stripXmlBreakouts(s.trim()))
-    .filter(Boolean)
-    .slice(0, 12);
+    .slice(0, 12)
+    .map((s) => sanitizePromptField(s, 60))
+    .filter(Boolean);
+  const safeMatchedSkills = input.match.matchedSkills
+    .slice(0, 12)
+    .map((s) => sanitizePromptField(s, 60))
+    .filter(Boolean);
+  const safeMissingSkills = input.match.missingSkills
+    .slice(0, 12)
+    .map((s) => sanitizePromptField(s, 60))
+    .filter(Boolean);
+  const safeScore = Number.isFinite(input.match.overallScore)
+    ? Math.max(0, Math.min(100, Math.round(input.match.overallScore)))
+    : 0;
 
   const jobListingBlock = [
     `Posisi: ${safeJobTitle} di ${safeCompany}`,
-    `Lokasi & Mode: ${input.job.city?.trim() || "Indonesia"} (${input.job.workMode}, ${input.job.employmentType})`,
-    `Skor Kecocokan Awal: ${Math.round(input.match.overallScore)}/100`,
-    `Skill Terpenuhi: ${input.match.matchedSkills.join(", ") || "-"}`,
-    `Skill Belum Terpenuhi: ${input.match.missingSkills.join(", ") || "-"}`,
+    `Lokasi & Mode: ${safeCity} (${safeWorkMode}, ${safeEmploymentType})`,
+    `Skor Kecocokan Awal: ${safeScore}/100`,
+    `Skill Terpenuhi: ${safeMatchedSkills.join(", ") || "-"}`,
+    `Skill Belum Terpenuhi: ${safeMissingSkills.join(", ") || "-"}`,
     `Skill Wajib Lowongan: ${safeRequiredSkills.join(", ") || "-"}`,
     `Ringkasan: ${safeSummary || "-"}`,
   ].join("\n");

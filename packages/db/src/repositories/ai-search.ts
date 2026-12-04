@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import { checkDbHealth, getDb } from "../client";
 import { JOB_CARD_COLUMNS } from "../projections/index";
 import {
@@ -81,6 +81,7 @@ export interface AiUsageQuotaInput {
   actionType: AiActionType;
   limit: number;
   windowSeconds: number;
+  includeStatuses?: readonly AiUsageStatus[];
 }
 
 export interface RecordAiUsageLogInput {
@@ -109,6 +110,7 @@ export interface HybridSearchInput {
   queryEmbedding?: number[] | null;
   limit?: number;
   activeUnlockedCvId?: string | null;
+  activeCvUserId?: string | null;
   supportsIterativeScan?: boolean;
 }
 
@@ -224,6 +226,13 @@ function parseTimestampMs(value: Date | string | null | undefined): number | nul
   return null;
 }
 
+const VALID_AI_USAGE_STATUSES: Readonly<Record<AiUsageStatus, true>> = {
+  success: true,
+  fallback: true,
+  rate_limited: true,
+  error: true,
+};
+
 export async function getAiUsageQuotaStatus(input: AiUsageQuotaInput): Promise<AiQuotaStatus> {
   const normalizedUserId = input.userId.trim();
   if (
@@ -234,6 +243,25 @@ export async function getAiUsageQuotaStatus(input: AiUsageQuotaInput): Promise<A
     input.windowSeconds < 1
   ) {
     throw new Error("Invalid AI usage quota parameters");
+  }
+
+  let statusCondition: SQL;
+  if (input.includeStatuses === undefined) {
+    statusCondition = sql`${aiUsageLogs.status} = 'success'`;
+  } else {
+    const uniqueStatuses = Array.from(new Set(input.includeStatuses));
+    for (const status of uniqueStatuses) {
+      if (!Object.hasOwn(VALID_AI_USAGE_STATUSES, status)) {
+        throw new Error("Invalid AI usage quota parameters");
+      }
+    }
+    if (uniqueStatuses.length === 0) {
+      statusCondition = sql`false`;
+    } else if (uniqueStatuses.length === 1 && uniqueStatuses[0] === "success") {
+      statusCondition = sql`${aiUsageLogs.status} = 'success'`;
+    } else {
+      statusCondition = inArray(aiUsageLogs.status, uniqueStatuses);
+    }
   }
 
   const rows = await getDb()
@@ -247,7 +275,7 @@ export async function getAiUsageQuotaStatus(input: AiUsageQuotaInput): Promise<A
       and(
         eq(aiUsageLogs.userId, normalizedUserId),
         eq(aiUsageLogs.actionType, input.actionType),
-        sql`${aiUsageLogs.status} = 'success'`,
+        statusCondition,
         sql`COALESCE(${aiUsageLogs.metadataJson}->>'cacheHit', 'false') <> 'true'`,
         sql`${aiUsageLogs.createdAt} >= now() - make_interval(secs => ${input.windowSeconds})`,
       ),
@@ -1352,6 +1380,7 @@ async function runVectorSearchPass(
   termsCtx: SearchTermsContext,
   limit: number,
   unlockedCvId: string | null,
+  unlockedCvUserId: string | null,
   applyIterativeScan: boolean,
 ): Promise<{ items: HybridSearchItemDto[]; totalCandidates: number }> {
   const candidatePoolLimit = Math.max(limit * HNSW_CANDIDATE_MULTIPLIER, MIN_HNSW_CANDIDATES);
@@ -1381,6 +1410,10 @@ async function runVectorSearchPass(
   const outerOrderBySql = outerCityBoost.exactMatchOrderExpr
     ? sql`tr."relevanceScore" DESC, ${outerCityBoost.exactMatchOrderExpr} DESC, tr."isFeatured" DESC, tr."lastSeenAt" DESC, tr."id" DESC`
     : sql`tr."relevanceScore" DESC, tr."isFeatured" DESC, tr."lastSeenAt" DESC, tr."id" DESC`;
+
+  const cvUserJoinClauseSql = unlockedCvUserId
+    ? sql` AND cp.user_id = ${unlockedCvUserId}::uuid`
+    : sql``;
 
   const querySql = unlockedCvId
     ? sql`
@@ -1500,7 +1533,7 @@ async function runVectorSearchPass(
       END AS "cvParsedJson"
     FROM top_results tr
     LEFT JOIN public.cv_profiles cp
-      ON cp.id = ${unlockedCvId}::uuid
+      ON cp.id = ${unlockedCvId}::uuid${cvUserJoinClauseSql}
       AND cp.share_unlocked_at IS NOT NULL
     LEFT JOIN public.job_match_reviews jmr
       ON jmr.job_id = tr."id"
@@ -1769,6 +1802,7 @@ async function runDeterministicSearchPass(
   termsCtx: SearchTermsContext,
   limit: number,
   unlockedCvId: string | null,
+  unlockedCvUserId: string | null,
 ): Promise<{ items: HybridSearchItemDto[]; totalCandidates: number }> {
   const conditions = buildDeterministicWhereConditions(filters, termsCtx);
   const skillScoreSql = buildDeterministicSkillScoreSql(termsCtx.requestedSkills);
@@ -1798,6 +1832,12 @@ async function runDeterministicSearchPass(
     : [desc(relevanceScoreSql), desc(jobs.isFeatured), desc(jobs.lastSeenAt), desc(jobs.id)];
 
   if (unlockedCvId) {
+    const cvJoinConditions = [
+      eq(cvProfiles.id, unlockedCvId),
+      ...(unlockedCvUserId !== null ? [eq(cvProfiles.userId, unlockedCvUserId)] : []),
+      isNotNull(cvProfiles.shareUnlockedAt),
+    ];
+
     const rows = await getDb()
       .select({
         ...JOB_CARD_COLUMNS,
@@ -1824,10 +1864,7 @@ async function runDeterministicSearchPass(
         END`,
       })
       .from(jobs)
-      .leftJoin(
-        cvProfiles,
-        and(eq(cvProfiles.id, unlockedCvId), isNotNull(cvProfiles.shareUnlockedAt)),
-      )
+      .leftJoin(cvProfiles, and(...cvJoinConditions))
       .leftJoin(
         jobMatchReviews,
         and(eq(jobMatchReviews.jobId, jobs.id), eq(jobMatchReviews.cvProfileId, cvProfiles.id)),
@@ -1870,9 +1907,12 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
   const limit = clampSearchLimit(input.limit);
   const normalizedFilters = normalizeFilters(input.filters);
   const termsCtx = buildSearchTermsContext(input, normalizedFilters);
-  const unlockedCvId = isValidUuid(input.activeUnlockedCvId)
-    ? input.activeUnlockedCvId.trim()
-    : null;
+  const hasActiveCvUserScope = input.activeCvUserId !== undefined;
+  const unlockedCvUserId = isValidUuid(input.activeCvUserId) ? input.activeCvUserId.trim() : null;
+  const unlockedCvId =
+    isValidUuid(input.activeUnlockedCvId) && (!hasActiveCvUserScope || unlockedCvUserId !== null)
+      ? input.activeUnlockedCvId.trim()
+      : null;
 
   const vectorLiteral =
     input.queryEmbedding !== null && input.queryEmbedding !== undefined
@@ -1900,10 +1940,17 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
           termsCtx,
           limit,
           unlockedCvId,
+          unlockedCvUserId,
           applyIterativeScan,
         );
       }
-      return runDeterministicSearchPass(passFilters, termsCtx, limit, unlockedCvId);
+      return runDeterministicSearchPass(
+        passFilters,
+        termsCtx,
+        limit,
+        unlockedCvId,
+        unlockedCvUserId,
+      );
     };
 
     const initialPass = await runSinglePass(normalizedFilters);

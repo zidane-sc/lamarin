@@ -6,6 +6,14 @@ import { createServerSupabaseClient, hasSupabasePublicEnv } from "@/lib/supabase
 
 export const dynamic = "force-dynamic";
 
+function redirectNoStore(url: URL): NextResponse {
+  return NextResponse.redirect(url, {
+    headers: {
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
 export async function GET(request: NextRequest) {
   const appOrigin = getTrustedAppOrigin(request);
   if (!appOrigin) {
@@ -20,19 +28,19 @@ export async function GET(request: NextRequest) {
   const nextParam = searchParams.get("next");
 
   if (!code || !hasSupabasePublicEnv()) {
-    return NextResponse.redirect(new URL("/login?error=oauth_failed", appOrigin));
+    return redirectNoStore(new URL("/login?error=oauth_failed", appOrigin));
   }
 
   try {
     const supabase = await createServerSupabaseClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (error) {
-      return NextResponse.redirect(new URL("/login?error=oauth_failed", appOrigin));
+      return redirectNoStore(new URL("/login?error=oauth_failed", appOrigin));
     }
 
     const destination = safeRedirectPath(nextParam, "/cv");
-    return NextResponse.redirect(new URL(destination, appOrigin));
+    return redirectNoStore(new URL(destination, appOrigin));
   } catch {
-    return NextResponse.redirect(new URL("/login?error=oauth_failed", appOrigin));
+    return redirectNoStore(new URL("/login?error=oauth_failed", appOrigin));
   }
 }

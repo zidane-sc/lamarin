@@ -1,4 +1,8 @@
-import type { PortalHealthDto, PortalStatusSummaryDto, ScrapeRunStatus } from "@lamarin/db";
+import type {
+  PublicPortalHealthDto,
+  PublicPortalStatusSummaryDto,
+  ScrapeRunStatus,
+} from "@lamarin/db";
 import { Activity, AlertTriangle, ArrowRight, Clock, Database, RefreshCw } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -22,7 +26,7 @@ export const metadata: Metadata = {
     "Pantau kesehatan 6 portal lowongan kerja Indonesia, sebaran bidang karier aktif, dan riwayat sinkronisasi terbaru di LamarIn.",
 };
 
-const EMPTY_STATUS_SUMMARY: PortalStatusSummaryDto = {
+const EMPTY_STATUS_SUMMARY: PublicPortalStatusSummaryDto = {
   totalActiveJobs: 0,
   totalVectorReadyJobs: 0,
   lastGlobalSyncAt: null,
@@ -59,7 +63,7 @@ function getRunStatusMeta(status: ScrapeRunStatus): StatusBadgeMeta {
   }
 }
 
-function getPortalBadgeMeta(portal: PortalHealthDto): StatusBadgeMeta {
+function getPortalBadgeMeta(portal: PublicPortalHealthDto): StatusBadgeMeta {
   if (!portal.latestRun) {
     if (portal.activeJobsCount > 0) {
       return { label: "Aktif", variant: "match" };
@@ -69,7 +73,7 @@ function getPortalBadgeMeta(portal: PortalHealthDto): StatusBadgeMeta {
   return getRunStatusMeta(portal.latestRun.status);
 }
 
-function buildHumanPortalNote(portal: PortalHealthDto, nowMs: number): string {
+function buildHumanPortalNote(portal: PublicPortalHealthDto, nowMs: number): string {
   const latestRun = portal.latestRun;
   if (!latestRun) {
     return portal.activeJobsCount > 0

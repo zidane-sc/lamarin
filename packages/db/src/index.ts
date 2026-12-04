@@ -37,6 +37,7 @@ export {
   JOB_CARD_COLUMNS,
   JOB_DETAIL_COLUMNS,
   PROFILE_AUTH_COLUMNS,
+  PUBLIC_SCRAPE_RUN_COLUMNS,
   SCRAPE_RUN_SUMMARY_COLUMNS,
   TRACKER_BOARD_COLUMNS,
 } from "./projections/index";
@@ -179,9 +180,14 @@ export {
   CANONICAL_PORTALS,
   type ClusterDistributionDto,
   getPortalStatusSummary,
+  getPublicPortalStatusSummary,
   type PortalHealthDto,
   type PortalStatusSummaryDto,
+  type PublicPortalHealthDto,
+  type PublicPortalStatusSummaryDto,
+  type PublicScrapeRunSummaryDto,
   type ScrapeRunSummaryDto,
+  sanitizePortalStatusForPublic,
 } from "./repositories/status";
 export {
   type CoverLetterDto,

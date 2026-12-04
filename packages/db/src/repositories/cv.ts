@@ -556,8 +556,7 @@ export async function listUserCvStoragePaths(userId: string): Promise<string[]> 
     })
     .from(cvProfiles)
     .where(and(eq(cvProfiles.userId, userId.trim()), isNotNull(cvProfiles.storagePath)))
-    .orderBy(desc(cvProfiles.createdAt))
-    .limit(100);
+    .orderBy(desc(cvProfiles.createdAt));
 
   return toStringArray(rows.map((row) => row.storagePath));
 }

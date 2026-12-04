@@ -19,8 +19,16 @@ import {
 } from "@/lib/admin/types";
 import { requireAdmin } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
+import {
+  type CheckRateLimitResult,
+  checkRateLimit,
+  rateLimitExceededResponse,
+} from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
+
+const ADMIN_SCRAPER_GET_RATE_LIMIT = 60 as const;
+const ADMIN_SCRAPER_GET_WINDOW_SECONDS = 60 as const;
 
 const scraperQuerySchema = z
   .object({
@@ -54,6 +62,33 @@ export async function GET(req: Request) {
   const auth = await timing.measure("auth", () => requireAdmin(requestId));
   if (!auth.ok) {
     return auth.response;
+  }
+
+  let rl: CheckRateLimitResult;
+  try {
+    rl = await timing.measure("ratelimit", () =>
+      checkRateLimit({
+        bucketKey: `api:admin:scraper:get:${auth.user.userId}`,
+        limit: ADMIN_SCRAPER_GET_RATE_LIMIT,
+        windowSeconds: ADMIN_SCRAPER_GET_WINDOW_SECONDS,
+      }),
+    );
+  } catch {
+    return apiError({
+      code: "INTERNAL_ERROR",
+      status: 503,
+      message: "Layanan pembatas permintaan admin sementara tidak tersedia.",
+      requestId,
+      timing,
+    });
+  }
+
+  if (!rl.allowed) {
+    return rateLimitExceededResponse(
+      rl,
+      "Terlalu banyak permintaan dasbor admin. Silakan tunggu sebentar.",
+      requestId,
+    );
   }
 
   let searchParams: URLSearchParams;
@@ -145,6 +180,7 @@ export async function GET(req: Request) {
         requestId,
         timing,
         headers: {
+          ...rl.headers,
           "Cache-Control": "private, no-store",
         },
       },

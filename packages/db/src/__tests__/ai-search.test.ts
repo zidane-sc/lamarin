@@ -475,6 +475,70 @@ describe("ai-search repository", () => {
       });
     });
 
+    it("supports optional includeStatuses filter while keeping default behavior unchanged", async () => {
+      const serverNow = new Date("2026-12-03T01:00:00.000Z");
+      const oldest = new Date("2026-12-03T00:40:00.000Z");
+      mockState.selectQueue.push([
+        {
+          count: 4,
+          oldestInWindow: oldest,
+          serverNow,
+        },
+      ]);
+
+      const billableStatus = await getAiUsageQuotaStatus({
+        userId: "550e8400-e29b-41d4-a716-446655440000",
+        actionType: "nl_search",
+        limit: 30,
+        windowSeconds: 3600,
+        includeStatuses: ["success", "fallback"],
+      });
+
+      expect(billableStatus).toEqual({
+        used: 4,
+        limit: 30,
+        remaining: 26,
+        resetAt: "2026-12-03T01:40:00.000Z",
+      });
+
+      const whereExpr = mockState.selectCalls[0]?.whereExpr;
+      expect(whereExpr).toBeDefined();
+      if (whereExpr) {
+        const compiled = dialect.sqlToQuery(whereExpr);
+        expect(compiled.sql).toContain("status");
+        expect(compiled.params).toContain("success");
+        expect(compiled.params).toContain("fallback");
+      }
+
+      mockState.selectQueue.push([
+        {
+          count: 0,
+          oldestInWindow: null,
+          serverNow,
+        },
+      ]);
+      const emptyStatus = await getAiUsageQuotaStatus({
+        userId: "550e8400-e29b-41d4-a716-446655440000",
+        actionType: "nl_search",
+        limit: 30,
+        windowSeconds: 3600,
+        includeStatuses: [],
+      });
+      expect(emptyStatus.used).toBe(0);
+      const emptyWhere = mockState.selectCalls[1]?.whereExpr;
+      expect(emptyWhere ? dialect.sqlToQuery(emptyWhere).sql : "").toContain("false");
+
+      await expect(
+        getAiUsageQuotaStatus({
+          userId: "550e8400-e29b-41d4-a716-446655440000",
+          actionType: "nl_search",
+          limit: 30,
+          windowSeconds: 3600,
+          includeStatuses: ["bogus" as never],
+        }),
+      ).rejects.toThrow("Invalid AI usage quota parameters");
+    });
+
     it("records usage logs cleanly via insert", async () => {
       await recordAiUsageLog({
         userId: "550e8400-e29b-41d4-a716-446655440000",
@@ -750,6 +814,113 @@ describe("ai-search repository", () => {
         "j.city IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi')",
       );
       expect(jabodetabekSql).toContain("j.location_raw ILIKE");
+    });
+
+    it("enforces activeCvUserId ownership in vector and deterministic CV joins and skips join when invalid or null", async () => {
+      const vec = makeUnitVector();
+      const cvId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      const userId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+      // 1. Vector path with valid activeCvUserId -> includes cp.user_id = $param::uuid
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+          makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+        ],
+      ];
+
+      await hybridSearchJobs({
+        query: "backend",
+        normalizedQuery: "backend",
+        filters: {},
+        queryEmbedding: vec,
+        activeUnlockedCvId: cvId,
+        activeCvUserId: userId,
+        supportsIterativeScan: true,
+      });
+
+      const scopedVectorSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const scopedVectorParams = mockState.txExecutedQueries[3]?.params ?? [];
+      expect(scopedVectorSql).toContain("cp.user_id =");
+      expect(scopedVectorSql).toContain("cp.share_unlocked_at IS NOT NULL");
+      expect(scopedVectorParams).toContain(cvId);
+      expect(scopedVectorParams).toContain(userId);
+
+      // 2. Vector path with invalid activeCvUserId -> skips CV join completely
+      mockState.txExecutedQueries = [];
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+          makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+          makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+        ],
+      ];
+
+      await hybridSearchJobs({
+        query: "backend",
+        normalizedQuery: "backend",
+        filters: {},
+        queryEmbedding: vec,
+        activeUnlockedCvId: cvId,
+        activeCvUserId: "not-a-uuid",
+        supportsIterativeScan: true,
+      });
+
+      const unscopedVectorSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      expect(unscopedVectorSql).not.toContain("cv_profiles");
+      expect(unscopedVectorSql).not.toContain("job_match_reviews");
+
+      // 3. Deterministic path with valid activeCvUserId -> includes cv_profiles.user_id in join
+      mockState.selectCalls = [];
+      mockState.selectQueue.push([
+        makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+        makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+        makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+      ]);
+
+      await hybridSearchJobs({
+        query: "backend",
+        normalizedQuery: "backend",
+        filters: {},
+        queryEmbedding: null,
+        activeUnlockedCvId: cvId,
+        activeCvUserId: userId,
+      });
+
+      const detCall = mockState.selectCalls[0];
+      expect(detCall?.leftJoins).toHaveLength(2);
+      const detCvJoin = detCall?.leftJoins[0]?.on
+        ? dialect.sqlToQuery(detCall.leftJoins[0].on)
+        : null;
+      expect(detCvJoin?.sql).toContain("user_id");
+      expect(detCvJoin?.sql).toContain("share_unlocked_at");
+      expect(detCvJoin?.params).toEqual([cvId, userId]);
+
+      // 4. Deterministic path with null activeCvUserId -> skips CV join completely
+      mockState.selectCalls = [];
+      mockState.selectQueue.push([
+        makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
+        makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
+        makeRawJobRow({ id: "33333333-3333-4333-8333-333333333333", totalCandidates: 3 }),
+      ]);
+
+      await hybridSearchJobs({
+        query: "backend",
+        normalizedQuery: "backend",
+        filters: {},
+        queryEmbedding: null,
+        activeUnlockedCvId: cvId,
+        activeCvUserId: null,
+      });
+
+      expect(mockState.selectCalls[0]?.leftJoins).toHaveLength(0);
     });
   });
 

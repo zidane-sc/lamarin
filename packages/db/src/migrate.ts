@@ -51,6 +51,25 @@ export async function runMigrations(options: MigrationOptions = {}): Promise<Mig
       )
     `;
 
+    await sql.unsafe(`
+      ALTER TABLE public._lamarin_migrations ENABLE ROW LEVEL SECURITY;
+      REVOKE ALL ON public._lamarin_migrations FROM PUBLIC;
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+          REVOKE ALL ON public._lamarin_migrations FROM anon;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+          REVOKE ALL ON public._lamarin_migrations FROM authenticated;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+          GRANT ALL ON public._lamarin_migrations TO service_role;
+        END IF;
+      END $$;
+    `);
+
     const existingRows = await sql<{ filename: string; checksum: string }[]>`
       SELECT filename, checksum
       FROM public._lamarin_migrations

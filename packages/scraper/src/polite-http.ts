@@ -1,7 +1,12 @@
 import { lookup as dnsLookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
+import https from "node:https";
+import { isIP, type LookupFunction } from "node:net";
+import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import type { DnsLookupFn, Logger, PortalKey } from "./types";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+import { trimTrailingChar } from "./adapters/shared";
+import type { DnsAddressRecord, DnsLookupFn, Logger, PortalKey } from "./types";
 
 export const SCRAPER_USER_AGENT = "LamarInBot/1.0 (+https://lamarin.id; student-career-aggregator)";
 
@@ -283,7 +288,7 @@ function isDisallowedHostnameBase(rawHostname: string): boolean {
     return true;
   }
 
-  const normalized = lower.replace(/\.+$/, "");
+  const normalized = trimTrailingChar(lower, ".");
   if (!normalized?.includes(".")) {
     return true;
   }
@@ -310,9 +315,9 @@ function isDisallowedHostnameBase(rawHostname: string): boolean {
 }
 
 function isHostnameInAllowlist(hostname: string, allowedHosts: readonly string[]): boolean {
-  const normalizedHost = hostname.toLowerCase().replace(/\.+$/, "");
+  const normalizedHost = trimTrailingChar(hostname.toLowerCase(), ".");
   for (const rawAllowed of allowedHosts) {
-    const allowed = rawAllowed.trim().toLowerCase().replace(/\.+$/, "");
+    const allowed = trimTrailingChar(rawAllowed.trim().toLowerCase(), ".");
     if (!allowed) {
       continue;
     }
@@ -363,7 +368,7 @@ export function validateScraperUrl(rawUrl: string, allowedHosts: readonly string
     throw new SsrfBlockedError(`Non-standard HTTPS port is not permitted: ${parsed.port}`);
   }
 
-  const normalizedHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const normalizedHost = trimTrailingChar(parsed.hostname.toLowerCase(), ".");
   if (isDisallowedHostnameBase(normalizedHost)) {
     throw new SsrfBlockedError(`Disallowed private, local, or IP hostname: ${normalizedHost}`);
   }
@@ -380,11 +385,11 @@ const defaultDnsLookup: DnsLookupFn = async (hostname, options) => {
   return results.map((entry) => ({ address: entry.address, family: entry.family }));
 };
 
-export async function assertPublicHostname(
+export async function resolvePublicHostnameRecords(
   hostname: string,
   lookupFn: DnsLookupFn = defaultDnsLookup,
-): Promise<void> {
-  const normalizedHost = hostname.trim().toLowerCase().replace(/\.+$/, "");
+): Promise<DnsAddressRecord[]> {
+  const normalizedHost = trimTrailingChar(hostname.trim().toLowerCase(), ".");
   if (isDisallowedHostnameBase(normalizedHost)) {
     throw new SsrfBlockedError(`Disallowed hostname before DNS lookup: ${normalizedHost}`);
   }
@@ -394,13 +399,104 @@ export async function assertPublicHostname(
     throw new SsrfBlockedError(`DNS lookup returned no addresses for ${normalizedHost}`);
   }
 
+  const validated: DnsAddressRecord[] = [];
   for (const record of records) {
     if (!record.address || isPrivateOrReservedIp(record.address)) {
       throw new SsrfBlockedError(
         `DNS resolved ${normalizedHost} to blocked IP address: ${record.address}`,
       );
     }
+    validated.push({ address: record.address, family: record.family });
   }
+
+  return validated;
+}
+
+export async function assertPublicHostname(
+  hostname: string,
+  lookupFn: DnsLookupFn = defaultDnsLookup,
+): Promise<void> {
+  await resolvePublicHostnameRecords(hostname, lookupFn);
+}
+
+export function createPinnedLookup(records: readonly DnsAddressRecord[]): LookupFunction {
+  if (records.length === 0) {
+    throw new SsrfBlockedError("Cannot create pinned DNS lookup without validated addresses");
+  }
+
+  return (_hostname, lookupOptions, callback) => {
+    const requestedFamily =
+      lookupOptions.family === 4 || lookupOptions.family === "IPv4"
+        ? 4
+        : lookupOptions.family === 6 || lookupOptions.family === "IPv6"
+          ? 6
+          : undefined;
+
+    const candidates =
+      requestedFamily !== undefined
+        ? records.filter((record) => record.family === requestedFamily)
+        : records;
+
+    if (candidates.length === 0) {
+      const err = new SsrfBlockedError(
+        `No validated public IPv${requestedFamily} address available for pinned lookup`,
+      ) as NodeJS.ErrnoException;
+      err.code = "ENOTFOUND";
+      callback(err, "");
+      return;
+    }
+
+    if (lookupOptions.all) {
+      callback(
+        null,
+        candidates.map((record) => ({
+          address: record.address,
+          family: record.family,
+        })),
+      );
+      return;
+    }
+
+    const first = candidates[0];
+    if (!first) {
+      const err = new SsrfBlockedError(
+        "No validated public IP address available",
+      ) as NodeJS.ErrnoException;
+      err.code = "ENOTFOUND";
+      callback(err, "");
+      return;
+    }
+    callback(null, first.address, first.family);
+  };
+}
+
+export function redactScraperErrorMessage(err: unknown): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === "string"
+        ? err
+        : err === null || err === undefined
+          ? "Unknown error"
+          : String(err);
+
+  return raw
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[redacted-db-url]")
+    .replace(/\bBearer\s+[^\s"']+/gi, "Bearer [redacted]")
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, "[redacted-api-key]")
+    .replace(/([?&]|\b)(key=)[^&\s"']+/gi, "$1$2[redacted]")
+    .replace(
+      /x-goog-api-key(?:\s*[:=]\s*["']?[^\s"',}]+["']?|[^\s]*)/gi,
+      "x-goog-api-key=[redacted]",
+    )
+    .replace(
+      /\b(apikey|authorization)\s*[:=]\s*["']?(?:Bearer\s+)?[^\s"',}]+["']?/gi,
+      "$1=[redacted]",
+    )
+    .replace(
+      /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+      "[redacted-jwt]",
+    );
 }
 
 export interface PoliteFetchOptions {
@@ -442,8 +538,8 @@ async function sleep(ms: number): Promise<void> {
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 const NULL_BODY_STATUS_CODES = new Set([101, 204, 205, 304]);
 
-function checkDeclaredContentLength(response: Response, maxResponseBytes: number): number | null {
-  const raw = response.headers.get("content-length");
+function checkDeclaredContentLength(headers: Headers, maxResponseBytes: number): number | null {
+  const raw = headers.get("content-length");
   if (!raw) {
     return null;
   }
@@ -459,12 +555,140 @@ function checkDeclaredContentLength(response: Response, maxResponseBytes: number
   return null;
 }
 
+function toWebHeaders(rawHeaders: IncomingHttpHeaders): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        headers.append(key, item);
+      }
+    } else {
+      headers.set(key, value);
+    }
+  }
+  return headers;
+}
+
+async function pinnedHttpsFetch(
+  url: URL,
+  validatedRecords: readonly DnsAddressRecord[],
+  opts: {
+    method: "GET" | "HEAD";
+    headers: Record<string, string>;
+    timeoutMs: number;
+    maxResponseBytes: number;
+  },
+): Promise<Response> {
+  const pinnedLookup = createPinnedLookup(validatedRecords);
+  const signal = AbortSignal.timeout(opts.timeoutMs);
+  const normalizedRequestHeaders = new Headers({
+    "Accept-Encoding": "gzip, deflate, br",
+  });
+  for (const [key, value] of Object.entries(opts.headers)) {
+    normalizedRequestHeaders.set(key, value);
+  }
+
+  return new Promise<Response>((resolve, reject) => {
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+
+    const req = https.request(
+      {
+        protocol: "https:",
+        hostname: url.hostname,
+        port: url.port ? Number(url.port) : 443,
+        path: `${url.pathname}${url.search}`,
+        method: opts.method,
+        headers: Object.fromEntries(normalizedRequestHeaders.entries()),
+        agent: false,
+        servername: url.hostname,
+        lookup: pinnedLookup,
+        signal,
+      },
+      (res: IncomingMessage) => {
+        const status = res.statusCode ?? 500;
+        const statusText = res.statusMessage ?? "";
+        const responseHeaders = toWebHeaders(res.headers);
+
+        if (
+          opts.method === "HEAD" ||
+          NULL_BODY_STATUS_CODES.has(status) ||
+          REDIRECT_STATUS_CODES.has(status)
+        ) {
+          res.destroy();
+          settled = true;
+          resolve(new Response(null, { status, statusText, headers: responseHeaders }));
+          return;
+        }
+
+        const declaredTooLarge = checkDeclaredContentLength(responseHeaders, opts.maxResponseBytes);
+        if (declaredTooLarge !== null) {
+          res.destroy();
+          fail(
+            new ResponseTooLargeError(
+              `Response Content-Length (${declaredTooLarge} bytes) exceeds maxResponseBytes (${opts.maxResponseBytes} bytes)`,
+            ),
+          );
+          return;
+        }
+
+        const contentEncoding = (responseHeaders.get("content-encoding") ?? "")
+          .trim()
+          .toLowerCase();
+        const decompressor =
+          contentEncoding === "gzip" || contentEncoding === "x-gzip"
+            ? createGunzip()
+            : contentEncoding === "deflate"
+              ? createInflate()
+              : contentEncoding === "br"
+                ? createBrotliDecompress()
+                : null;
+
+        let bodyStream: ReadableStream<Uint8Array>;
+        if (decompressor) {
+          res.on("error", (err) => decompressor.destroy(err));
+          decompressor.on("close", () => {
+            if (!res.destroyed) {
+              res.destroy();
+            }
+          });
+          responseHeaders.delete("content-encoding");
+          responseHeaders.delete("content-length");
+          bodyStream = Readable.toWeb(res.pipe(decompressor)) as ReadableStream<Uint8Array>;
+        } else {
+          bodyStream = Readable.toWeb(res) as ReadableStream<Uint8Array>;
+        }
+
+        settled = true;
+        resolve(
+          new Response(bodyStream, {
+            status,
+            statusText,
+            headers: responseHeaders,
+          }),
+        );
+      },
+    );
+
+    req.on("error", fail);
+    req.end();
+  });
+}
+
 async function readCappedResponse(
   response: Response,
   maxResponseBytes: number,
   method: "GET" | "HEAD",
 ): Promise<Response> {
-  const declaredTooLarge = checkDeclaredContentLength(response, maxResponseBytes);
+  const declaredTooLarge = checkDeclaredContentLength(response.headers, maxResponseBytes);
   if (declaredTooLarge !== null) {
     await response.body?.cancel().catch(() => undefined);
     throw new ResponseTooLargeError(
@@ -541,7 +765,6 @@ export async function politeFetch(rawUrl: string, options: PoliteFetchOptions): 
       ? Math.floor(rawMaxBytes)
       : DEFAULT_MAX_RESPONSE_BYTES;
   const method = options.method ?? "GET";
-  const fetchFn = options.fetchImpl ?? fetch;
   const lookupFn = options.dnsLookup ?? defaultDnsLookup;
 
   const delayMs = resolveDelayMs(options.delayMs);
@@ -552,19 +775,28 @@ export async function politeFetch(rawUrl: string, options: PoliteFetchOptions): 
   let currentUrl = rawUrl;
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const validatedUrl = validateScraperUrl(currentUrl, options.allowedHosts);
-    await assertPublicHostname(validatedUrl.hostname, lookupFn);
+    const validatedRecords = await resolvePublicHostnameRecords(validatedUrl.hostname, lookupFn);
 
-    const response = await fetchFn(validatedUrl.toString(), {
-      method,
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: {
-        "User-Agent": SCRAPER_USER_AGENT,
-        Accept: "application/json, text/html;q=0.9, */*;q=0.8",
-        "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
-        ...options.headers,
-      },
-    });
+    const requestHeaders: Record<string, string> = {
+      "User-Agent": SCRAPER_USER_AGENT,
+      Accept: "application/json, text/html;q=0.9, */*;q=0.8",
+      "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
+      ...options.headers,
+    };
+
+    const response = options.fetchImpl
+      ? await options.fetchImpl(validatedUrl.toString(), {
+          method,
+          redirect: "manual",
+          signal: AbortSignal.timeout(timeoutMs),
+          headers: requestHeaders,
+        })
+      : await pinnedHttpsFetch(validatedUrl, validatedRecords, {
+          method,
+          headers: requestHeaders,
+          timeoutMs,
+          maxResponseBytes,
+        });
 
     if (REDIRECT_STATUS_CODES.has(response.status)) {
       await response.body?.cancel().catch(() => undefined);
@@ -624,7 +856,7 @@ function sanitizeHttpsPublicUrl(rawUrl: string | null | undefined): string | nul
     if (parsed.port !== "" && parsed.port !== "443") {
       return null;
     }
-    const normalizedHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+    const normalizedHost = trimTrailingChar(parsed.hostname.toLowerCase(), ".");
     if (isDisallowedHostnameBase(normalizedHost)) {
       return null;
     }

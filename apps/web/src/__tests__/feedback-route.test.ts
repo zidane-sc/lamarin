@@ -210,6 +210,7 @@ describe("POST /api/feedback", () => {
     };
 
     expect(res.status).toBe(201);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(json.data.id).toBe("7a7b3d86-2f5a-4d7c-9981-63480b9a9999");
     expect(json.data.createdAt).toBe("2026-12-03T12:00:00.000Z");
     expect(res.headers.get("X-RateLimit-Limit")).toBe("5");

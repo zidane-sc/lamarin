@@ -57,6 +57,7 @@ export async function GET(req: Request) {
         cursor: parsedQuery.cursor,
         limit: parsedQuery.limit,
         activeCvId,
+        activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
       }),
     );
 

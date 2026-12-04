@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PORTAL_HOST_ALLOWLIST, politeFetch } from "../polite-http";
+import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
   AdapterFetchResult,
@@ -312,7 +312,8 @@ export const deallsAdapter: JobScraperAdapter = {
         ...(jobs.length === 0 ? { errorSummary: "No valid Dealls job items extracted" } : {}),
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown Dealls error";
+      const message =
+        error instanceof Error ? redactScraperErrorMessage(error) : "Unknown Dealls error";
       options.logger?.error("Dealls adapter failed", { error: message });
       return {
         jobs: [],

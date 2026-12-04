@@ -13,6 +13,7 @@ import {
   type ExistingJobState,
   type PipelineStore,
   type ReembedJobRow,
+  redactScraperErrorMessage,
   reembedJobs,
   runHousekeeping,
   runScraperPipeline,
@@ -897,5 +898,104 @@ describe("scraper pipeline & deduplication", () => {
         secret,
       ),
     ).toBe(true);
+  });
+
+  it("triggerRevalidation uses redirect: manual and rejects private/non-loopback HTTPS IPs", async () => {
+    const secret = "test-webhook-secret-64-chars-example";
+    const capturedInits: Array<RequestInit | undefined> = [];
+    const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+      capturedInits.push(init);
+      return new Response(null, {
+        status: 307,
+        headers: { location: "https://attacker.example.com/steal" },
+      });
+    });
+
+    const redirectResult = await triggerRevalidation({
+      url: "https://lamarin.id/api/internal/revalidate",
+      secret,
+      fetchImpl: fetchMock,
+      logger: NOOP_LOGGER,
+    });
+    expect(redirectResult).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(capturedInits[0]?.redirect).toBe("manual");
+
+    const blockedUrls = [
+      "https://10.0.0.1/api/internal/revalidate",
+      "https://172.16.0.1/api/internal/revalidate",
+      "https://192.168.1.1/api/internal/revalidate",
+      "https://169.254.169.254/latest/meta-data",
+      "https://100.64.0.1/api/internal/revalidate",
+      "https://[fd00::1]/api/internal/revalidate",
+      "https://internal.local/api/internal/revalidate",
+      "http://lamarin.id/api/internal/revalidate",
+      "https://user:pass@lamarin.id/api/internal/revalidate",
+    ];
+
+    for (const blockedUrl of blockedUrls) {
+      const ok = await triggerRevalidation({
+        url: blockedUrl,
+        secret,
+        fetchImpl: fetchMock,
+        logger: NOOP_LOGGER,
+      });
+      expect(ok, `Expected ${blockedUrl} to be blocked`).toBe(false);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("redactScraperErrorMessage strips Postgres URLs, Gemini keys, Bearer tokens, and key query params", () => {
+    const dirty =
+      "Failed postgres://admin:superSecretPass@db.internal:5432/prod?sslmode=require " +
+      "with Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig and ?key=AIzaSyDummySecretKey1234567890&foo=1 " +
+      "plus x-goog-api-key: AIzaSyHeaderSecretValue12345678";
+
+    const clean = redactScraperErrorMessage(new Error(dirty));
+    expect(clean).not.toContain("superSecretPass");
+    expect(clean).not.toContain("postgres://");
+    expect(clean).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+    expect(clean).not.toContain("AIzaSyDummySecretKey1234567890");
+    expect(clean).not.toContain("AIzaSyHeaderSecretValue12345678");
+    expect(clean).toContain("[redacted-db-url]");
+    expect(clean).toContain("Bearer [redacted]");
+    expect(clean).toContain("?key=[redacted]&foo=1");
+    expect(clean).toContain("x-goog-api-key=[redacted]");
+  });
+
+  it("redacts secrets from adapter and embedding errors before persisting or logging", async () => {
+    const store = createMockStore();
+    const loggerErrors: unknown[] = [];
+    const testLogger = {
+      info: () => undefined,
+      warn: () => undefined,
+      error: (msg: string, meta?: Record<string, unknown>) => loggerErrors.push({ msg, meta }),
+    };
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["glints"],
+        limit: 5,
+        skipEmbedding: true,
+        logger: testLogger,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        adapters: {
+          glints: makeAdapter("glints", async () => {
+            throw new Error(
+              "DB connect postgresql://user:topsecret@host:5432/db failed for ?key=AIzaSyFakeKey9999999999999999",
+            );
+          }),
+        },
+      },
+    );
+
+    const serialized = JSON.stringify(summary);
+    expect(serialized).not.toContain("topsecret");
+    expect(serialized).not.toContain("AIzaSyFakeKey9999999999999999");
+    expect(summary.portals[0]?.errorSummary).toContain("[redacted-db-url]");
+    expect(summary.portals[0]?.errorSummary).toContain("?key=[redacted]");
   });
 });

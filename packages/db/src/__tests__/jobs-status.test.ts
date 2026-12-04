@@ -7,7 +7,11 @@ import {
   InvalidCursorError,
   jobsKeysetCursorSchema,
 } from "../pagination/cursor";
-import { JOB_CARD_COLUMNS, JOB_DETAIL_COLUMNS } from "../projections/index";
+import {
+  JOB_CARD_COLUMNS,
+  JOB_DETAIL_COLUMNS,
+  PUBLIC_SCRAPE_RUN_COLUMNS,
+} from "../projections/index";
 
 interface CapturedSelectCall {
   projectionKeys: string[];
@@ -109,7 +113,13 @@ import {
   isValidUuid,
   listActiveJobs,
 } from "../repositories/jobs";
-import { CANONICAL_PORTALS, getPortalStatusSummary } from "../repositories/status";
+import {
+  CANONICAL_PORTALS,
+  getPortalStatusSummary,
+  getPublicPortalStatusSummary,
+  type PortalStatusSummaryDto,
+  sanitizePortalStatusForPublic,
+} from "../repositories/status";
 
 const dialect = new PgDialect();
 
@@ -287,16 +297,34 @@ describe("jobs & status repositories", () => {
     }
   });
 
-  it("enforces shareUnlockedAt IS NOT NULL on cv_profiles join in listActiveJobs", async () => {
+  it("enforces shareUnlockedAt IS NOT NULL and optional activeCvUserId ownership on cv_profiles join in listActiveJobs", async () => {
     const cvId = "44444444-4444-4444-8444-444444444444";
-    await listActiveJobs({ activeCvId: cvId, sort: "match_desc" });
+    const userId = "55555555-5555-4555-8555-555555555555";
+    await listActiveJobs({ activeCvId: cvId, activeCvUserId: userId, sort: "match_desc" });
 
     const call = mockState.selectCalls[0];
     expect(call?.leftJoins).toHaveLength(2);
     const cvJoinSql = call?.leftJoins[0]?.on ? dialect.sqlToQuery(call.leftJoins[0].on) : null;
     expect(cvJoinSql?.sql).toContain("share_unlocked_at");
+    expect(cvJoinSql?.sql).toContain("user_id");
     expect(cvJoinSql?.sql.toLowerCase()).toContain("is not null");
-    expect(cvJoinSql?.params).toContain(cvId);
+    expect(cvJoinSql?.params).toEqual([cvId, userId]);
+
+    mockState.selectCalls = [];
+    await listActiveJobs({
+      activeCvId: cvId,
+      activeCvUserId: "invalid-user-id",
+      sort: "match_desc",
+    });
+    expect(mockState.selectCalls[0]?.leftJoins).toHaveLength(0);
+
+    mockState.selectCalls = [];
+    await listActiveJobs({
+      activeCvId: cvId,
+      activeCvUserId: null,
+      sort: "match_desc",
+    });
+    expect(mockState.selectCalls[0]?.leftJoins).toHaveLength(0);
   });
 
   it("rejects mismatched cursor sort mode and falls back match_desc to featured_recent without activeCvId", async () => {
@@ -504,5 +532,200 @@ describe("jobs & status repositories", () => {
     expect(techinasia?.activeJobsCount).toBe(0);
     expect(techinasia?.latestRun).toBeNull();
     expect(summary.clusters.find((c) => c.cluster === "software-it")?.count).toBe(25);
+  });
+
+  it("getPublicPortalStatusSummary omits internal columns and projects boolean hasError", async () => {
+    mockState.pgResponses = [
+      [
+        {
+          totalActiveJobs: 30,
+          totalVectorReadyJobs: 28,
+          lastGlobalSyncAt: new Date("2026-12-03T02:00:00.000Z"),
+          portalsJson: [
+            {
+              sourcePortal: "glints",
+              activeJobsCount: 20,
+              lastJobSeenAt: "2026-12-03T01:55:00.000Z",
+              runId: "33333333-3333-4333-8333-333333333333",
+              runStatus: "partial",
+              triggeredBy: "manual",
+              jobsFound: 22,
+              jobsInserted: 10,
+              jobsUpdated: 10,
+              jobsArchived: 1,
+              vectorIndexedCount: 19,
+              hasError: true,
+              startedAt: "2026-12-03T01:50:00.000Z",
+              finishedAt: "2026-12-03T02:00:00.000Z",
+            },
+            {
+              sourcePortal: "remotive",
+              activeJobsCount: 10,
+              lastJobSeenAt: "2026-12-03T01:40:00.000Z",
+              runId: "44444444-4444-4444-8444-444444444444",
+              runStatus: "success",
+              triggeredBy: "cron",
+              jobsFound: 10,
+              jobsInserted: 5,
+              jobsUpdated: 5,
+              jobsArchived: 0,
+              vectorIndexedCount: 9,
+              hasError: false,
+              startedAt: "2026-12-03T01:35:00.000Z",
+              finishedAt: "2026-12-03T01:40:00.000Z",
+            },
+          ],
+          clustersJson: [{ cluster: "software-it", count: 30 }],
+        },
+      ],
+    ];
+
+    const startedAt = new Date("2026-12-03T01:50:00.000Z");
+    const finishedAt = new Date("2026-12-03T02:00:00.000Z");
+    mockState.selectRows = [
+      {
+        id: "33333333-3333-4333-8333-333333333333",
+        triggeredBy: "manual",
+        sourcePortal: "glints",
+        status: "partial",
+        jobsFound: 22,
+        jobsInserted: 10,
+        jobsUpdated: 10,
+        jobsArchived: 1,
+        vectorIndexedCount: 19,
+        hasError: true,
+        startedAt,
+        finishedAt,
+      },
+      {
+        id: "44444444-4444-4444-8444-444444444444",
+        triggeredBy: "cron",
+        sourcePortal: "remotive",
+        status: "success",
+        jobsFound: 10,
+        jobsInserted: 5,
+        jobsUpdated: 5,
+        jobsArchived: 0,
+        vectorIndexedCount: 9,
+        hasError: false,
+        startedAt,
+        finishedAt,
+      },
+    ];
+
+    const publicSummary = await getPublicPortalStatusSummary();
+
+    const pgSql = mockState.pgQueries[0]?.sql ?? "";
+    expect(pgSql).toContain("has_error");
+    expect(pgSql).not.toContain("triggered_by_user_id");
+    expect(pgSql).not.toContain("github_run_id");
+    expect(pgSql).not.toContain("logs_json");
+    expect(pgSql).not.toContain("'errorSummary'");
+
+    const recentProjection = mockState.selectCalls[0]?.projectionKeys ?? [];
+    expect(recentProjection).toEqual([...Object.keys(PUBLIC_SCRAPE_RUN_COLUMNS), "hasError"]);
+    expect(recentProjection).not.toContain("triggeredByUserId");
+    expect(recentProjection).not.toContain("githubRunId");
+    expect(recentProjection).not.toContain("errorSummary");
+    expect(recentProjection).not.toContain("logsJson");
+
+    const glints = publicSummary.portals.find((p) => p.portal === "glints");
+    const remotive = publicSummary.portals.find((p) => p.portal === "remotive");
+    expect(glints?.latestRun?.hasError).toBe(true);
+    expect(remotive?.latestRun?.hasError).toBe(false);
+    expect("errorSummary" in (glints?.latestRun ?? {})).toBe(false);
+
+    expect(publicSummary.recentRuns).toHaveLength(2);
+    expect(publicSummary.recentRuns[0]?.hasError).toBe(true);
+    expect(publicSummary.recentRuns[1]?.hasError).toBe(false);
+    for (const run of publicSummary.recentRuns) {
+      expect("triggeredByUserId" in run).toBe(false);
+      expect("githubRunId" in run).toBe(false);
+      expect("errorSummary" in run).toBe(false);
+    }
+  });
+
+  it("sanitizePortalStatusForPublic strips admin identifiers and error strings while preserving boolean hasError", () => {
+    const adminSummary: PortalStatusSummaryDto = {
+      totalActiveJobs: 10,
+      totalVectorReadyJobs: 10,
+      lastGlobalSyncAt: "2026-12-03T02:00:00.000Z",
+      portals: [
+        {
+          portal: "glints",
+          displayName: "Glints",
+          activeJobsCount: 10,
+          lastJobSeenAt: "2026-12-03T02:00:00.000Z",
+          latestRun: {
+            id: "11111111-1111-4111-8111-111111111111",
+            status: "failed",
+            triggeredBy: "manual",
+            jobsFound: 0,
+            jobsInserted: 0,
+            jobsUpdated: 0,
+            jobsArchived: 0,
+            vectorIndexedCount: 0,
+            errorSummary: "HTTP 403 Internal Gateway Error",
+            startedAt: "2026-12-03T01:55:00.000Z",
+            finishedAt: "2026-12-03T02:00:00.000Z",
+          },
+        },
+        {
+          portal: "remotive",
+          displayName: "Remotive",
+          activeJobsCount: 0,
+          lastJobSeenAt: null,
+          latestRun: null,
+        },
+      ],
+      clusters: [{ cluster: "software-it", count: 10 }],
+      recentRuns: [
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          triggeredBy: "manual",
+          triggeredByUserId: "99999999-9999-4999-8999-999999999999",
+          githubRunId: "gh-run-98765",
+          sourcePortal: "glints",
+          status: "failed",
+          jobsFound: 0,
+          jobsInserted: 0,
+          jobsUpdated: 0,
+          jobsArchived: 0,
+          vectorIndexedCount: 0,
+          errorSummary: "HTTP 403 Internal Gateway Error",
+          startedAt: "2026-12-03T01:55:00.000Z",
+          finishedAt: "2026-12-03T02:00:00.000Z",
+        },
+        {
+          id: "22222222-2222-4222-8222-222222222222",
+          triggeredBy: "cron",
+          triggeredByUserId: null,
+          githubRunId: "gh-run-98764",
+          sourcePortal: "remotive",
+          status: "success",
+          jobsFound: 10,
+          jobsInserted: 10,
+          jobsUpdated: 0,
+          jobsArchived: 0,
+          vectorIndexedCount: 10,
+          errorSummary: "   ",
+          startedAt: "2026-12-03T01:00:00.000Z",
+          finishedAt: "2026-12-03T01:02:00.000Z",
+        },
+      ],
+    };
+
+    const sanitized = sanitizePortalStatusForPublic(adminSummary);
+    expect(sanitized.portals[0]?.latestRun?.hasError).toBe(true);
+    expect("errorSummary" in (sanitized.portals[0]?.latestRun ?? {})).toBe(false);
+    expect(sanitized.portals[1]?.latestRun).toBeNull();
+    expect(sanitized.recentRuns[0]?.hasError).toBe(true);
+    expect(sanitized.recentRuns[1]?.hasError).toBe(false);
+    expect("triggeredByUserId" in (sanitized.recentRuns[0] ?? {})).toBe(false);
+    expect("githubRunId" in (sanitized.recentRuns[0] ?? {})).toBe(false);
+    expect("errorSummary" in (sanitized.recentRuns[0] ?? {})).toBe(false);
+    expect(JSON.stringify(sanitized)).not.toContain("gh-run-98765");
+    expect(JSON.stringify(sanitized)).not.toContain("99999999-9999-4999-8999-999999999999");
+    expect(JSON.stringify(sanitized)).not.toContain("HTTP 403 Internal Gateway Error");
   });
 });

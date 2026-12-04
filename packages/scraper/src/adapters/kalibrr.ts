@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PORTAL_HOST_ALLOWLIST, politeFetch } from "../polite-http";
+import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
   AdapterFetchResult,
@@ -263,7 +263,8 @@ export const kalibrrAdapter: JobScraperAdapter = {
         ...(jobs.length === 0 ? { errorSummary: "No valid Kalibrr job items extracted" } : {}),
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown Kalibrr error";
+      const message =
+        error instanceof Error ? redactScraperErrorMessage(error) : "Unknown Kalibrr error";
       options.logger?.error("Kalibrr adapter failed", { error: message });
       return {
         jobs: [],

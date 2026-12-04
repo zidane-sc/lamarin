@@ -1,6 +1,12 @@
+import { EventEmitter } from "node:events";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import https from "node:https";
+import { PassThrough } from "node:stream";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
   assertPublicHostname,
+  createPinnedLookup,
   DEFAULT_MAX_RESPONSE_BYTES,
   isPrivateOrReservedIp,
   MAX_ALLOWED_REDIRECTS,
@@ -337,5 +343,122 @@ describe("polite-http SSRF & URL guards", () => {
     );
     expect(sanitizeLogoUrl("http://cdn.kalibrr.com/logo.png")).toBeNull();
     expect(sanitizeLogoUrl(null)).toBeNull();
+  });
+
+  it("createPinnedLookup serves only validated IP addresses across all/single/family modes", () => {
+    const lookup = createPinnedLookup([
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+    ]);
+
+    let allResult: unknown;
+    lookup("remotive.com", { all: true }, (_err, addresses) => {
+      allResult = addresses;
+    });
+    expect(allResult).toEqual([
+      { address: "93.184.216.34", family: 4 },
+      { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+    ]);
+
+    let singleV6: { address: unknown; family: unknown } | undefined;
+    lookup("remotive.com", { family: 6 }, (_err, address, family) => {
+      singleV6 = { address, family };
+    });
+    expect(singleV6).toEqual({
+      address: "2606:2800:220:1:248:1893:25c8:1946",
+      family: 6,
+    });
+
+    const v4OnlyLookup = createPinnedLookup([{ address: "93.184.216.34", family: 4 }]);
+    let v6Err: NodeJS.ErrnoException | null = null;
+    v4OnlyLookup("remotive.com", { family: 6 }, (err) => {
+      v6Err = err;
+    });
+    expect(v6Err).toBeInstanceOf(SsrfBlockedError);
+  });
+
+  it("pins validated public DNS records into node:https when fetchImpl is not provided", async () => {
+    const gzipPayload = gzipSync(Buffer.from(JSON.stringify({ jobs: [{ id: 1 }] })));
+    const captured: {
+      lookup?: https.RequestOptions["lookup"];
+      servername?: string;
+      agent?: unknown;
+    } = {};
+
+    const reqSpy = vi
+      .spyOn(https, "request")
+      .mockImplementation((options: unknown, callback?: unknown, maybeCallback?: unknown) => {
+        const reqOpts = options as https.RequestOptions;
+        captured.lookup = reqOpts.lookup;
+        captured.servername = reqOpts.servername;
+        captured.agent = reqOpts.agent;
+        const responseHandler =
+          typeof callback === "function"
+            ? (callback as (res: IncomingMessage) => void)
+            : typeof maybeCallback === "function"
+              ? (maybeCallback as (res: IncomingMessage) => void)
+              : undefined;
+
+        const reqEmitter = new EventEmitter() as EventEmitter & {
+          end: () => void;
+          destroy: () => void;
+        };
+        reqEmitter.destroy = () => undefined;
+        reqEmitter.end = () => {
+          const resStream = new PassThrough() as unknown as IncomingMessage & PassThrough;
+          resStream.statusCode = 200;
+          resStream.statusMessage = "OK";
+          resStream.headers = {
+            "content-type": "application/json",
+            "content-encoding": "gzip",
+          };
+          responseHandler?.(resStream);
+          resStream.end(gzipPayload);
+        };
+        return reqEmitter as unknown as ClientRequest;
+      });
+
+    try {
+      const res = await politeFetch("https://remotive.com/api/remote-jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+        delayMs: 0,
+        dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      });
+
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ jobs: [{ id: 1 }] });
+      expect(reqSpy).toHaveBeenCalledTimes(1);
+      expect(captured.agent).toBe(false);
+      expect(captured.servername).toBe("remotive.com");
+      expect(typeof captured.lookup).toBe("function");
+
+      let pinnedRecords: unknown;
+      captured.lookup?.("remotive.com", { all: true }, (_err, addresses) => {
+        pinnedRecords = addresses;
+      });
+      expect(pinnedRecords).toEqual([{ address: "93.184.216.34", family: 4 }]);
+
+      await expect(
+        politeFetch("https://remotive.com/api/remote-jobs", {
+          allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+          delayMs: 0,
+          dnsLookup: async () => [{ address: "169.254.169.254", family: 4 }],
+        }),
+      ).rejects.toThrow(SsrfBlockedError);
+      expect(reqSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("strips long trailing dot sequences linearly in URL validation", () => {
+    const start = performance.now();
+    expect(() =>
+      validateScraperUrl(
+        `https://remotive.com${".".repeat(50_000)}/api`,
+        PORTAL_HOST_ALLOWLIST.remotive,
+      ),
+    ).not.toThrow();
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });
