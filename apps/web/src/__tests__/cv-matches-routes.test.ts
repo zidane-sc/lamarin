@@ -676,6 +676,14 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(dbErrRes.status).toBe(500);
     expect(dbErrJson.error.code).toBe("INTERNAL_ERROR");
 
+    expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        actionType: "cv_review",
+        status: "error",
+        metadataJson: expect.objectContaining({ reason: "cv_save_failed" }),
+      }),
+    );
     expect(mocks.storageRemove).toHaveBeenCalledWith([
       expect.stringMatching(new RegExp(`^${USER_ID}/.*\\.pdf$`)),
     ]);
@@ -683,6 +691,28 @@ describe("M4 CV & Job Matches API routes", () => {
       `inflight:cv:${USER_ID}`,
       "lock-token-2",
     );
+  });
+
+  it("POST /api/cv/analyze rejects targetRole containing NUL or control characters before invoking AI or DB", async () => {
+    const formData = new FormData();
+    formData.append("file", makePdfFile());
+    formData.append("targetRole", "Backend Engineer\u0000");
+
+    const res = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: formData,
+      }),
+    );
+    const json = (await res.json()) as { error: { code: string } };
+
+    expect(res.status).toBe(400);
+    expect(json.error.code).toBe("VALIDATION_ERROR");
+    expect(mocks.extractTextFromPdfBuffer).not.toHaveBeenCalled();
+    expect(mocks.analyzeCvWithGemini).not.toHaveBeenCalled();
+    expect(mocks.embedSingleText).not.toHaveBeenCalled();
+    expect(mocks.saveAnalyzedCvProfile).not.toHaveBeenCalled();
   });
 
   it("PATCH /api/cv/[id] preserves non-active CV fields and re-embeds with RETRIEVAL_QUERY when targetRole changes", async () => {

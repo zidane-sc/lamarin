@@ -208,11 +208,15 @@ function clampScore(value: unknown): number {
   return Math.max(0, Math.min(100, Math.round(num)));
 }
 
+function stripNulBytes(value: string): string {
+  return value.includes("\u0000") ? value.replaceAll("\u0000", "") : value;
+}
+
 function toTrimmedStringOrNull(value: unknown): string | null {
   if (typeof value !== "string") {
     return null;
   }
-  const trimmed = value.trim();
+  const trimmed = stripNulBytes(value).trim();
   return trimmed.length > 0 ? trimmed : null;
 }
 
@@ -226,7 +230,7 @@ function toStringArray(value: unknown): string[] {
     if (typeof item !== "string") {
       continue;
     }
-    const trimmed = item.trim();
+    const trimmed = stripNulBytes(item).trim();
     if (trimmed.length === 0) {
       continue;
     }
@@ -711,7 +715,7 @@ export async function saveAnalyzedCvProfile(
         fileSha256: normalizedSha256,
         shareUnlockedAt: input.shareUnlockedAt ?? null,
         shareChannel: input.shareChannel ?? null,
-        rawText: input.rawText,
+        rawText: stripNulBytes(input.rawText),
         parsedJson: normalizedParsed,
         reviewJson: input.reviewJson as CvReviewResult,
         embedding: normalizedEmbedding,

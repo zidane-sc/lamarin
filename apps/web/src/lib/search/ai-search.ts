@@ -42,25 +42,46 @@ const AI_CHIP_EXPERIENCE_LEVEL_LABELS: Readonly<Record<ExperienceLevel, string>>
   senior: "Senior",
 };
 
+function hasDisallowedControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if ((code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const safeSearchText = (min: number, max: number, minMsg?: string, maxMsg?: string) =>
+  z
+    .string()
+    .trim()
+    .min(min, minMsg)
+    .max(max, maxMsg)
+    .refine((value) => !hasDisallowedControlChars(value), {
+      message: "Teks pencarian mengandung karakter tidak valid.",
+    });
+
 export const aiSearchOverridesSchema = z
   .object({
     cluster: z.enum(CATEGORY_CLUSTERS).nullable().optional(),
     workMode: z.enum(WORK_MODES).nullable().optional(),
     employmentType: z.enum(EMPLOYMENT_TYPES).nullable().optional(),
     experienceLevel: z.enum(EXPERIENCE_LEVELS).nullable().optional(),
-    city: z.string().trim().min(1).max(80).nullable().optional(),
+    city: safeSearchText(1, 80).nullable().optional(),
     salaryMin: z.number().int().min(0).max(500_000_000).nullable().optional(),
-    skills: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+    skills: z.array(safeSearchText(1, 50)).max(10).optional(),
   })
   .strict();
 
 export const aiSearchRequestSchema = z
   .object({
-    query: z
-      .string()
-      .trim()
-      .min(3, "Masukkan minimal 3 karakter pencarian.")
-      .max(300, "Pencarian maksimal 300 karakter."),
+    query: safeSearchText(
+      3,
+      300,
+      "Masukkan minimal 3 karakter pencarian.",
+      "Pencarian maksimal 300 karakter.",
+    ),
     overrides: aiSearchOverridesSchema.optional(),
     limit: z.number().int().min(1).max(30).optional(),
   })
@@ -310,7 +331,9 @@ function stripRemovedSkillsFromRoleTerms(
   const activeSingleTokens = new Set<string>();
   const activePhrases = new Set<string>();
   for (const activeLower of effectiveSkillLowers) {
-    const aliases = SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER[activeLower] ?? [activeLower];
+    const aliases = Object.hasOwn(SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER, activeLower)
+      ? (SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER[activeLower] ?? [activeLower])
+      : [activeLower];
     for (const alias of aliases) {
       const tokens = alias.split(/\s+/).filter((token) => token.length > 0);
       if (tokens.length === 1 && tokens[0]) {
@@ -330,10 +353,10 @@ function stripRemovedSkillsFromRoleTerms(
 
   for (const removedSkill of removedSkills) {
     const removedLower = removedSkill.trim().toLowerCase();
-    const candidates = [
-      removedLower,
-      ...(SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER[removedLower] ?? []),
-    ];
+    const removedAliases = Object.hasOwn(SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER, removedLower)
+      ? (SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER[removedLower] ?? [])
+      : [];
+    const candidates = [removedLower, ...removedAliases];
 
     for (const candidate of candidates) {
       const tokens = candidate.split(/\s+/).filter((token) => token.length > 0);

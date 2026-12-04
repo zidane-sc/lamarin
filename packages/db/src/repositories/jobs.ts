@@ -503,7 +503,9 @@ function addSkillCandidateToken(candidates: Set<string>, rawToken: string): void
   }
 
   const lower = token.toLowerCase();
-  const mappedCanonicals = SKILL_ALIAS_TO_CANONICAL[lower];
+  const mappedCanonicals = Object.hasOwn(SKILL_ALIAS_TO_CANONICAL, lower)
+    ? SKILL_ALIAS_TO_CANONICAL[lower]
+    : undefined;
   if (mappedCanonicals) {
     for (const canonical of mappedCanonicals) {
       candidates.add(canonical);
@@ -540,7 +542,7 @@ export function buildSkillSearchCandidates(query: string): string[] {
 
     addSkillCandidateToken(candidates, token);
 
-    if (token.includes("/") && !SKILL_ALIAS_TO_CANONICAL[token.toLowerCase()]) {
+    if (token.includes("/") && !Object.hasOwn(SKILL_ALIAS_TO_CANONICAL, token.toLowerCase())) {
       for (const subToken of token.split("/")) {
         addSkillCandidateToken(candidates, subToken);
       }

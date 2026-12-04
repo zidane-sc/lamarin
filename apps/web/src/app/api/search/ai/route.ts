@@ -5,6 +5,7 @@ import {
   checkDbHealth,
   getActiveCvRefForUser,
   getAiUsageQuotaStatus,
+  type HybridSearchResult,
   hybridSearchJobs,
   recordAiUsageLog,
 } from "@lamarin/db";
@@ -250,25 +251,44 @@ export async function POST(req: Request) {
     ]);
 
     const activeUnlockedCvId = activeCvRef?.shareUnlockedAt ? activeCvRef.id : null;
+    const quotaCharged = embedRes.usedVectorSearch && !embedRes.cacheHit;
 
     // Step 10: Hybrid search in PostgreSQL (pgvector + trigram/FTS + progressive relaxation)
-    const searchResult = await timing.measure("db_hybrid", () =>
-      hybridSearchJobs({
-        query: body.query,
-        normalizedQuery: parsed.normalizedQuery,
-        roleTerms: effectiveRoleTerms,
-        filters: effectiveFilters,
-        queryEmbedding: embedRes.embedding,
-        limit,
-        activeUnlockedCvId,
-        activeCvUserId: activeUnlockedCvId ? userId : null,
-        supportsIterativeScan,
-      }),
-    );
+    let searchResult: HybridSearchResult;
+    try {
+      searchResult = await timing.measure("db_hybrid", () =>
+        hybridSearchJobs({
+          query: body.query,
+          normalizedQuery: parsed.normalizedQuery,
+          roleTerms: effectiveRoleTerms,
+          filters: effectiveFilters,
+          queryEmbedding: embedRes.embedding,
+          limit,
+          activeUnlockedCvId,
+          activeCvUserId: activeUnlockedCvId ? userId : null,
+          supportsIterativeScan,
+        }),
+      );
+    } catch (searchError) {
+      if (quotaCharged) {
+        const failureLatencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+        await recordAiUsageLog({
+          userId,
+          actionType: "nl_search",
+          status: "success",
+          latencyMs: failureLatencyMs,
+          metadataJson: {
+            usedVectorSearch: true,
+            cacheHit: false,
+            postEmbedError: true,
+          },
+        }).catch(() => undefined);
+      }
+      throw searchError;
+    }
 
     // Step 11: Usage logging + quota computation (only uncached vector embedding calls consume hourly quota)
     const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
-    const quotaCharged = embedRes.usedVectorSearch && !embedRes.cacheHit;
 
     if (quotaCharged) {
       await timing.measure("log", () =>

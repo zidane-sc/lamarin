@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 const postgresCalls = vi.hoisted(
@@ -212,6 +215,68 @@ describe("db client configuration", () => {
         delete process.env.PGSSLMODE;
       } else {
         process.env.PGSSLMODE = originalPgSslMode;
+      }
+    }
+  });
+
+  it("enforces full CA + hostname verification when PG_SSL_CA_CERT or PGSSLROOTCERT is configured", () => {
+    const originalCaCert = process.env.PG_SSL_CA_CERT;
+    const originalRootCert = process.env.PGSSLROOTCERT;
+    const tempDir = mkdtempSync(path.join(tmpdir(), "lamarin-pg-ca-"));
+    const samplePem = "-----BEGIN CERTIFICATE-----\nMIIBTESTCERT\n-----END CERTIFICATE-----\n";
+
+    try {
+      delete process.env.PGSSLROOTCERT;
+      process.env.PG_SSL_CA_CERT = samplePem.replace(/\n/g, "\\n");
+      expect(
+        resolvePgSslOption(
+          "postgresql://postgres:secret@aws-1-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true&sslmode=require",
+        ),
+      ).toEqual({ ca: samplePem, rejectUnauthorized: true });
+      // Local loopback stays plaintext unless TLS is explicitly requested in URL
+      expect(
+        resolvePgSslOption("postgresql://postgres:postgres@127.0.0.1:5432/lamarin_test"),
+      ).toBeUndefined();
+      // Explicit sslmode=disable is still honored
+      expect(
+        resolvePgSslOption(
+          "postgresql://postgres:secret@db.example.supabase.co:5432/postgres?sslmode=disable",
+        ),
+      ).toBeUndefined();
+
+      // Base64-encoded PEM works cleanly
+      process.env.PG_SSL_CA_CERT = Buffer.from(samplePem, "utf8").toString("base64");
+      expect(
+        resolvePgSslOption("postgresql://postgres:secret@db.example.supabase.co:5432/postgres"),
+      ).toEqual({ ca: samplePem, rejectUnauthorized: true });
+
+      // Invalid CA cert fails closed instead of silently downgrading
+      process.env.PG_SSL_CA_CERT = "not-a-valid-pem";
+      expect(() =>
+        resolvePgSslOption("postgresql://postgres:secret@db.example.supabase.co:5432/postgres"),
+      ).toThrow("Invalid PG_SSL_CA_CERT");
+
+      // File path via PGSSLROOTCERT works cleanly
+      delete process.env.PG_SSL_CA_CERT;
+      const certFile = path.join(tempDir, "prod-ca-2021.crt");
+      writeFileSync(certFile, samplePem, "utf8");
+      process.env.PGSSLROOTCERT = certFile;
+      expect(
+        resolvePgSslOption(
+          "postgresql://postgres:secret@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require",
+        ),
+      ).toEqual({ ca: samplePem, rejectUnauthorized: true });
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+      if (originalCaCert === undefined) {
+        delete process.env.PG_SSL_CA_CERT;
+      } else {
+        process.env.PG_SSL_CA_CERT = originalCaCert;
+      }
+      if (originalRootCert === undefined) {
+        delete process.env.PGSSLROOTCERT;
+      } else {
+        process.env.PGSSLROOTCERT = originalRootCert;
       }
     }
   });

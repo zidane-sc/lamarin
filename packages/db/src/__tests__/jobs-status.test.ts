@@ -283,6 +283,10 @@ describe("jobs & status repositories", () => {
     expect(buildSkillSearchCandidates("react typescript")).toEqual(
       expect.arrayContaining(["React", "TypeScript"]),
     );
+    expect(() => buildSkillSearchCandidates("constructor __proto__ a/constructor")).not.toThrow();
+    expect(buildSkillSearchCandidates("constructor")).toEqual(
+      expect.arrayContaining(["constructor"]),
+    );
 
     await listActiveJobs({ q: "golang" });
     const whereExpr = mockState.selectCalls[0]?.whereExpr;

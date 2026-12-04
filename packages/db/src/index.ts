@@ -11,6 +11,7 @@ export {
   getPgClient,
   isPgvectorIterativeScanSupported,
   type PgSslOption,
+  type PgSslTlsOptions,
   resolvePgSslOption,
   STATEMENT_TIMEOUT_MS,
 } from "./client";

@@ -64,6 +64,16 @@ function didAttemptOcr(err: unknown): boolean {
   );
 }
 
+function hasControlCharacters(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function sanitizeUploadFileName(rawName: string | undefined): string {
   if (!rawName || typeof rawName !== "string") {
     return "cv.pdf";
@@ -205,6 +215,15 @@ export async function POST(req: Request) {
       });
     }
     const trimmed = rawTargetRole.trim();
+    if (hasControlCharacters(trimmed)) {
+      return apiError({
+        code: "VALIDATION_ERROR",
+        status: 400,
+        message: "Target peran mengandung karakter tidak valid.",
+        requestId,
+        timing,
+      });
+    }
     if (trimmed.length > 120) {
       return apiError({
         code: "VALIDATION_ERROR",
@@ -562,6 +581,21 @@ export async function POST(req: Request) {
         }),
       );
     } catch {
+      try {
+        await recordAiUsageLog({
+          userId,
+          actionType: "cv_review",
+          status: "error",
+          latencyMs: Date.now() - startedAt,
+          metadataJson: {
+            reason: "cv_save_failed",
+            usedOcrFallback: extracted.usedOcrFallback,
+            fileSha256,
+          },
+        });
+      } catch {
+        // Best-effort error log
+      }
       if (storagePath) {
         try {
           const admin = createAdminSupabaseClient();

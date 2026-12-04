@@ -670,10 +670,82 @@ describe("GET & POST /api/search/ai", () => {
       });
       expect(recordAiUsageLogMock).not.toHaveBeenCalled();
     });
+
+    it("rejects NUL/control characters in query, overrides.city, and overrides.skills before embedding", async () => {
+      for (const payload of [
+        { query: "backend\u0000golang" },
+        { query: "backend golang", overrides: { city: "Jakarta\u0000" } },
+        { query: "backend golang", overrides: { skills: ["Golang\u0007"] } },
+      ]) {
+        const res = await POST(makePostRequest(payload));
+        expect(res.status).toBe(400);
+        const json = await res.json();
+        expect(json.error.code).toBe("VALIDATION_ERROR");
+      }
+      expect(embedSearchQueryWithCacheMock).not.toHaveBeenCalled();
+      expect(hybridSearchJobsMock).not.toHaveBeenCalled();
+    });
+
+    it("still charges nl_search hourly quota when hybridSearchJobs throws after an uncached embedding call", async () => {
+      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+      embedSearchQueryWithCacheMock.mockResolvedValue({
+        embedding: [0.1, 0.2, 0.3],
+        cacheHit: false,
+        usedVectorSearch: true,
+        degradedReason: null,
+      } satisfies EmbedSearchQueryResult);
+      hybridSearchJobsMock.mockRejectedValueOnce(new Error("db query failed"));
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(500);
+      expect(recordAiUsageLogMock).toHaveBeenCalledTimes(1);
+      expect(recordAiUsageLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: TEST_USER_ID,
+          actionType: "nl_search",
+          status: "success",
+          metadataJson: expect.objectContaining({
+            usedVectorSearch: true,
+            cacheHit: false,
+            postEmbedError: true,
+          }),
+        }),
+      );
+      expect(releaseInFlightLockMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("does NOT charge nl_search hourly quota when hybridSearchJobs throws after a cached embedding hit", async () => {
+      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+      embedSearchQueryWithCacheMock.mockResolvedValue({
+        embedding: [0.1, 0.2, 0.3],
+        cacheHit: true,
+        usedVectorSearch: true,
+        degradedReason: null,
+      } satisfies EmbedSearchQueryResult);
+      hybridSearchJobsMock.mockRejectedValueOnce(new Error("db query failed"));
+
+      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      expect(res.status).toBe(500);
+      expect(recordAiUsageLogMock).not.toHaveBeenCalled();
+    });
   });
 });
 
 describe("AI search chip override helpers", () => {
+  it("handles Object.prototype property names in skills without throwing", () => {
+    const merged = mergeNlFiltersWithOverrides(
+      {
+        ...DEFAULT_PARSED_FILTERS,
+        skills: ["constructor", "Golang"],
+        roleTerms: ["backend", "constructor"],
+      },
+      {
+        skills: ["__proto__"],
+      },
+    );
+    expect(merged.filters.skills).toEqual(["__proto__"]);
+    expect(merged.roleTerms).toEqual(["backend"]);
+  });
   it("removes scalar and skill chips cleanly, strips removed skill aliases from roleTerms, and rebuilds detectedChips", () => {
     const afterCityRemoved = buildOverridesAfterChipRemoval(
       {

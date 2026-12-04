@@ -1,10 +1,16 @@
+import { readFileSync } from "node:fs";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres, { type Sql } from "postgres";
 import * as schema from "./schema/index";
 
 export const STATEMENT_TIMEOUT_MS = 8000 as const;
 
-export type PgSslOption = "require" | "prefer" | "allow" | "verify-full" | false;
+export interface PgSslTlsOptions {
+  ca: string;
+  rejectUnauthorized: true;
+}
+
+export type PgSslOption = "require" | "prefer" | "allow" | "verify-full" | PgSslTlsOptions | false;
 
 const PG_SSL_MODE_MAP: Readonly<Record<string, PgSslOption>> = {
   disable: false,
@@ -14,6 +20,34 @@ const PG_SSL_MODE_MAP: Readonly<Record<string, PgSslOption>> = {
   "verify-ca": "verify-full",
   "verify-full": "verify-full",
 };
+
+function resolvePgSslCaPem(): string | null {
+  const inlineRaw = process.env.PG_SSL_CA_CERT?.trim();
+  if (inlineRaw) {
+    const unescaped = inlineRaw.replace(/\\n/g, "\n");
+    if (unescaped.includes("-----BEGIN ")) {
+      return unescaped;
+    }
+    const decoded = Buffer.from(inlineRaw, "base64").toString("utf8");
+    if (decoded.includes("-----BEGIN ")) {
+      return decoded;
+    }
+    throw new Error(
+      "Invalid PG_SSL_CA_CERT: expected PEM or base64-encoded PEM CA certificate bundle",
+    );
+  }
+
+  const rootCertPath = process.env.PGSSLROOTCERT?.trim();
+  if (rootCertPath && rootCertPath.toLowerCase() !== "system") {
+    const filePem = readFileSync(rootCertPath, "utf8");
+    if (!filePem.includes("-----BEGIN ")) {
+      throw new Error("Invalid PGSSLROOTCERT: file does not contain a valid PEM certificate");
+    }
+    return filePem;
+  }
+
+  return null;
+}
 
 function isLoopbackPgHost(hostname: string): boolean {
   const normalized = hostname.trim().toLowerCase().replace(/\.+$/, "");
@@ -29,23 +63,45 @@ function isLoopbackPgHost(hostname: string): boolean {
 
 /**
  * Resolves explicit TLS settings for `postgres` clients.
- * `postgres@3.4.10` defaults `ssl` to `false` (plaintext TCP) when `?sslmode=` is absent.
- * - Preserves explicit URL parameters (`sslmode`, `ssl`, `sslrootcert=system`) without downgrading.
+ * `postgres@3.4.10` defaults `ssl` to `false` (plaintext TCP) when `?sslmode=` is absent,
+ * and sets `rejectUnauthorized: false` for `"require"`/`"prefer"`/`"allow"`.
+ * - When `PG_SSL_CA_CERT` (PEM or base64 PEM) or a file-path `PGSSLROOTCERT` is configured,
+ *   enforces full CA + hostname verification (`{ ca, rejectUnauthorized: true }`) for remote
+ *   hosts (and explicit TLS connections) unless TLS is explicitly disabled in the URL.
+ * - Otherwise preserves explicit URL parameters (`sslmode`, `ssl`, `sslrootcert=system`).
  * - Honors `PGSSLMODE` env var when no URL TLS parameter is set.
- * - Defaults remote/non-loopback hosts to `"require"` while allowing local loopback dev/test plaintext.
+ * - Defaults remote/non-loopback hosts to `"require"` (compatible with Supabase's private CA
+ *   out of the box) while allowing local loopback dev/test plaintext.
  */
 export function resolvePgSslOption(url: string): PgSslOption | undefined {
+  const caPem = resolvePgSslCaPem();
+
   let parsed: URL | null = null;
   try {
     parsed = new URL(url);
   } catch {
-    return "require";
+    return caPem ? { ca: caPem, rejectUnauthorized: true } : "require";
   }
 
-  const hasExplicitUrlSsl =
-    Boolean(parsed.searchParams.get("sslmode")?.trim()) ||
-    Boolean(parsed.searchParams.get("ssl")?.trim()) ||
-    parsed.searchParams.get("sslrootcert")?.trim().toLowerCase() === "system";
+  const urlSslMode = parsed.searchParams.get("sslmode")?.trim().toLowerCase() ?? "";
+  const urlSsl = parsed.searchParams.get("ssl")?.trim().toLowerCase() ?? "";
+  const urlSslRootCert = parsed.searchParams.get("sslrootcert")?.trim().toLowerCase() ?? "";
+
+  const isExplicitlyDisabled =
+    urlSslMode === "disable" || urlSsl === "false" || urlSsl === "disable";
+  const hasExplicitUrlSsl = Boolean(urlSslMode) || Boolean(urlSsl) || urlSslRootCert === "system";
+
+  const socketHost = parsed.searchParams.get("host")?.trim() ?? "";
+  const isLocalOrSocket =
+    isLoopbackPgHost(parsed.hostname) ||
+    (parsed.searchParams.has("host") && socketHost.startsWith("/"));
+
+  if (caPem && !isExplicitlyDisabled && (!isLocalOrSocket || hasExplicitUrlSsl)) {
+    return {
+      ca: caPem,
+      rejectUnauthorized: true,
+    };
+  }
 
   if (hasExplicitUrlSsl) {
     return undefined;
@@ -57,11 +113,8 @@ export function resolvePgSslOption(url: string): PgSslOption | undefined {
   }
 
   // Unix domain sockets or loopback hosts stay configurable without forced TLS for local dev/CI.
-  if (isLoopbackPgHost(parsed.hostname) || parsed.searchParams.has("host")) {
-    const socketHost = parsed.searchParams.get("host")?.trim() ?? "";
-    if (isLoopbackPgHost(parsed.hostname) || socketHost.startsWith("/")) {
-      return undefined;
-    }
+  if (isLocalOrSocket) {
+    return undefined;
   }
 
   return "require";

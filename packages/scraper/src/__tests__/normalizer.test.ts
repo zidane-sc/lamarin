@@ -665,5 +665,8 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
         "<ul><li>First item</li><li>Second item</li></ul><script>alert(1)</script><p>Line\u0000\u0007\u001b\u007f\u0085 2\tclean</p>",
       ),
     ).toBe("- First item\n- Second item\nLine 2 clean");
+    expect(stripHtmlToText("Check &constructor; and &toString; literal")).toBe(
+      "Check &constructor; and &toString; literal",
+    );
   });
 });

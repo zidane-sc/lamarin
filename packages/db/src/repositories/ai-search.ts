@@ -807,7 +807,9 @@ function normalizeMatchSkillToken(skill: string): string {
   if (!lowered) {
     return "";
   }
-  const directAlias = MATCH_SKILL_ALIASES[lowered];
+  const directAlias = Object.hasOwn(MATCH_SKILL_ALIASES, lowered)
+    ? MATCH_SKILL_ALIASES[lowered]
+    : undefined;
   if (directAlias) {
     return directAlias;
   }
@@ -815,12 +817,16 @@ function normalizeMatchSkillToken(skill: string): string {
     .replace(/[._\-/]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const collapsedAlias = MATCH_SKILL_ALIASES[punctuationCollapsed];
+  const collapsedAlias = Object.hasOwn(MATCH_SKILL_ALIASES, punctuationCollapsed)
+    ? MATCH_SKILL_ALIASES[punctuationCollapsed]
+    : undefined;
   if (collapsedAlias) {
     return collapsedAlias;
   }
   const tight = punctuationCollapsed.replace(/\s+/g, "");
-  return MATCH_SKILL_ALIASES[tight] ?? tight;
+  return (
+    (Object.hasOwn(MATCH_SKILL_ALIASES, tight) ? MATCH_SKILL_ALIASES[tight] : undefined) ?? tight
+  );
 }
 
 function dedupeMatchSkillEntries(skills: readonly string[]): Array<{ raw: string; key: string }> {
@@ -886,7 +892,9 @@ function resolveMatchCityRegion(normalizedCity: string): string {
   if (!normalizedCity) {
     return "";
   }
-  const mapped = MATCH_CITY_REGION_BY_NAME[normalizedCity];
+  const mapped = Object.hasOwn(MATCH_CITY_REGION_BY_NAME, normalizedCity)
+    ? MATCH_CITY_REGION_BY_NAME[normalizedCity]
+    : undefined;
   if (mapped) {
     return mapped;
   }
@@ -1225,7 +1233,9 @@ function buildCityMatchBoostSql(
   }
 
   const lower = trimmed.toLowerCase();
-  const aliases = JAKARTA_SUB_CITY_ALIASES[lower];
+  const aliases = Object.hasOwn(JAKARTA_SUB_CITY_ALIASES, lower)
+    ? JAKARTA_SUB_CITY_ALIASES[lower]
+    : undefined;
   if (aliases) {
     const matchChecks = aliases.flatMap((alias) => {
       const pattern = `%${escapeLikePattern(alias)}%`;
@@ -1286,7 +1296,9 @@ function buildPerSkillCandidateSets(requestedSkills: readonly string[]): string[
           candidates.add(lower);
         }
       }
-      const reverseAliases = CANONICAL_REVERSE_SKILL_ALIASES[baseLower];
+      const reverseAliases = Object.hasOwn(CANONICAL_REVERSE_SKILL_ALIASES, baseLower)
+        ? CANONICAL_REVERSE_SKILL_ALIASES[baseLower]
+        : undefined;
       if (reverseAliases) {
         for (const alias of reverseAliases) {
           candidates.add(alias);

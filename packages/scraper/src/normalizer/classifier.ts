@@ -82,7 +82,8 @@ export function decodeHtmlEntities(text: string): string {
         : " ";
     })
     .replace(/&([a-z]+);/gi, (match, name: string) => {
-      return HTML_NAMED_ENTITIES[name.toLowerCase()] ?? match;
+      const key = name.toLowerCase();
+      return Object.hasOwn(HTML_NAMED_ENTITIES, key) ? (HTML_NAMED_ENTITIES[key] ?? match) : match;
     });
 }
 

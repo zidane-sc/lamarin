@@ -630,17 +630,31 @@ describe("cv & matches repositories", () => {
 
       const saved = await saveAnalyzedCvProfile({
         userId: USER_ID,
-        targetRole: "Backend Engineer",
+        targetRole: "Backend Engineer\u0000",
         fileSha256: `${"ABCDEF".repeat(10)}abcd`,
         storagePath: "11111111/cv.pdf",
-        rawText: "CV text",
-        parsedJson: { skills: ["Golang"] },
+        rawText: "CV\u0000 text",
+        parsedJson: {
+          target_role_used: "Backend\u0000 Engineer",
+          skills: ["Golang\u0000"],
+        },
         reviewJson: makeSampleCvRecord().reviewJson,
         embedding: rawVec,
       });
 
       expect(mockState.txCount).toBe(1);
       expect(saved.isShareUnlocked).toBe(false);
+      const insertedRow = mockState.queries.find((q) => q.kind === "insert")?.values as
+        | {
+            targetRole?: string | null;
+            rawText?: string;
+            parsedJson?: { target_role_used?: string | null; skills?: string[] };
+          }
+        | undefined;
+      expect(insertedRow?.targetRole).toBe("Backend Engineer");
+      expect(insertedRow?.rawText).toBe("CV text");
+      expect(insertedRow?.parsedJson?.target_role_used).toBe("Backend Engineer");
+      expect(insertedRow?.parsedJson?.skills).toEqual(["Golang"]);
 
       const updateCall = mockState.queries.find((q) => q.kind === "update");
       expect(updateCall?.set?.isActive).toBe(false);

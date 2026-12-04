@@ -1344,5 +1344,26 @@ describe("ai-search repository", () => {
         "engineer",
       ]);
     });
+
+    it("handles Object.prototype keys in city and skills filters without throwing TypeError", async () => {
+      mockState.selectQueue.push(
+        [makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 1 })],
+        [makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 1 })],
+        [makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 1 })],
+      );
+
+      const result = await hybridSearchJobs({
+        query: "constructor __proto__",
+        normalizedQuery: "constructor",
+        roleTerms: ["constructor"],
+        filters: {
+          city: "constructor",
+          skills: ["constructor", "__proto__"],
+        },
+        queryEmbedding: null,
+      });
+
+      expect(result.items).toHaveLength(1);
+    });
   });
 });
