@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandMark, BrandWordmark } from "./BrandLogo";
 
 const FOOTER_LINKS = [
   { label: "Cara Kerja AI", href: "/cara-kerja" },
@@ -11,9 +12,22 @@ export function Footer() {
   return (
     <footer className="border-t border-[#E5E7EB] bg-[#FFFFFF]">
       <div className="mx-auto flex max-w-[1200px] flex-col items-start justify-between gap-3 px-4 py-6 sm:flex-row sm:items-center sm:gap-4 sm:px-6 lg:px-[52px]">
-        <p className="min-w-0 text-xs leading-relaxed text-[#5B6779]">
-          LamarIn · Agregator Loker &amp; Analisis CV Gratis untuk Mahasiswa Indonesia
-        </p>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Link
+            href="/"
+            aria-label="LamarIn Beranda"
+            className="inline-flex shrink-0 items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+          >
+            <BrandMark size={24} decorative />
+            <BrandWordmark size="xs" />
+          </Link>
+          <span aria-hidden="true" className="text-xs text-[#CBD5E1]">
+            ·
+          </span>
+          <p className="min-w-0 text-xs leading-relaxed text-[#5B6779]">
+            Agregator Loker &amp; Analisis CV Gratis untuk Mahasiswa Indonesia
+          </p>
+        </div>
 
         <nav
           aria-label="Navigasi kaki halaman"

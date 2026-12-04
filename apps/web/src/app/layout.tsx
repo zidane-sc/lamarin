@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Schibsted_Grotesk } from "next/font/google";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
@@ -14,10 +14,62 @@ const schibstedGrotesk = Schibsted_Grotesk({
   display: "swap",
 });
 
+function resolveMetadataBase(): URL {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    try {
+      return new URL(configured);
+    } catch {
+      // Fallback to default production origin if env is malformed.
+    }
+  }
+  return new URL("https://lamarin-drab.vercel.app");
+}
+
+const SITE_TITLE = "LamarIn — Agregator Lowongan & AI CV Review Mahasiswa Indonesia";
+const SITE_DESCRIPTION =
+  "Jelajahi lowongan magang dan kerja pemula terkurasi dari berbagai portal karir Indonesia, lengkap dengan evaluasi CV berbasis AI dan pelacak lamaran pribadi.";
+
+export const viewport: Viewport = {
+  themeColor: "#0F766E",
+};
+
 export const metadata: Metadata = {
-  title: "LamarIn — Agregator Lowongan & AI CV Review Mahasiswa Indonesia",
-  description:
-    "Jelajahi lowongan magang dan kerja pemula terkurasi dari berbagai portal karir Indonesia, lengkap dengan evaluasi CV berbasis AI dan pelacak lamaran pribadi.",
+  metadataBase: resolveMetadataBase(),
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  applicationName: "LamarIn",
+  manifest: "/site.webmanifest",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    shortcut: "/favicon.ico",
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
+  },
+  openGraph: {
+    type: "website",
+    locale: "id_ID",
+    siteName: "LamarIn",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: "/brand/lamarin-og.png",
+        width: 1200,
+        height: 630,
+        alt: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    images: ["/brand/lamarin-og.png"],
+  },
 };
 
 export default async function RootLayout({

@@ -4,8 +4,8 @@ import { AlertTriangle, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { AuthSessionContext } from "@/lib/auth";
+import { BrandLogo } from "./BrandLogo";
 import { buttonVariants } from "./Button";
-import { Chip } from "./Chip";
 import { cn } from "./cn";
 import { extractInitials } from "./initials";
 import { getDisplayName, isNavItemActive, MobileNav, PRIMARY_NAV_ITEMS } from "./MobileNav";
@@ -25,15 +25,14 @@ export function Masthead({ session }: MastheadProps) {
       <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-3 px-4 sm:px-6 lg:gap-4 lg:px-[52px]">
         <Link
           href="/"
-          className="flex min-w-0 shrink-0 items-center gap-2.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+          className="flex min-w-0 shrink-0 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
         >
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0F766E] text-base font-extrabold text-white">
-            L
-          </span>
-          <span className="text-[17px] font-extrabold tracking-tight text-[#111827]">LamarIn</span>
-          <Chip variant="teal" className="hidden sm:inline-flex">
-            AI Karir
-          </Chip>
+          <BrandLogo
+            markSize={36}
+            wordmarkSize="md"
+            showBadge
+            badgeClassName="hidden sm:inline-flex"
+          />
         </Link>
 
         <nav aria-label="Navigasi utama" className="hidden h-full items-center gap-1 lg:flex">

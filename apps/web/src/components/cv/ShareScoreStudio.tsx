@@ -26,6 +26,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BRAND_MARK_ARROW_PATH, BRAND_MARK_L_PATH } from "@/components/ui/BrandLogo";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
@@ -176,24 +177,57 @@ function renderShareCardCanvas(
   const isStory = format === "story";
   const topOffset = isStory ? 116 : 72;
 
-  // Brand header: LamarIn L mark + tag
-  drawRoundedRect(ctx, padX, topOffset, 56, 56, 14);
-  ctx.fillStyle = "#0F766E";
+  // Brand header: official LamarIn L + launch arrow mark + dual-tone wordmark
+  const markSize = 56;
+  const markBgGradient = ctx.createLinearGradient(
+    padX + 3.5,
+    topOffset + 1.75,
+    padX + markSize - 3.5,
+    topOffset + markSize - 1.75,
+  );
+  markBgGradient.addColorStop(0, "#148F85");
+  markBgGradient.addColorStop(0.52, "#0F766E");
+  markBgGradient.addColorStop(1, "#0A5A54");
+
+  drawRoundedRect(ctx, padX, topOffset, markSize, markSize, 13.5);
+  ctx.fillStyle = markBgGradient;
   ctx.fill();
-  ctx.strokeStyle = "rgba(153, 246, 228, 0.4)";
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = `800 30px ${fontStack}`;
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "center";
-  ctx.fillText("L", padX + 28, topOffset + 29);
+  if (typeof Path2D !== "undefined") {
+    ctx.save();
+    ctx.translate(padX, topOffset);
+    const scale = markSize / 64;
+    ctx.scale(scale, scale);
 
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill(new Path2D(BRAND_MARK_L_PATH));
+
+    const arrowGradient = ctx.createLinearGradient(31, 33, 50, 14);
+    arrowGradient.addColorStop(0, "#2DD4BF");
+    arrowGradient.addColorStop(1, "#99F6E4");
+    ctx.fillStyle = arrowGradient;
+    ctx.fill(new Path2D(BRAND_MARK_ARROW_PATH));
+    ctx.restore();
+  } else {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `800 30px ${fontStack}`;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    ctx.fillText("L", padX + 28, topOffset + 29);
+  }
+
+  ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  ctx.font = `700 26px ${fontStack}`;
+  ctx.font = `800 26px ${fontStack}`;
+  const lamarText = "Lamar";
   ctx.fillStyle = "#FFFFFF";
-  ctx.fillText("LamarIn", padX + 74, topOffset + 20);
+  ctx.fillText(lamarText, padX + 74, topOffset + 20);
+  const lamarWidth = ctx.measureText(lamarText).width;
+  ctx.fillStyle = "#2DD4BF";
+  ctx.fillText("In", padX + 74 + lamarWidth, topOffset + 20);
   ctx.font = `500 18px ${fontStack}`;
   ctx.fillStyle = "#99F6E4";
   ctx.fillText("AI CV Review", padX + 74, topOffset + 46);

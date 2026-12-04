@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="LamarIn">
+  <defs>
+    <linearGradient id="lm-bg" x1="4" y1="2" x2="60" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#148F85"/>
+      <stop offset="52%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#0A5A54"/>
+    </linearGradient>
+    <linearGradient id="lm-arrow" x1="31" y1="33" x2="50" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#99F6E4"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#lm-bg)"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+  <path d="M14 16.5C14 15.12 15.12 14 16.5 14H21C22.38 14 23.5 15.12 23.5 16.5V38.75C23.5 39.72 24.28 40.5 25.25 40.5H47.5C48.88 40.5 50 41.62 50 43V47.5C50 48.88 48.88 50 47.5 50H18.5C16.01 50 14 47.99 14 45.5V16.5Z" fill="#FFFFFF"/>
+  <path d="M31 17.1C31 15.39 32.39 14 34.1 14H47.5C48.88 14 50 15.12 50 16.5V29.9C50 31.61 48.61 33 46.9 33C45.19 33 43.8 31.61 43.8 29.9V24.58L35.89 32.49C34.68 33.7 32.72 33.7 31.51 32.49C30.3 31.28 30.3 29.32 31.51 28.11L39.42 20.2H34.1C32.39 20.2 31 18.81 31 17.1Z" fill="url(#lm-arrow)"/>
+</svg>

@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <meta name="supported-color-schemes" content="light" />
+  <title>Verifikasi Email Akun LamarIn</title>
+</head>
+<body style="margin:0;padding:0;background-color:#F5F7FA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#111827;">
+  <!-- Preheader -->
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">
+    Konfirmasi alamat email kamu untuk mengaktifkan AI CV Review, skor kecocokan lowongan, dan pelacak lamaran di LamarIn.
+  </div>
+
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#F5F7FA;padding:32px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background-color:#FFFFFF;border:1px solid #E5E7EB;border-radius:14px;overflow:hidden;">
+          <!-- Midnight Petrol Brand Header -->
+          <tr>
+            <td style="background-color:#042F2E;background-image:linear-gradient(135deg,#042F2E 0%,#134E4A 100%);padding:24px 28px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                <tr>
+                  <td align="left" valign="middle">
+                    <a href="{{ .SiteURL }}" target="_blank" style="text-decoration:none;display:inline-block;">
+                      <img
+                        src="{{ .SiteURL }}/brand/lamarin-email-dark.png"
+                        alt="LamarIn"
+                        width="168"
+                        height="43"
+                        style="display:block;border:0;outline:none;text-decoration:none;width:168px;height:43px;color:#FFFFFF;font-size:20px;font-weight:800;letter-spacing:-0.02em;"
+                      />
+                    </a>
+                  </td>
+                  <td align="right" valign="middle">
+                    <span style="display:inline-block;padding:5px 11px;border-radius:999px;background-color:#0B3D3A;border:1px solid #2A6F69;color:#99F6E4;font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;">
+                      Verifikasi Akun
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Main Content -->
+          <tr>
+            <td style="padding:32px 28px 24px 28px;">
+              <h1 style="margin:0 0 12px 0;font-size:22px;line-height:1.25;font-weight:800;letter-spacing:-0.02em;color:#111827;">
+                Konfirmasi Email Akun LamarIn Kamu
+              </h1>
+              <p style="margin:0 0 18px 0;font-size:15px;line-height:1.6;color:#334155;">
+                Halo! Satu langkah lagi untuk mengaktifkan akun <strong>LamarIn</strong> kamu. Klik tombol di bawah untuk memverifikasi alamat email dan mulai menggunakan:
+              </p>
+
+              <!-- Feature Highlights -->
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#F0FDFA;border:1px solid #99F6E4;border-radius:10px;margin:0 0 24px 0;">
+                <tr>
+                  <td style="padding:14px 16px;font-size:13.5px;line-height:1.6;color:#115E59;">
+                    <div style="margin-bottom:4px;"><strong>&#10003;</strong> AI CV Review &amp; skor kesiapan per bagian</div>
+                    <div style="margin-bottom:4px;"><strong>&#10003;</strong> Skor kecocokan lowongan transparan (45 / 35 / 20)</div>
+                    <div><strong>&#10003;</strong> Pencarian Pintar AI &amp; Pelacak Lamaran pribadi</div>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Primary CTA -->
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:0 0 24px 0;">
+                <tr>
+                  <td align="left">
+                    <a
+                      href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=signup&amp;next=/cv"
+                      target="_blank"
+                      style="display:inline-block;background-color:#0F766E;color:#FFFFFF;font-size:15px;font-weight:700;line-height:1.2;text-decoration:none;padding:14px 26px;border-radius:9px;"
+                    >
+                      Verifikasi Email Sekarang &rarr;
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:0 0 10px 0;font-size:13px;line-height:1.55;color:#5B6779;">
+                Tombol tidak bisa diklik? Salin dan tempel tautan berikut ke browser kamu:
+              </p>
+              <div style="background-color:#F9FAFB;border:1px solid #E5E7EB;border-radius:8px;padding:10px 12px;margin:0 0 22px 0;word-break:break-all;font-size:12px;line-height:1.5;color:#0F766E;">
+                {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=signup&amp;next=/cv
+              </div>
+
+              <p style="margin:0;font-size:12.5px;line-height:1.55;color:#5B6779;">
+                Tautan ini berlaku terbatas dan dapat dibuka dari perangkat mana saja. Jika kamu tidak merasa mendaftar di LamarIn, abaikan email ini dengan aman.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="border-top:1px solid #E5E7EB;background-color:#F9FAFB;padding:18px 28px;">
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#5B6779;">
+                <strong style="color:#111827;">LamarIn</strong> &middot; Agregator Loker &amp; Analisis CV Gratis untuk Mahasiswa Indonesia
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

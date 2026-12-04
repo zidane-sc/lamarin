@@ -5,8 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { AuthSessionContext } from "@/lib/auth";
+import { BrandLogo } from "./BrandLogo";
 import { buttonVariants } from "./Button";
-import { Chip } from "./Chip";
 import { cn } from "./cn";
 import { Monogram } from "./Monogram";
 import { SignOutButton } from "./SignOutButton";
@@ -110,15 +110,9 @@ export function MobileNav({ session }: MobileNavProps) {
               <Link
                 href="/"
                 onClick={() => setOpen(false)}
-                className="flex min-h-[44px] items-center gap-2.5 rounded-lg"
+                className="flex min-h-[44px] items-center rounded-lg"
               >
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#0F766E] text-base font-extrabold text-white">
-                  L
-                </span>
-                <span className="text-base font-extrabold tracking-tight text-[#111827]">
-                  LamarIn
-                </span>
-                <Chip variant="teal">AI Karir</Chip>
+                <BrandLogo markSize={36} wordmarkSize="sm" showBadge />
               </Link>
 
               <button
