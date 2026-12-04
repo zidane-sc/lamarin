@@ -115,7 +115,7 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
 
 ---
 
-## M7 — QA, Security Hardening, & Kesiapan Deploy *(Lokal Terverifikasi — Menunggu Deploy Vercel)*
+## M7 — QA, Security Hardening, & Public Deploy *(Selesai & Terverifikasi Live — `2026-12-03` – `2026-12-04`)*
 - **Tanggal / Agent:** `2026-12-03` (Orchestrator QA & Security Sweep)
 - **Ringkasan Verifikasi & Perbaikan:**
   - **Dependency Hardening:** Upgrade `zod` ke `^4.6.7` di seluruh workspace sehingga `pnpm audit --prod --audit-level=high` bersih (`0` kerentanan).
@@ -147,5 +147,5 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
   - **Admin, Live Dispatch, & Cleanup:** Role guard non-admin (`403`), `/admin/scraper` (`200` desktop & mobile), trigger manual `POST /api/admin/scraper/trigger` (`portal: "remotive"`) setelah `GITHUB_DISPATCH_TOKEN` terpasang mengembalikan **`202 Accepted`** dan memicu GitHub Actions run **`47176627993`** hingga **`success`** (`39s`, `revalidated: true`), toggle `Unggulan` + restore `200`, ekspor CSV menetralkan payload `'=SUM(1+1)` & `'=cmd|`, serta penghapusan penuh `DELETE /api/account/cv-data` (`storage` bucket `cv-files` kembali `0` file dan DB kembali bersih ke `136` lowongan aktif & `0` profil uji).
   - **Custom SMTP & Email Templates (Brevo):** Custom SMTP Brevo (`smtp-relay.brevo.com:587`) beserta template HTML brand LamarIn (`Confirm sign up` & `Reset password` berbasis `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}...`) terpasang di Supabase Auth. Setelah menonaktifkan pembatasan IP dinamis SMTP key di Brevo, uji kirim live dari `/forgot-password` (`POST /auth/v1/recover` → `200 OK`) dan `/register` ke alamat non-org (`POST /auth/v1/signup` → `200 OK`, redirect ke `/verify-email`, user uji dibersihkan kembali) berhasil mulus.
   - **Aset QR Code Pameran:** `docs/design/lamarin-demo-qr.png` (`1024×1024`) dan `docs/design/lamarin-demo-qr.svg` dibuat & terverifikasi *decode* ke `https://lamarin-drab.vercel.app`.
-- **Sisa Langkah dari Akun Pemilik:**
-  - Akun admin pemilik sudah dibuat di Supabase Auth (`email_confirm: true`) dan dipromosikan menjadi `profiles.role = 'admin'` (`verified: true`); tersisa verifikasi klik tautan reset kata sandi yang sudah dikirim ke inbox & uji login admin di `/admin/scraper`. *(Opsional nanti: aktifkan Google OAuth jika ingin login 1-klik Google.)*
+- **Status Rilis Akhir (`M7` Tuntas):**
+  - Seluruh prasyarat produksi selesai dan terverifikasi: `12/12` env var Vercel (`sin1`), GitHub Actions cron + manual dispatch (`47176627993`), Brevo Custom SMTP + brand email templates (`{{ .TokenHash }}`), akun admin pemilik terkonfirmasi + reset kata sandi & login admin `/admin/scraper` terverifikasi pemilik, serta aset QR code pameran (`docs/design/lamarin-demo-qr.png`/`.svg`). *(Opsional di kemudian hari: aktifkan Google OAuth di Supabase Providers bila ingin login 1-klik Google.)*
