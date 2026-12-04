@@ -3,25 +3,40 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const sqlCalls = vi.hoisted(() => [] as Array<{ kind: string; sql: string; params?: unknown[] }>);
+const mockControl = vi.hoisted(() => ({
+  sqlCalls: [] as Array<{ kind: string; sql: string; params?: unknown[] }>,
+  postgresOptions: [] as Array<{ url: string; options: Record<string, unknown> }>,
+  remainingPolicies: [] as Array<{ policyname: string }>,
+  noticeToEmit: null as { severity: string; message: string } | null,
+}));
 
 vi.mock("postgres", () => {
-  const factory = vi.fn(() => {
+  const factory = vi.fn((url: string, options: Record<string, unknown>) => {
+    mockControl.postgresOptions.push({ url, options });
+    const onnotice = options.onnotice as ((notice: Record<string, unknown>) => void) | undefined;
+
     const fn = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      sqlCalls.push({ kind: "tagged", sql: strings.join("?"), params: values });
+      const joined = strings.join("?");
+      mockControl.sqlCalls.push({ kind: "tagged", sql: joined, params: values });
+      if (joined.includes("FROM pg_policies")) {
+        return mockControl.remainingPolicies;
+      }
       return [];
     });
 
     const tx = {
       unsafe: vi.fn(async (query: string, params?: unknown[]) => {
-        sqlCalls.push({ kind: "txUnsafe", sql: query, params });
+        mockControl.sqlCalls.push({ kind: "txUnsafe", sql: query, params });
+        if (mockControl.noticeToEmit && query.includes("cv_files_verified_owner_select")) {
+          onnotice?.(mockControl.noticeToEmit);
+        }
         return [];
       }),
     };
 
     return Object.assign(fn, {
       unsafe: vi.fn(async (query: string, params?: unknown[]) => {
-        sqlCalls.push({ kind: "unsafe", sql: query, params });
+        mockControl.sqlCalls.push({ kind: "unsafe", sql: query, params });
         return [];
       }),
       begin: vi.fn(async (cb: (txArg: typeof tx) => Promise<void>) => {
@@ -40,7 +55,10 @@ describe("security hardening migration & migration runner", () => {
   const originalDirectUrl = process.env.DIRECT_URL;
 
   beforeEach(() => {
-    sqlCalls.length = 0;
+    mockControl.sqlCalls.length = 0;
+    mockControl.postgresOptions.length = 0;
+    mockControl.remainingPolicies = [];
+    mockControl.noticeToEmit = null;
     process.env.DIRECT_URL = "postgres://postgres:postgres@127.0.0.1:5432/lamarin_test";
   });
 
@@ -122,8 +140,10 @@ describe("security hardening migration & migration runner", () => {
       "0002_security_hardening_rls.sql",
     ]);
 
-    expect(sqlCalls[0]?.sql).toContain("CREATE TABLE IF NOT EXISTS public._lamarin_migrations");
-    const ledgerHardening = sqlCalls[1]?.sql ?? "";
+    expect(mockControl.sqlCalls[0]?.sql).toContain(
+      "CREATE TABLE IF NOT EXISTS public._lamarin_migrations",
+    );
+    const ledgerHardening = mockControl.sqlCalls[1]?.sql ?? "";
     expect(ledgerHardening).toContain(
       "ALTER TABLE public._lamarin_migrations ENABLE ROW LEVEL SECURITY",
     );
@@ -135,5 +155,38 @@ describe("security hardening migration & migration runner", () => {
     expect(ledgerHardening).toContain(
       "IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role')",
     );
+    expect(summary.warnings).toEqual([]);
+    expect(summary.remainingStoragePolicies).toEqual([]);
+  });
+
+  it("surfaces Postgres WARNING notices, reports lingering storage policies, enforces strictSecurityPolicies, and defaults remote URLs to ssl: require", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    process.env.DIRECT_URL = "postgresql://postgres:secret@db.example.supabase.co:5432/postgres";
+    mockControl.noticeToEmit = {
+      severity: "WARNING",
+      message: "Skipping storage.objects RLS policy drops: must be owner of table objects",
+    };
+    mockControl.remainingPolicies = [
+      { policyname: "cv_files_verified_owner_select" },
+      { policyname: "cv_files_verified_owner_insert" },
+    ];
+
+    try {
+      const summary = await runMigrations();
+      expect(mockControl.postgresOptions[0]?.options).toMatchObject({ ssl: "require" });
+      expect(summary.remainingStoragePolicies).toEqual([
+        "cv_files_verified_owner_select",
+        "cv_files_verified_owner_insert",
+      ]);
+      expect(summary.warnings.some((w) => w.includes("postgres WARNING"))).toBe(true);
+      expect(summary.warnings.some((w) => w.includes("SECURITY WARNING"))).toBe(true);
+      expect(warnSpy).toHaveBeenCalled();
+
+      await expect(runMigrations({ strictSecurityPolicies: true })).rejects.toThrow(
+        /Legacy direct-client storage\.objects policies still present/,
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

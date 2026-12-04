@@ -269,16 +269,39 @@ function extractClientIp(req: Request): string {
       req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim(),
       req.headers.get("x-real-ip")?.trim(),
     ];
-  } else if (trustProxyHeaders || !isProduction) {
+  } else if (isProduction) {
+    if (!trustProxyHeaders) {
+      // In non-Vercel production without explicit trusted proxy configuration, never trust client-spoofable forwarded headers.
+      return "unknown";
+    }
+
+    const configuredHeader = process.env.TRUSTED_PROXY_IP_HEADER?.trim().toLowerCase();
+    if (configuredHeader) {
+      if (!Object.hasOwn(ALLOWED_TRUSTED_IP_HEADERS, configuredHeader)) {
+        return "unknown";
+      }
+      if (configuredHeader === "x-forwarded-for") {
+        candidates = [
+          extractRightmostValidIp(req.headers.get("x-forwarded-for"), parseTrustedProxyHops()),
+        ];
+      } else {
+        candidates = [req.headers.get(configuredHeader)?.trim()];
+      }
+    } else {
+      // Non-Vercel TRUST_PROXY_HEADERS mode: never trust x-vercel-forwarded-for or leftmost x-forwarded-for.
+      candidates = [
+        req.headers.get("cf-connecting-ip")?.trim(),
+        req.headers.get("x-real-ip")?.trim(),
+        extractRightmostValidIp(req.headers.get("x-forwarded-for"), parseTrustedProxyHops()),
+      ];
+    }
+  } else {
     candidates = [
       req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim(),
       req.headers.get("cf-connecting-ip")?.split(",")[0]?.trim(),
       req.headers.get("x-real-ip")?.trim(),
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim(),
     ];
-  } else {
-    // In non-Vercel production without explicit trusted proxy configuration, never trust client-spoofable forwarded headers.
-    return "unknown";
   }
 
   for (const candidate of candidates) {

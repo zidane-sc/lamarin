@@ -545,6 +545,26 @@ export async function getCvProfileByIdForUser(
   return row ? projectCvProfileForClient(row) : null;
 }
 
+export async function getCvStoragePathByIdForUser(
+  userId: string,
+  cvId: string,
+): Promise<{ id: string; storagePath: string | null } | null> {
+  if (!isValidUuid(userId) || !isValidUuid(cvId)) {
+    return null;
+  }
+
+  const rows = await db
+    .select({
+      id: cvProfiles.id,
+      storagePath: cvProfiles.storagePath,
+    })
+    .from(cvProfiles)
+    .where(and(eq(cvProfiles.id, cvId.trim()), eq(cvProfiles.userId, userId.trim())))
+    .limit(1);
+
+  return rows[0] ?? null;
+}
+
 export async function listUserCvStoragePaths(userId: string): Promise<string[]> {
   if (!isValidUuid(userId)) {
     return [];

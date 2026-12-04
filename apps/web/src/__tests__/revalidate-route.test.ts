@@ -154,12 +154,70 @@ describe("POST /api/internal/revalidate", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("X-RateLimit-Limit")).toBe("30");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(checkRateLimitMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        bucketKey: "api:internal:revalidate:verified",
+        limit: 30,
+        windowSeconds: 60,
+      }),
+    );
     expect(acquireInFlightLockMock).toHaveBeenCalledWith(
       expect.stringMatching(/^webhook:revalidate:replay:[0-9a-f]{64}$/),
-      305,
+      605,
     );
     expect(revalidateTagMock).toHaveBeenCalledTimes(1);
     expect(revalidateTagMock).toHaveBeenCalledWith("jobs-catalog", { expire: 0 });
+  });
+
+  it("isolates invalid-signature floods from the verified webhook rate-limit bucket", async () => {
+    const rawSecret = "super-secret-webhook-key";
+    vi.stubEnv("REVALIDATE_WEBHOOK_SECRET", rawSecret);
+    vi.stubEnv("RATE_LIMIT_SALT", "test-rate-limit-salt");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("TRUST_PROXY_HEADERS", "");
+
+    const badRes = await POST(
+      new Request("https://app.lamarin.id/api/internal/revalidate", {
+        method: "POST",
+        headers: {
+          "x-lamarin-timestamp": String(Math.floor(Date.now() / 1000)),
+          "x-lamarin-signature": "deadbeef",
+        },
+        body: JSON.stringify({ tags: ["jobs-catalog"] }),
+      }),
+    );
+    expect(badRes.status).toBe(403);
+    expect(checkRateLimitMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bucketKey: expect.stringMatching(/^api:internal:revalidate:invalid:ip:[0-9a-f]{64}$/),
+      }),
+    );
+
+    const body = JSON.stringify({ tags: ["portal-status"] });
+    const nowSec = String(Math.floor(Date.now() / 1000));
+    const sig = createHmac("sha256", rawSecret)
+      .update(nowSec)
+      .update(".")
+      .update(body)
+      .digest("hex");
+    const validRes = await POST(
+      new Request("https://app.lamarin.id/api/internal/revalidate", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-lamarin-timestamp": nowSec,
+          "x-lamarin-signature": sig,
+        },
+        body,
+      }),
+    );
+    expect(validRes.status).toBe(200);
+    expect(checkRateLimitMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bucketKey: "api:internal:revalidate:verified",
+      }),
+    );
   });
 
   it("rejects replayed HMAC webhook requests with 403 and skips revalidateTag", async () => {

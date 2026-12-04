@@ -4,6 +4,17 @@ import { safeRedirectPath } from "@/lib/security/url";
 
 const PROTECTED_PAGE_PREFIXES = ["/cv", "/tracker", "/ai-search", "/admin"] as const;
 
+const PUBLIC_STATELESS_API_PATHS: Readonly<Record<string, true>> = {
+  "/api/status": true,
+  "/api/jobs/facets": true,
+  "/api/health": true,
+  "/api/internal/revalidate": true,
+};
+
+export function isPublicStatelessApiPath(pathname: string): boolean {
+  return Object.hasOwn(PUBLIC_STATELESS_API_PATHS, pathname);
+}
+
 function generateCspNonce(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -63,17 +74,25 @@ export function buildContentSecurityPolicy(nonce: string): string {
   return directives.join("; ");
 }
 
-function buildRedirectUrl(request: NextRequest, targetPathname: string): URL {
+function buildRedirectUrl(request: NextRequest, targetPathname: string): URL | null {
   const configuredAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim();
   if (configuredAppUrl) {
     try {
       const appUrl = new URL(configuredAppUrl);
-      if (appUrl.protocol === "http:" || appUrl.protocol === "https:") {
+      if (
+        (appUrl.protocol === "http:" || appUrl.protocol === "https:") &&
+        !appUrl.username &&
+        !appUrl.password
+      ) {
         return new URL(targetPathname, appUrl.origin);
       }
     } catch {
-      // Fall back to cloned request URL when NEXT_PUBLIC_APP_URL is invalid.
+      // Ignore malformed NEXT_PUBLIC_APP_URL and apply environment policy below.
     }
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    return null;
   }
 
   const redirectUrl = request.nextUrl.clone();
@@ -81,6 +100,44 @@ function buildRedirectUrl(request: NextRequest, targetPathname: string): URL {
   redirectUrl.search = "";
   redirectUrl.hash = "";
   return redirectUrl;
+}
+
+function buildProtectedRedirectResponse(
+  request: NextRequest,
+  targetPathname: string,
+  cspHeader: string,
+  options: {
+    searchParams?: Record<string, string>;
+    sourceResponse?: NextResponse;
+  } = {},
+): NextResponse {
+  const targetUrl = buildRedirectUrl(request, targetPathname);
+  if (!targetUrl) {
+    return new NextResponse("Konfigurasi domain aplikasi belum lengkap.", {
+      status: 500,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Security-Policy": cspHeader,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  if (options.searchParams) {
+    for (const [key, value] of Object.entries(options.searchParams)) {
+      targetUrl.searchParams.set(key, value);
+    }
+  }
+
+  const redirectResponse = NextResponse.redirect(targetUrl);
+  redirectResponse.headers.set("Content-Security-Policy", cspHeader);
+  redirectResponse.headers.set("Cache-Control", "no-store");
+  if (options.sourceResponse) {
+    for (const cookie of options.sourceResponse.cookies.getAll()) {
+      redirectResponse.cookies.set(cookie);
+    }
+  }
+  return redirectResponse;
 }
 
 export async function proxy(request: NextRequest) {
@@ -106,17 +163,21 @@ export async function proxy(request: NextRequest) {
     return res;
   };
 
+  // Never refresh Supabase sessions (or attach Set-Cookie) on stateless public APIs that may be cached.
+  if (isPublicStatelessApiPath(pathname)) {
+    return createNextResponse();
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!supabaseUrl || !supabaseAnonKey) {
     if (isProtectedPage) {
-      const loginUrl = buildRedirectUrl(request, "/login");
-      loginUrl.searchParams.set("next", safeRedirectPath(`${pathname}${search}`, "/cv"));
-      const redirectResponse = NextResponse.redirect(loginUrl);
-      redirectResponse.headers.set("Content-Security-Policy", cspHeader);
-      redirectResponse.headers.set("Cache-Control", "no-store");
-      return redirectResponse;
+      return buildProtectedRedirectResponse(request, "/login", cspHeader, {
+        searchParams: {
+          next: safeRedirectPath(`${pathname}${search}`, "/cv"),
+        },
+      });
     }
     return createNextResponse();
   }
@@ -140,6 +201,10 @@ export async function proxy(request: NextRequest) {
         for (const [key, value] of Object.entries(headers)) {
           response.headers.set(key, value);
         }
+        if (cookiesToSet.length > 0) {
+          response.headers.set("Cache-Control", "private, no-store");
+          response.headers.set("Vary", "Cookie");
+        }
       },
     },
   });
@@ -154,31 +219,19 @@ export async function proxy(request: NextRequest) {
 
   if (isProtectedPage) {
     if (!user) {
-      const loginUrl = buildRedirectUrl(request, "/login");
-      loginUrl.searchParams.set("next", safeRedirectPath(`${pathname}${search}`, "/cv"));
-
-      const redirectResponse = NextResponse.redirect(loginUrl);
-      redirectResponse.headers.set("Content-Security-Policy", cspHeader);
-      redirectResponse.headers.set("Cache-Control", "no-store");
-      for (const cookie of response.cookies.getAll()) {
-        redirectResponse.cookies.set(cookie);
-      }
-      return redirectResponse;
+      return buildProtectedRedirectResponse(request, "/login", cspHeader, {
+        searchParams: {
+          next: safeRedirectPath(`${pathname}${search}`, "/cv"),
+        },
+        sourceResponse: response,
+      });
     }
 
     if (!user.email_confirmed_at) {
-      const verifyUrl = buildRedirectUrl(request, "/verify-email");
-      if (user.email) {
-        verifyUrl.searchParams.set("email", user.email);
-      }
-
-      const redirectResponse = NextResponse.redirect(verifyUrl);
-      redirectResponse.headers.set("Content-Security-Policy", cspHeader);
-      redirectResponse.headers.set("Cache-Control", "no-store");
-      for (const cookie of response.cookies.getAll()) {
-        redirectResponse.cookies.set(cookie);
-      }
-      return redirectResponse;
+      return buildProtectedRedirectResponse(request, "/verify-email", cspHeader, {
+        searchParams: user.email ? { email: user.email } : undefined,
+        sourceResponse: response,
+      });
     }
   }
 

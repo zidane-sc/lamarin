@@ -166,22 +166,20 @@ export function normalizeSkillToken(skill: string): string {
     return "";
   }
 
-  const directAlias = SKILL_ALIASES[lowered];
-  if (directAlias) {
-    return directAlias;
+  if (Object.hasOwn(SKILL_ALIASES, lowered)) {
+    return SKILL_ALIASES[lowered] ?? lowered;
   }
 
   const punctuationCollapsed = lowered
     .replace(/[._\-/]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const collapsedAlias = SKILL_ALIASES[punctuationCollapsed];
-  if (collapsedAlias) {
-    return collapsedAlias;
+  if (Object.hasOwn(SKILL_ALIASES, punctuationCollapsed)) {
+    return SKILL_ALIASES[punctuationCollapsed] ?? punctuationCollapsed;
   }
 
   const tight = punctuationCollapsed.replace(/\s+/g, "");
-  return SKILL_ALIASES[tight] ?? tight;
+  return Object.hasOwn(SKILL_ALIASES, tight) ? (SKILL_ALIASES[tight] ?? tight) : tight;
 }
 
 function dedupeSkillEntries(skills: readonly string[]): Array<{ raw: string; key: string }> {
@@ -252,9 +250,8 @@ function resolveRegion(normalizedCity: string): string {
   if (!normalizedCity) {
     return "";
   }
-  const mapped = CITY_REGION_BY_NAME[normalizedCity];
-  if (mapped) {
-    return mapped;
+  if (Object.hasOwn(CITY_REGION_BY_NAME, normalizedCity)) {
+    return CITY_REGION_BY_NAME[normalizedCity] ?? normalizedCity;
   }
   if (normalizedCity.includes("jakarta")) {
     return "jabodetabek";
@@ -274,7 +271,9 @@ function computeClusterPoints(
     return 45;
   }
 
-  const related = RELATED_CLUSTERS[jobCluster] ?? [];
+  const related = Object.hasOwn(RELATED_CLUSTERS, jobCluster)
+    ? (RELATED_CLUSTERS[jobCluster] ?? [])
+    : [];
   for (const cluster of cvClusters) {
     if (related.includes(cluster)) {
       return 28;

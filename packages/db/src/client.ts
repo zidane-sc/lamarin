@@ -4,6 +4,69 @@ import * as schema from "./schema/index";
 
 export const STATEMENT_TIMEOUT_MS = 8000 as const;
 
+export type PgSslOption = "require" | "prefer" | "allow" | "verify-full" | false;
+
+const PG_SSL_MODE_MAP: Readonly<Record<string, PgSslOption>> = {
+  disable: false,
+  allow: "allow",
+  prefer: "prefer",
+  require: "require",
+  "verify-ca": "verify-full",
+  "verify-full": "verify-full",
+};
+
+function isLoopbackPgHost(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase().replace(/\.+$/, "");
+  return (
+    normalized.length === 0 ||
+    normalized === "localhost" ||
+    normalized.endsWith(".localhost") ||
+    normalized === "127.0.0.1" ||
+    normalized === "::1" ||
+    normalized === "[::1]"
+  );
+}
+
+/**
+ * Resolves explicit TLS settings for `postgres` clients.
+ * `postgres@3.4.10` defaults `ssl` to `false` (plaintext TCP) when `?sslmode=` is absent.
+ * - Preserves explicit URL parameters (`sslmode`, `ssl`, `sslrootcert=system`) without downgrading.
+ * - Honors `PGSSLMODE` env var when no URL TLS parameter is set.
+ * - Defaults remote/non-loopback hosts to `"require"` while allowing local loopback dev/test plaintext.
+ */
+export function resolvePgSslOption(url: string): PgSslOption | undefined {
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "require";
+  }
+
+  const hasExplicitUrlSsl =
+    Boolean(parsed.searchParams.get("sslmode")?.trim()) ||
+    Boolean(parsed.searchParams.get("ssl")?.trim()) ||
+    parsed.searchParams.get("sslrootcert")?.trim().toLowerCase() === "system";
+
+  if (hasExplicitUrlSsl) {
+    return undefined;
+  }
+
+  const envSslMode = process.env.PGSSLMODE?.trim().toLowerCase();
+  if (envSslMode && Object.hasOwn(PG_SSL_MODE_MAP, envSslMode)) {
+    return PG_SSL_MODE_MAP[envSslMode];
+  }
+
+  // Unix domain sockets or loopback hosts stay configurable without forced TLS for local dev/CI.
+  if (isLoopbackPgHost(parsed.hostname) || parsed.searchParams.has("host")) {
+    const socketHost = parsed.searchParams.get("host")?.trim() ?? "";
+    if (isLoopbackPgHost(parsed.hostname) || socketHost.startsWith("/")) {
+      return undefined;
+    }
+  }
+
+  return "require";
+}
+
 export type DbSchema = typeof schema;
 export type Database = PostgresJsDatabase<DbSchema>;
 
@@ -44,9 +107,11 @@ interface CreatePgClientOptions {
 }
 
 function createPgClient(url: string, options: CreatePgClientOptions): Sql {
+  const ssl = resolvePgSslOption(url);
   return postgres(url, {
     prepare: options.prepare,
     max: options.max,
+    ...(ssl !== undefined ? { ssl } : {}),
     ...(options.maxPipeline !== undefined ? { max_pipeline: options.maxPipeline } : {}),
     idle_timeout: 20,
     connect_timeout: 10,

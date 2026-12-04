@@ -82,6 +82,7 @@ export interface AiUsageQuotaInput {
   limit: number;
   windowSeconds: number;
   includeStatuses?: readonly AiUsageStatus[];
+  operation?: string;
 }
 
 export interface RecordAiUsageLogInput {
@@ -264,6 +265,17 @@ export async function getAiUsageQuotaStatus(input: AiUsageQuotaInput): Promise<A
     }
   }
 
+  let operationCondition: SQL;
+  if (input.operation !== undefined) {
+    const normalizedOperation = input.operation.trim();
+    if (normalizedOperation.length === 0) {
+      throw new Error("Invalid AI usage quota parameters");
+    }
+    operationCondition = sql`COALESCE(${aiUsageLogs.metadataJson}->>'operation', '') = ${normalizedOperation}`;
+  } else {
+    operationCondition = sql`COALESCE(${aiUsageLogs.metadataJson}->>'operation', '') <> 'cv_reembed'`;
+  }
+
   const rows = await getDb()
     .select({
       count: sql<number>`count(*)::int`,
@@ -276,6 +288,7 @@ export async function getAiUsageQuotaStatus(input: AiUsageQuotaInput): Promise<A
         eq(aiUsageLogs.userId, normalizedUserId),
         eq(aiUsageLogs.actionType, input.actionType),
         statusCondition,
+        operationCondition,
         sql`COALESCE(${aiUsageLogs.metadataJson}->>'cacheHit', 'false') <> 'true'`,
         sql`${aiUsageLogs.createdAt} >= now() - make_interval(secs => ${input.windowSeconds})`,
       ),

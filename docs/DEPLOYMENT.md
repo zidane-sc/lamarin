@@ -28,14 +28,14 @@ Buat **Fine-grained Personal Access Token (PAT)** di GitHub (`Settings -> Develo
    - `NEXT_PUBLIC_SUPABASE_URL` (`https://<project-ref>.supabase.co`)
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` *(server-only)*
-   - `DATABASE_URL` — **Transaction Pooler** port `6543` (`?pgbouncer=true`) untuk runtime serverless Vercel
-   - `DIRECT_URL` — **Session Pooler** port `5432` (`postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`) untuk migrasi & GitHub Actions *(penting: Direct host `db.<ref>.supabase.co` di Free Tier bersifat IPv6-only sehingga runner IPv4 seperti GitHub Actions membutuhkan **Session Pooler** port `5432`)*
-3. Jalankan migrasi SQL (`0000_initial_tables.sql` & `0001_extensions_indexes_rls.sql`) ke database produksi (tanpa `--local-compat`):
+   - `DATABASE_URL` — **Transaction Pooler** port `6543` (`?pgbouncer=true&sslmode=require`) untuk runtime serverless Vercel
+   - `DIRECT_URL` — **Session Pooler** port `5432` (`postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require`) untuk migrasi & GitHub Actions *(penting: Direct host `db.<ref>.supabase.co` di Free Tier bersifat IPv6-only sehingga runner IPv4 seperti GitHub Actions membutuhkan **Session Pooler** port `5432`; klien `@lamarin/db` juga otomatis menegakkan TLS `"require"` untuk host non-loopback)*
+3. Jalankan migrasi SQL (`0000_initial_tables.sql`, `0001_extensions_indexes_rls.sql`, & `0002_security_hardening_rls.sql`) ke database produksi (tanpa `--local-compat`, gunakan `--strict-security` untuk fail-closed bila policy storage lama masih tersisa):
    ```bash
-   DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres" \
-     pnpm db:migrate
+   DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require" \
+     pnpm db:migrate -- --strict-security
    ```
-   > **Catatan Storage Policy:** Migrasi otomatis membuat bucket privat `cv-files` (`public = false`, batas 5 MB, `application/pdf`). Jika log migrasi menampilkan `WARNING: Skipping storage.objects RLS policies` karena pembatasan kepemilikan `supabase_storage_admin`, buka **Supabase Dashboard -> Storage -> Policies** pada bucket `cv-files` dan buat policy owner berbasis `public.is_verified_user()` + folder `(storage.foldername(name))[1] = auth.uid()::text`.
+   > **Catatan Storage Policy:** Migrasi `0002` mengunci bucket privat `cv-files` (`public = false`, batas **3 MB**, `application/pdf`) secara **server-only (`service_role`)** dan menghapus policy akses langsung klien `cv_files_verified_owner_*` pada `storage.objects`. Jika log migrasi menampilkan `SECURITY WARNING` karena pembatasan kepemilikan `supabase_storage_admin`, buka **Supabase Dashboard -> Storage -> Policies** pada bucket `cv-files` dan hapus policy `cv_files_verified_owner_*` secara manual.
 4. Konfigurasi **Authentication -> Providers, URL Configuration, & Email Templates**:
    - **Email Provider:** Pastikan **Confirm email = ON** (wajib untuk penegakan anti-bypass).
    - **Google OAuth (opsional tapi disarankan untuk demo cepat):** Aktifkan Google Provider dan isi Client ID & Secret dari Google Cloud Console.
@@ -78,8 +78,8 @@ Siapkan juga `GEMINI_API_KEY` (mendukung 1 key atau beberapa key dipisahkan koma
 | `NEXT_PUBLIC_SUPABASE_URL` | Publik (`NEXT_PUBLIC_`) | URL project Supabase |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Publik (`NEXT_PUBLIC_`) | Anon key Supabase |
 | `NEXT_PUBLIC_APP_URL` | Publik (`NEXT_PUBLIC_`) | Origin produksi exact, mis. `https://lamarin.vercel.app` *(tanpa trailing slash)* |
-| `DATABASE_URL` | Server-only | Connection string Transaction Pooler port `6543` (`?pgbouncer=true`) |
-| `DIRECT_URL` | Server-only | Connection string Direct port `5432` |
+| `DATABASE_URL` | Server-only | Connection string Transaction Pooler port `6543` (`?pgbouncer=true&sslmode=require`) |
+| `DIRECT_URL` | Server-only | Connection string Direct / Session Pooler port `5432` (`?sslmode=require`) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only | Service role key Supabase |
 | `GEMINI_API_KEY` | Server-only | Google AI Studio API Key |
 | `RATE_LIMIT_SALT` | Server-only | Random 64-char hex |
@@ -107,7 +107,7 @@ Di repository GitHub (**Settings -> Secrets and variables -> Actions -> Reposito
 Lalu isi katalog lowongan & vektor awal ke Supabase produksi (bisa lewat CLI lokal atau langsung memicu workflow **Daily Job Scraper & Vector Indexing** di tab GitHub Actions):
 
 ```bash
-DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres" \
+DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require" \
 DATABASE_URL="$DIRECT_URL" \
 GEMINI_API_KEY="<GEMINI_API_KEY>" \
 APP_REVALIDATE_URL="https://<domain-anda>.vercel.app/api/internal/revalidate" \
@@ -118,7 +118,7 @@ REVALIDATE_WEBHOOK_SECRET="<REVALIDATE_WEBHOOK_SECRET>" \
 Jika ada lowongan tanpa embedding vektor, jalankan backfill:
 
 ```bash
-DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres" \
+DIRECT_URL="postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require" \
 DATABASE_URL="$DIRECT_URL" \
 GEMINI_API_KEY="<GEMINI_API_KEY>" \
   pnpm scraper:reembed -- --limit=200

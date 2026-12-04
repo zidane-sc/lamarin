@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as CatalogQueryModule from "@/lib/catalog/query";
 import type * as RateLimitModule from "@/lib/rate-limit";
 
 const {
@@ -8,20 +9,46 @@ const {
   checkRateLimitMock,
   exchangeCodeForSessionMock,
   hasSupabasePublicEnvMock,
+  createServerClientMock,
+  listActiveJobsMock,
+  getJobDetailByIdMock,
+  getAuthSessionContextMock,
 } = vi.hoisted(() => ({
   getCachedPortalStatusMock: vi.fn(),
   checkDbHealthMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
   exchangeCodeForSessionMock: vi.fn(),
   hasSupabasePublicEnvMock: vi.fn(),
+  createServerClientMock: vi.fn(),
+  listActiveJobsMock: vi.fn(),
+  getJobDetailByIdMock: vi.fn(),
+  getAuthSessionContextMock: vi.fn(),
 }));
 
-vi.mock("@/lib/catalog/query", () => ({
-  getCachedPortalStatus: getCachedPortalStatusMock,
+vi.mock("@supabase/ssr", () => ({
+  createServerClient: createServerClientMock,
+}));
+
+vi.mock("@/lib/catalog/query", async (importOriginal) => {
+  const actual = await importOriginal<typeof CatalogQueryModule>();
+  return {
+    ...actual,
+    getCachedPortalStatus: getCachedPortalStatusMock,
+  };
+});
+
+vi.mock("@/lib/auth", () => ({
+  getAuthSessionContext: getAuthSessionContextMock,
 }));
 
 vi.mock("@lamarin/db", () => ({
   checkDbHealth: checkDbHealthMock,
+  listActiveJobs: listActiveJobsMock,
+  getJobDetailById: getJobDetailByIdMock,
+  getActiveCvRefForUser: vi.fn().mockResolvedValue(null),
+  isValidUuid: (val: string) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val),
+  InvalidCursorError: class InvalidCursorError extends Error {},
 }));
 
 vi.mock("@/lib/rate-limit", async (importOriginal) => {
@@ -42,9 +69,11 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import { GET as getHealth } from "@/app/api/health/route";
+import { GET as getJobDetail } from "@/app/api/jobs/[id]/route";
+import { GET as getJobs } from "@/app/api/jobs/route";
 import { GET as getPublicStatus } from "@/app/api/status/route";
 import { GET as getAuthCallback } from "@/app/auth/callback/route";
-import { buildContentSecurityPolicy, proxy } from "@/proxy";
+import { buildContentSecurityPolicy, isPublicStatelessApiPath, proxy } from "@/proxy";
 
 const ALLOWED_RL = {
   allowed: true,
@@ -221,5 +250,91 @@ describe("Security Hardening Routes & CSP Nonce Proxy", () => {
     expect(protectedRes.status).toBe(307);
     expect(protectedRes.headers.get("Cache-Control")).toBe("no-store");
     expect(protectedRes.headers.get("Content-Security-Policy")).toContain("'strict-dynamic'");
+  });
+
+  it("proxy skips Supabase session refresh (no Set-Cookie) on stateless public APIs and fails closed on missing NEXT_PUBLIC_APP_URL in production", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://proj.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "anon-key");
+
+    expect(isPublicStatelessApiPath("/api/status")).toBe(true);
+    expect(isPublicStatelessApiPath("/api/jobs/facets")).toBe(true);
+    expect(isPublicStatelessApiPath("/api/health")).toBe(true);
+    expect(isPublicStatelessApiPath("/api/internal/revalidate")).toBe(true);
+    expect(isPublicStatelessApiPath("/api/cv")).toBe(false);
+
+    for (const apiPath of [
+      "/api/status",
+      "/api/jobs/facets",
+      "/api/health",
+      "/api/internal/revalidate",
+    ]) {
+      const res = await proxy(
+        new NextRequest(`https://app.lamarin.id${apiPath}`, {
+          headers: { cookie: "sb-proj-auth-token=stale-token" },
+        }),
+      );
+      expect(res.headers.get("set-cookie")).toBeNull();
+    }
+    expect(createServerClientMock).not.toHaveBeenCalled();
+
+    // Missing NEXT_PUBLIC_APP_URL in production must fail closed (500) rather than reflecting request Host
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "");
+    const failClosedRes = await proxy(
+      new NextRequest("https://evil.example.com/cv", {
+        headers: { host: "evil.example.com" },
+      }),
+    );
+    expect(failClosedRes.status).toBe(500);
+    expect(failClosedRes.headers.get("location")).toBeNull();
+    expect(failClosedRes.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("GET /api/jobs and GET /api/jobs/[id] always emit Vary: Cookie and force private, no-store whenever a Supabase auth cookie is present", async () => {
+    getAuthSessionContextMock.mockResolvedValue(null);
+    listActiveJobsMock.mockResolvedValue({
+      items: [],
+      nextCursor: null,
+      hasNextPage: false,
+    });
+    const jobId = "33333333-3333-4333-8333-333333333333";
+    getJobDetailByIdMock.mockResolvedValue({
+      id: jobId,
+      title: "Frontend Engineer",
+    });
+
+    const guestJobsRes = await getJobs(new Request("https://app.lamarin.id/api/jobs"));
+    expect(guestJobsRes.status).toBe(200);
+    expect(guestJobsRes.headers.get("Vary")).toBe("Cookie");
+    expect(guestJobsRes.headers.get("Cache-Control")).toContain("public, s-maxage=30");
+
+    const cookieJobsRes = await getJobs(
+      new Request("https://app.lamarin.id/api/jobs", {
+        headers: { cookie: "sb-proj-auth-token=expired-or-refreshing" },
+      }),
+    );
+    expect(cookieJobsRes.status).toBe(200);
+    expect(cookieJobsRes.headers.get("Vary")).toBe("Cookie");
+    expect(cookieJobsRes.headers.get("Cache-Control")).toBe("private, no-store");
+
+    const guestDetailRes = await getJobDetail(
+      new Request(`https://app.lamarin.id/api/jobs/${jobId}`),
+      { params: Promise.resolve({ id: jobId }) },
+    );
+    expect(guestDetailRes.status).toBe(200);
+    expect(guestDetailRes.headers.get("Vary")).toBe("Cookie");
+    expect(guestDetailRes.headers.get("Cache-Control")).toContain("public, s-maxage=60");
+
+    const cookieDetailRes = await getJobDetail(
+      new Request(`https://app.lamarin.id/api/jobs/${jobId}`, {
+        headers: { cookie: "sb-proj-auth-token.0=chunk" },
+      }),
+      { params: Promise.resolve({ id: jobId }) },
+    );
+    expect(cookieDetailRes.status).toBe(200);
+    expect(cookieDetailRes.headers.get("Vary")).toBe("Cookie");
+    expect(cookieDetailRes.headers.get("Cache-Control")).toBe("private, no-store");
   });
 });

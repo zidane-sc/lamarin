@@ -70,7 +70,10 @@ function decodeHtmlEntities(text: string): string {
       }
       return " ";
     }
-    return NAMED_HTML_ENTITIES[entity.toLowerCase()] ?? full;
+    const loweredEntity = entity.toLowerCase();
+    return Object.hasOwn(NAMED_HTML_ENTITIES, loweredEntity)
+      ? (NAMED_HTML_ENTITIES[loweredEntity] ?? full)
+      : full;
   });
 }
 

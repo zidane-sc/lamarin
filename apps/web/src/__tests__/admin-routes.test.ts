@@ -306,13 +306,15 @@ describe("M6 Admin CSV Guard & Admin API Routes", () => {
       expect(sanitizeCsvCell("\r=1")).toBe('"\'\r=1"');
     });
 
-    it("applies RFC-4180 double-quote escaping and quoting for commas, quotes, and newlines", () => {
+    it("applies RFC-4180 double-quote escaping and quoting for commas, semicolons, quotes, and newlines", () => {
       expect(sanitizeCsvCell('=HYPERLINK("https://evil.com","Klik")')).toBe(
         '"\'=HYPERLINK(""https://evil.com"",""Klik"")"',
       );
       expect(sanitizeCsvCell('Bagus, "cepat" sekali\nTerima kasih')).toBe(
         '"Bagus, ""cepat"" sekali\nTerima kasih"',
       );
+      expect(sanitizeCsvCell("Mantap; =CMD()")).toBe('"Mantap; =CMD()"');
+      expect(sanitizeCsvCell("=1;2")).toBe('"\'=1;2"');
       expect(sanitizeCsvCell("Normal teks")).toBe("Normal teks");
       expect(sanitizeCsvCell(5)).toBe("5");
     });

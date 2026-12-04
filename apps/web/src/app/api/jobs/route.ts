@@ -3,7 +3,7 @@ import { getAuthSessionContext } from "@/lib/auth";
 import { InvalidCatalogQueryError, parseCatalogSearchParams } from "@/lib/catalog/query";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
-import { clientIpHash } from "@/lib/security";
+import { clientIpHash, hasSupabaseAuthCookie } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
@@ -61,9 +61,10 @@ export async function GET(req: Request) {
       }),
     );
 
-    const cacheControl = session
-      ? "private, no-store"
-      : "public, s-maxage=30, stale-while-revalidate=60";
+    const cacheControl =
+      session || hasSupabaseAuthCookie(req)
+        ? "private, no-store"
+        : "public, s-maxage=30, stale-while-revalidate=60";
 
     return apiSuccess(result.items, {
       requestId,
@@ -76,6 +77,7 @@ export async function GET(req: Request) {
       headers: {
         ...rl.headers,
         "Cache-Control": cacheControl,
+        Vary: "Cookie",
       },
     });
   } catch (error) {

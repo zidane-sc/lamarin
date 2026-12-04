@@ -7,7 +7,7 @@ export type SerializableAdminFeedbackItem = Omit<AdminFeedbackItemDto, "createdA
 };
 
 const FORMULA_PREFIX_PATTERN = /^[=+\-@\t\r]/;
-const NEEDS_RFC4180_QUOTES_PATTERN = /[,"\r\n]/;
+const NEEDS_RFC4180_QUOTES_PATTERN = /[,;"\r\n]/;
 
 function stripLeadingControlsAndWhitespace(text: string): string {
   let index = 0;

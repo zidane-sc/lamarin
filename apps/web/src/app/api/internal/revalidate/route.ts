@@ -15,7 +15,7 @@ const MAX_WEBHOOK_BYTES = 16_384;
 const REVALIDATE_RATE_LIMIT = 30;
 const REVALIDATE_RATE_WINDOW_SECONDS = 60;
 const REVALIDATE_MAX_SKEW_SECONDS = 300;
-const REVALIDATE_REPLAY_TTL_SECONDS = REVALIDATE_MAX_SKEW_SECONDS + 5;
+const REVALIDATE_REPLAY_TTL_SECONDS = REVALIDATE_MAX_SKEW_SECONDS * 2 + 5;
 const ALLOWED_TAGS = ["jobs-catalog", "portal-status"] as const;
 
 const revalidateBodySchema = z
@@ -34,31 +34,6 @@ export async function POST(req: Request) {
       message: "Konfigurasi webhook belum lengkap.",
       requestId,
     });
-  }
-
-  let rl: CheckRateLimitResult;
-  try {
-    const ipHash = clientIpHash(req);
-    rl = await checkRateLimit({
-      bucketKey: `api:internal:revalidate:ip:${ipHash}`,
-      limit: REVALIDATE_RATE_LIMIT,
-      windowSeconds: REVALIDATE_RATE_WINDOW_SECONDS,
-    });
-  } catch {
-    return apiError({
-      code: "INTERNAL_ERROR",
-      status: 503,
-      message: "Layanan revalidasi sementara tidak tersedia.",
-      requestId,
-    });
-  }
-
-  if (!rl.allowed) {
-    return rateLimitExceededResponse(
-      rl,
-      "Terlalu banyak permintaan revalidasi. Silakan tunggu sebentar.",
-      requestId,
-    );
   }
 
   const timestamp = req.headers.get("x-lamarin-timestamp") ?? "";
@@ -97,7 +72,44 @@ export async function POST(req: Request) {
     });
   }
 
-  if (!verifyHmacSignature(rawBody, signature, timestamp, secret, REVALIDATE_MAX_SKEW_SECONDS)) {
+  const isSignatureValid = verifyHmacSignature(
+    rawBody,
+    signature,
+    timestamp,
+    secret,
+    REVALIDATE_MAX_SKEW_SECONDS,
+  );
+
+  // Isolate invalid-signature traffic into a per-IP bucket so unauthenticated floods
+  // (even when non-Vercel proxy headers collapse to "unknown") cannot starve valid HMAC webhooks.
+  let rl: CheckRateLimitResult;
+  try {
+    const bucketKey = isSignatureValid
+      ? "api:internal:revalidate:verified"
+      : `api:internal:revalidate:invalid:ip:${clientIpHash(req)}`;
+    rl = await checkRateLimit({
+      bucketKey,
+      limit: REVALIDATE_RATE_LIMIT,
+      windowSeconds: REVALIDATE_RATE_WINDOW_SECONDS,
+    });
+  } catch {
+    return apiError({
+      code: "INTERNAL_ERROR",
+      status: 503,
+      message: "Layanan revalidasi sementara tidak tersedia.",
+      requestId,
+    });
+  }
+
+  if (!rl.allowed) {
+    return rateLimitExceededResponse(
+      rl,
+      "Terlalu banyak permintaan revalidasi. Silakan tunggu sebentar.",
+      requestId,
+    );
+  }
+
+  if (!isSignatureValid) {
     return apiError({
       code: "FORBIDDEN",
       status: 403,

@@ -558,6 +558,46 @@ describe("ai-search repository", () => {
         },
       ]);
     });
+
+    it("excludes cv_reembed logs from default quota and scopes accurately when operation is specified", async () => {
+      const serverNow = new Date("2026-12-03T01:00:00.000Z");
+      mockState.selectQueue.push(
+        [{ count: 2, oldestInWindow: serverNow, serverNow }],
+        [{ count: 5, oldestInWindow: serverNow, serverNow }],
+      );
+
+      await getAiUsageQuotaStatus({
+        userId: "550e8400-e29b-41d4-a716-446655440000",
+        actionType: "cv_review",
+        limit: 10,
+        windowSeconds: 86_400,
+      });
+
+      const defaultWhere = mockState.selectCalls[0]?.whereExpr;
+      expect(defaultWhere).toBeDefined();
+      if (defaultWhere) {
+        const compiled = dialect.sqlToQuery(defaultWhere);
+        expect(compiled.sql).toContain("<> 'cv_reembed'");
+      }
+
+      const reembedStatus = await getAiUsageQuotaStatus({
+        userId: "550e8400-e29b-41d4-a716-446655440000",
+        actionType: "cv_review",
+        operation: "cv_reembed",
+        limit: 15,
+        windowSeconds: 3600,
+        includeStatuses: ["success", "error"],
+      });
+
+      expect(reembedStatus.used).toBe(5);
+      expect(reembedStatus.remaining).toBe(10);
+      const reembedWhere = mockState.selectCalls[1]?.whereExpr;
+      expect(reembedWhere).toBeDefined();
+      if (reembedWhere) {
+        const compiled = dialect.sqlToQuery(reembedWhere);
+        expect(compiled.params).toContain("cv_reembed");
+      }
+    });
   });
 
   describe("hybridSearchJobs vector transaction path", () => {

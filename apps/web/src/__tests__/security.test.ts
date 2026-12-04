@@ -7,6 +7,7 @@ import {
   getRateLimitSalt,
   getTrustedAppOrigin,
   hashValueWithSalt,
+  hasSupabaseAuthCookie,
   hmacHashValue,
   safeExternalUrl,
   verifyHmacSignature,
@@ -394,6 +395,58 @@ describe("getRateLimitSalt, hashValueWithSalt, and clientIpHash", () => {
     expect(clientIpHash(spoofedCfOnlyOnVercel)).toBe(
       hashValueWithSalt("198.51.100.88", "prod-salt"),
     );
+
+    // Non-Vercel TRUST_PROXY_HEADERS must NEVER trust spoofed x-vercel-forwarded-for or leftmost x-forwarded-for
+    const nonVercelSpoofedReq = new Request("https://lamarin.id/api/test", {
+      headers: {
+        "x-vercel-forwarded-for": "198.51.100.99",
+        "x-forwarded-for": "198.51.100.1, 203.0.113.55",
+      },
+    });
+    expect(clientIpHash(nonVercelSpoofedReq)).toBe(hashValueWithSalt("203.0.113.55", "prod-salt"));
+
+    // Explicit TRUSTED_PROXY_IP_HEADER restricts extraction to that single allowlisted header
+    vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-real-ip");
+    const explicitHeaderReq = new Request("https://lamarin.id/api/test", {
+      headers: {
+        "x-vercel-forwarded-for": "198.51.100.99",
+        "cf-connecting-ip": "198.51.100.88",
+        "x-real-ip": "203.0.113.77",
+      },
+    });
+    expect(clientIpHash(explicitHeaderReq)).toBe(hashValueWithSalt("203.0.113.77", "prod-salt"));
+
+    // Explicit TRUSTED_PROXY_IP_HEADER=x-forwarded-for with TRUSTED_PROXY_HOPS=2 reads 2nd valid hop from right
+    vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-forwarded-for");
+    vi.stubEnv("TRUSTED_PROXY_HOPS", "2");
+    const multiHopReq = new Request("https://lamarin.id/api/test", {
+      headers: {
+        "x-forwarded-for": "198.51.100.1, 203.0.113.44, 10.0.0.5",
+      },
+    });
+    expect(clientIpHash(multiHopReq)).toBe(hashValueWithSalt("203.0.113.44", "prod-salt"));
+
+    // Unrecognized TRUSTED_PROXY_IP_HEADER fails closed to "unknown"
+    vi.stubEnv("TRUSTED_PROXY_IP_HEADER", "x-spoofed-header");
+    expect(clientIpHash(explicitHeaderReq)).toBe(hashValueWithSalt("unknown", "prod-salt"));
+  });
+
+  it("detects Supabase auth cookies cleanly via hasSupabaseAuthCookie", () => {
+    expect(hasSupabaseAuthCookie(new Request("https://lamarin.id/api/jobs"))).toBe(false);
+    expect(
+      hasSupabaseAuthCookie(
+        new Request("https://lamarin.id/api/jobs", {
+          headers: { cookie: "theme=light; other=1" },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      hasSupabaseAuthCookie(
+        new Request("https://lamarin.id/api/jobs", {
+          headers: { cookie: "theme=light; sb-proj-auth-token=abc123" },
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("blocks documentation/benchmark IPv4 & special IPv6 ranges and handles trailing dots linearly in safeExternalUrl", () => {

@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
-import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { MIN_PASSWORD_LENGTH } from "@/lib/validation/auth";
 
 export interface ResetPasswordFormProps {
@@ -92,29 +91,27 @@ export function ResetPasswordForm({ hasActiveSession = false }: ResetPasswordFor
     setIsSubmitting(true);
 
     try {
-      const supabase = createBrowserSupabaseClient();
-      const { error } = await supabase.auth.updateUser({
-        password,
+      const response = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ password }),
       });
 
-      if (error) {
-        const lowered = error.message.toLowerCase();
-        if (lowered.includes("session") || lowered.includes("authenticated")) {
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: { code?: string; message?: string };
+        } | null;
+        const message = body?.error?.message;
+
+        if (response.status === 401 || response.status === 403) {
           setErrorMessage(
-            "Sesi atur ulang kata sandi tidak ditemukan atau tautan sudah kedaluwarsa.",
+            message || "Sesi atur ulang kata sandi tidak ditemukan atau tautan sudah kedaluwarsa.",
           );
           setNeedsRecoveryLink(true);
-        } else if (
-          lowered.includes("different from the old password") ||
-          lowered.includes("same")
-        ) {
-          setErrorMessage("Kata sandi baru harus berbeda dari kata sandi sebelumnya.");
-        } else if (lowered.includes("password")) {
-          setErrorMessage(
-            `Kata sandi baru harus terdiri dari minimal ${MIN_PASSWORD_LENGTH} karakter yang aman.`,
-          );
         } else {
-          setErrorMessage("Gagal memperbarui kata sandi. Silakan coba lagi.");
+          setErrorMessage(message || "Gagal memperbarui kata sandi. Silakan coba lagi.");
         }
         setIsSubmitting(false);
         return;

@@ -664,4 +664,24 @@ describe("Deep tactical advice prompt zero-PII guarantee and fallback", () => {
       }),
     ).rejects.toThrow();
   });
+
+  it("guards SKILL_ALIASES and CITY_REGION_BY_NAME against Object.prototype keys", () => {
+    expect(normalizeSkillToken("constructor")).toBe("constructor");
+    expect(normalizeSkillToken("toString")).toBe("tostring");
+    expect(normalizeSkillToken("__proto__")).toBe("proto");
+
+    const protoCityScore = computeJobMatchScore({
+      vectorSimilarity: 0.7,
+      cvSkills: ["constructor", "toString"],
+      jobRequiredSkills: ["constructor"],
+      cvCluster: "software-it",
+      jobCluster: "software-it",
+      cvCity: "constructor",
+      jobCity: "toString",
+      jobWorkMode: "onsite",
+    });
+
+    expect(typeof protoCityScore.overallScore).toBe("number");
+    expect(protoCityScore.matchedSkills).toEqual(["constructor"]);
+  });
 });

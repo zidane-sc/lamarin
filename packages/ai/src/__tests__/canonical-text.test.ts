@@ -173,4 +173,21 @@ describe("canonical embedding text builders", () => {
     expect(text).not.toContain("Thamrin No. 10");
     expect(text.length).toBeLessThanOrEqual(CANONICAL_EMBEDDING_MAX_CHARS);
   });
+
+  it("does not resolve Object.prototype properties as named HTML entities", () => {
+    const text = buildJobEmbeddingText({
+      title: "Backend &constructor; &toString; Engineer",
+      categoryCluster: "software-it",
+      experienceLevel: "junior",
+      employmentType: "full_time",
+      workMode: "remote",
+      summaryShort: "Entities &valueOf; and &amp; stay safe.",
+    });
+
+    expect(text).toContain("&constructor;");
+    expect(text).toContain("&toString;");
+    expect(text).toContain("&valueOf;");
+    expect(text).not.toContain("[native code]");
+    expect(text).toContain("and & stay safe.");
+  });
 });

@@ -22,6 +22,7 @@ import {
   closeDbClients,
   getPgClient,
   isPgvectorIterativeScanSupported,
+  resolvePgSslOption,
   STATEMENT_TIMEOUT_MS,
 } from "../client";
 
@@ -159,5 +160,59 @@ describe("db client configuration", () => {
     expect(isPgvectorIterativeScanSupported("1.0.0")).toBe(true);
     expect(isPgvectorIterativeScanSupported("0.7.4")).toBe(false);
     expect(isPgvectorIterativeScanSupported(null)).toBe(false);
+  });
+
+  it("enforces TLS 'require' on remote PostgreSQL URLs while preserving explicit sslmode and local loopback plaintext", async () => {
+    const originalPgSslMode = process.env.PGSSLMODE;
+    delete process.env.PGSSLMODE;
+
+    try {
+      expect(
+        resolvePgSslOption("postgresql://postgres:secret@db.example.supabase.co:5432/postgres"),
+      ).toBe("require");
+      expect(
+        resolvePgSslOption(
+          "postgresql://postgres:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true",
+        ),
+      ).toBe("require");
+      expect(
+        resolvePgSslOption(
+          "postgresql://postgres:secret@db.example.supabase.co:5432/postgres?sslmode=verify-full",
+        ),
+      ).toBeUndefined();
+      expect(
+        resolvePgSslOption("postgresql://postgres:postgres@127.0.0.1:5432/lamarin_test"),
+      ).toBeUndefined();
+      expect(
+        resolvePgSslOption("postgresql://postgres:postgres@localhost:5432/lamarin_test"),
+      ).toBeUndefined();
+
+      process.env.PGSSLMODE = "verify-full";
+      expect(
+        resolvePgSslOption("postgresql://postgres:secret@db.example.supabase.co:5432/postgres"),
+      ).toBe("verify-full");
+      delete process.env.PGSSLMODE;
+
+      await closeDbClients();
+      postgresCalls.length = 0;
+      process.env.DIRECT_URL = "postgresql://postgres:secret@db.example.supabase.co:5432/postgres";
+      getPgClient("direct");
+      expect(postgresCalls[0]?.options).toMatchObject({
+        ssl: "require",
+      });
+
+      await closeDbClients();
+      postgresCalls.length = 0;
+      process.env.DIRECT_URL =
+        "postgresql://postgres:secret@db.example.supabase.co:5432/postgres?sslmode=verify-full";
+      getPgClient("direct");
+      expect(postgresCalls[0]?.options).not.toHaveProperty("ssl");
+    } finally {
+      if (originalPgSslMode === undefined) {
+        delete process.env.PGSSLMODE;
+      } else {
+        process.env.PGSSLMODE = originalPgSslMode;
+      }
+    }
   });
 });

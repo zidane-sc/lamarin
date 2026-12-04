@@ -2,7 +2,7 @@ import { getActiveCvRefForUser, getJobDetailById, isValidUuid } from "@lamarin/d
 import { getAuthSessionContext } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
-import { clientIpHash } from "@/lib/security";
+import { clientIpHash, hasSupabaseAuthCookie } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
@@ -74,9 +74,10 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       });
     }
 
-    const cacheControl = session
-      ? "private, no-store"
-      : "public, s-maxage=60, stale-while-revalidate=300";
+    const cacheControl =
+      session || hasSupabaseAuthCookie(req)
+        ? "private, no-store"
+        : "public, s-maxage=60, stale-while-revalidate=300";
 
     return apiSuccess(detail, {
       requestId,
@@ -84,6 +85,7 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       headers: {
         ...rl.headers,
         "Cache-Control": cacheControl,
+        Vary: "Cookie",
       },
     });
   } catch {

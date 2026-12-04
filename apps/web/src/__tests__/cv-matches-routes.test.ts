@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   requireVerifiedUser: vi.fn(),
   getActiveCvProfileForUser: vi.fn(),
   getCvProfileByIdForUser: vi.fn(),
+  getCvStoragePathByIdForUser: vi.fn(),
   listUserCvStoragePaths: vi.fn(),
   findCvBySha256ForUser: vi.fn(),
   saveAnalyzedCvProfile: vi.fn(),
@@ -85,6 +86,7 @@ vi.mock("@lamarin/db", () => ({
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val),
   getActiveCvProfileForUser: mocks.getActiveCvProfileForUser,
   getCvProfileByIdForUser: mocks.getCvProfileByIdForUser,
+  getCvStoragePathByIdForUser: mocks.getCvStoragePathByIdForUser,
   listUserCvStoragePaths: mocks.listUserCvStoragePaths,
   findCvBySha256ForUser: mocks.findCvBySha256ForUser,
   saveAnalyzedCvProfile: mocks.saveAnalyzedCvProfile,
@@ -1261,9 +1263,13 @@ describe("M4 CV & Job Matches API routes", () => {
     );
   });
 
-  it("DELETE /api/cv/[id] deletes owned CV and removes private storage object", async () => {
+  it("DELETE /api/cv/[id] acquires inflight lock, removes storage before deleting DB row, and fails closed if storage removal errors", async () => {
+    mocks.getCvStoragePathByIdForUser.mockResolvedValue({
+      id: CV_ID,
+      storagePath: `${USER_ID}/cv-active.pdf`,
+    });
     mocks.deleteCvProfileForUser.mockResolvedValue({
-      deletedId: CV_ID,
+      id: CV_ID,
       storagePath: `${USER_ID}/cv-active.pdf`,
     });
 
@@ -1277,11 +1283,80 @@ describe("M4 CV & Job Matches API routes", () => {
 
     expect(res.status).toBe(200);
     expect(json.data.deletedId).toBe(CV_ID);
+    expect(callOrder).toEqual(["storage", "db"]);
+    expect(mocks.storageRemove).toHaveBeenCalledWith([`${USER_ID}/cv-active.pdf`]);
     expect(mocks.deleteCvProfileForUser).toHaveBeenCalledWith({
       userId: USER_ID,
       cvId: CV_ID,
     });
-    expect(mocks.storageRemove).toHaveBeenCalledWith([`${USER_ID}/cv-active.pdf`]);
+    expect(mocks.acquireInFlightLock).toHaveBeenCalledWith(`inflight:cv:${USER_ID}`, 30);
+  });
+
+  it("PATCH /api/cv/[id] enforces hourly/daily cv_reembed AI usage quotas (429) and records AI usage logs", async () => {
+    mocks.getCvProfileByIdForUser.mockResolvedValue(makeLockedCvDto());
+    mocks.updateCvParsedProfileForUser.mockResolvedValue(
+      makeLockedCvDto({ targetRole: "Backend Engineer" }),
+    );
+
+    // Exhausted hourly cv_reembed quota blocks embedSingleText with 429
+    mocks.getAiUsageQuotaStatus.mockResolvedValueOnce({
+      used: 15,
+      limit: 15,
+      remaining: 0,
+      resetAt: new Date(Date.now() + 1800_000).toISOString(),
+    });
+    mocks.getAiUsageQuotaStatus.mockResolvedValueOnce({
+      used: 15,
+      limit: 30,
+      remaining: 15,
+      resetAt: new Date(Date.now() + 86_400_000).toISOString(),
+    });
+
+    const quotaRes = await patchCvById(
+      new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
+        method: "PATCH",
+        headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ targetRole: "Backend Engineer" }),
+      }),
+      { params: Promise.resolve({ id: CV_ID }) },
+    );
+
+    expect(quotaRes.status).toBe(429);
+    expect(quotaRes.headers.get("X-RateLimit-Limit")).toBe("15");
+    expect(quotaRes.headers.get("Retry-After")).toBeTruthy();
+    expect(mocks.embedSingleText).not.toHaveBeenCalled();
+    expect(mocks.releaseInFlightLock).toHaveBeenCalledWith(
+      `inflight:cv-patch:${USER_ID}`,
+      "lock-token-1",
+    );
+
+    // Successful re-embed logs cv_reembed usage into ai_usage_logs
+    const okRes = await patchCvById(
+      new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
+        method: "PATCH",
+        headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ targetRole: "Backend Engineer" }),
+      }),
+      { params: Promise.resolve({ id: CV_ID }) },
+    );
+    expect(okRes.status).toBe(200);
+    expect(mocks.getAiUsageQuotaStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        actionType: "cv_review",
+        operation: "cv_reembed",
+        limit: 15,
+        windowSeconds: 3600,
+      }),
+    );
+    expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        actionType: "cv_review",
+        status: "success",
+        metadataJson: expect.objectContaining({ operation: "cv_reembed", cvId: CV_ID }),
+      }),
+    );
   });
 
   it("POST /api/cv/analyze rejects oversized Content-Length (413), prototype MIME names (400), and sanitizes fileName", async () => {

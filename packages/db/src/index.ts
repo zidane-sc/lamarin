@@ -10,6 +10,8 @@ export {
   getDirectDb,
   getPgClient,
   isPgvectorIterativeScanSupported,
+  type PgSslOption,
+  resolvePgSslOption,
   STATEMENT_TIMEOUT_MS,
 } from "./client";
 export {
@@ -111,6 +113,7 @@ export {
   getActiveCvProfileForUser,
   getActiveCvStorageInfoForUser,
   getCvProfileByIdForUser,
+  getCvStoragePathByIdForUser,
   InvalidCvVectorError,
   listUserCvStoragePaths,
   normalizeCvParsedProfile,
