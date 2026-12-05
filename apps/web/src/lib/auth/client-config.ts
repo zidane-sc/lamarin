@@ -1,5 +1,5 @@
 export function isGoogleOAuthEnabled(): boolean {
-  return process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED?.trim().toLowerCase() === "true";
+  return process.env.NEXT_PUBLIC_GOOGLE_LOGIN_ENABLED?.trim().toLowerCase() === "true";
 }
 
 export function resolvePublicAppOrigin(): string {
