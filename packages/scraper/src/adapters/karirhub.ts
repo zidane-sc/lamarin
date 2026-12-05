@@ -423,40 +423,44 @@ export const karirhubAdapter: JobScraperAdapter = {
       );
     }
     if (limit > 250) {
+      const deepClusterPages = limit > 3000 ? [1, 2, 3] : [1, 2];
+      const deepSecondaryPages = limit > 3000 ? [1, 2] : [1];
       const extraKeywords = [
-        { kw: "junior", pages: [4, 5], cap: entryQuota },
-        { kw: "fresh%20graduate", pages: [2, 3], cap: entryQuota },
-        { kw: "management%20trainee", pages: [2], cap: entryQuota },
-        { kw: "software", pages: [1, 2], cap: limit },
-        { kw: "developer", pages: [1, 2], cap: limit },
-        { kw: "programmer", pages: [1], cap: limit },
-        { kw: "frontend", pages: [1], cap: limit },
-        { kw: "backend", pages: [1], cap: limit },
-        { kw: "fullstack", pages: [1], cap: limit },
-        { kw: "mobile", pages: [1], cap: limit },
-        { kw: "qa", pages: [1], cap: limit },
-        { kw: "devops", pages: [1], cap: limit },
-        { kw: "data", pages: [1, 2], cap: limit },
-        { kw: "analyst", pages: [1, 2], cap: limit },
-        { kw: "ui", pages: [1], cap: limit },
-        { kw: "ux", pages: [1], cap: limit },
-        { kw: "design", pages: [1, 2], cap: limit },
-        { kw: "product", pages: [1], cap: limit },
-        { kw: "project", pages: [1], cap: limit },
-        { kw: "digital", pages: [1], cap: limit },
-        { kw: "marketing", pages: [1, 2], cap: limit },
-        { kw: "social%20media", pages: [1], cap: limit },
-        { kw: "content", pages: [1], cap: limit },
-        { kw: "finance", pages: [1, 2], cap: limit },
-        { kw: "accounting", pages: [1, 2], cap: limit },
-        { kw: "tax", pages: [1], cap: limit },
-        { kw: "audit", pages: [1], cap: limit },
-        { kw: "hr", pages: [1], cap: limit },
-        { kw: "recruitment", pages: [1], cap: limit },
-        { kw: "admin", pages: [1, 2], cap: limit },
-        { kw: "operations", pages: [1], cap: limit },
-        { kw: "supply%20chain", pages: [1], cap: limit },
-        { kw: "business%20development", pages: [1], cap: limit },
+        { kw: "internship", pages: limit > 3000 ? [5, 6] : [], cap: internQuota },
+        { kw: "magang", pages: limit > 3000 ? [4, 5] : [], cap: internQuota },
+        { kw: "junior", pages: limit > 3000 ? [4, 5, 6, 7] : [4, 5], cap: entryQuota },
+        { kw: "fresh%20graduate", pages: limit > 3000 ? [2, 3, 4] : [2, 3], cap: entryQuota },
+        { kw: "management%20trainee", pages: limit > 3000 ? [2, 3] : [2], cap: entryQuota },
+        { kw: "software", pages: deepClusterPages, cap: limit },
+        { kw: "developer", pages: deepClusterPages, cap: limit },
+        { kw: "programmer", pages: deepSecondaryPages, cap: limit },
+        { kw: "frontend", pages: deepSecondaryPages, cap: limit },
+        { kw: "backend", pages: deepSecondaryPages, cap: limit },
+        { kw: "fullstack", pages: deepSecondaryPages, cap: limit },
+        { kw: "mobile", pages: deepSecondaryPages, cap: limit },
+        { kw: "qa", pages: deepSecondaryPages, cap: limit },
+        { kw: "devops", pages: deepSecondaryPages, cap: limit },
+        { kw: "data", pages: deepClusterPages, cap: limit },
+        { kw: "analyst", pages: deepClusterPages, cap: limit },
+        { kw: "ui", pages: deepSecondaryPages, cap: limit },
+        { kw: "ux", pages: deepSecondaryPages, cap: limit },
+        { kw: "design", pages: deepClusterPages, cap: limit },
+        { kw: "product", pages: deepSecondaryPages, cap: limit },
+        { kw: "project", pages: deepSecondaryPages, cap: limit },
+        { kw: "digital", pages: deepSecondaryPages, cap: limit },
+        { kw: "marketing", pages: deepClusterPages, cap: limit },
+        { kw: "social%20media", pages: deepSecondaryPages, cap: limit },
+        { kw: "content", pages: deepSecondaryPages, cap: limit },
+        { kw: "finance", pages: deepClusterPages, cap: limit },
+        { kw: "accounting", pages: deepClusterPages, cap: limit },
+        { kw: "tax", pages: deepSecondaryPages, cap: limit },
+        { kw: "audit", pages: deepSecondaryPages, cap: limit },
+        { kw: "hr", pages: deepSecondaryPages, cap: limit },
+        { kw: "recruitment", pages: deepSecondaryPages, cap: limit },
+        { kw: "admin", pages: deepClusterPages, cap: limit },
+        { kw: "operations", pages: deepSecondaryPages, cap: limit },
+        { kw: "supply%20chain", pages: deepSecondaryPages, cap: limit },
+        { kw: "business%20development", pages: deepSecondaryPages, cap: limit },
       ];
       for (const { kw, pages, cap } of extraKeywords) {
         for (const p of pages) {
@@ -467,7 +471,7 @@ export const karirhubAdapter: JobScraperAdapter = {
         }
       }
     }
-    const generalPages = Math.min(200, Math.max(20, Math.ceil(limit / 18)));
+    const generalPages = Math.min(400, Math.max(20, Math.ceil(limit / 18)));
     const endpointConfigs: Array<{
       url: string;
       cap: number;

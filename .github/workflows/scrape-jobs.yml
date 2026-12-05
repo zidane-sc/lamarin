@@ -14,7 +14,7 @@ on:
       limit:
         description: "Max jobs per portal per run"
         required: false
-        default: "2500"
+        default: "6500"
         type: string
       command:
         description: "Pipeline command: scrape (default, includes unindexed backfill) or reembed"
@@ -32,7 +32,7 @@ concurrency:
 jobs:
   scrape-and-index:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -64,7 +64,7 @@ jobs:
           INPUT_PORTAL: ${{ inputs.portal }}
           INPUT_COMMAND: ${{ inputs.command }}
         run: |
-          LIMIT_VAL="${INPUT_LIMIT:-2500}"
+          LIMIT_VAL="${INPUT_LIMIT:-6500}"
           if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]]; then
             echo "Invalid limit input"
             exit 1

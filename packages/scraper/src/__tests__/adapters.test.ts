@@ -787,10 +787,11 @@ describe("portal adapters & registry", () => {
     expect(res.jobs.map((j) => j.externalId)).toEqual(["3", "4"]);
   });
 
-  it("clampAdapterLimit allows scaling up to 4000 and kalibrr/karirhub scale intern, junior, and fresh graduate pagination", async () => {
+  it("clampAdapterLimit allows scaling up to 7000 and kalibrr/karirhub scale intern, junior, and fresh graduate pagination", async () => {
     expect(clampAdapterLimit(250)).toBe(250);
     expect(clampAdapterLimit(1500)).toBe(1500);
-    expect(clampAdapterLimit(5000)).toBe(4000);
+    expect(clampAdapterLimit(5000)).toBe(5000);
+    expect(clampAdapterLimit(9000)).toBe(7000);
 
     const kalibrrUrls: string[] = [];
     await kalibrrAdapter.fetchJobs({
@@ -820,13 +821,17 @@ describe("portal adapters & registry", () => {
 
     const karirhubUrls: string[] = [];
     await karirhubAdapter.fetchJobs({
-      limit: 400,
+      limit: 6500,
       requestDelayMs: 0,
       dnsLookup: PUBLIC_DNS,
       logger: NOOP_LOGGER,
       fetchImpl: vi.fn<typeof fetch>(async (input) => {
-        karirhubUrls.push(typeof input === "string" ? input : input.toString());
-        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+        const url = typeof input === "string" ? input : input.toString();
+        karirhubUrls.push(url);
+        return new Response(
+          JSON.stringify({ data: [{ id: `id-${karirhubUrls.length}`, title: "Junior Analyst" }] }),
+          { status: 200 },
+        );
       }),
     });
 
@@ -840,6 +845,8 @@ describe("portal adapters & registry", () => {
     expect(
       karirhubUrls.some((u) => u.includes("page=1&limit=40&keyword=management%20trainee")),
     ).toBe(true);
+    expect(karirhubUrls.some((u) => u.includes("page=3&limit=40&keyword=software"))).toBe(true);
+    expect(karirhubUrls.some((u) => u.includes("page=250&limit=40"))).toBe(true);
   });
 
   it("kalibrrAdapter and karirhubAdapter keep only genuine intern/magang items during intern-only substring passes", async () => {
