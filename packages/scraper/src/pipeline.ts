@@ -577,7 +577,7 @@ export function createPgPipelineStore(): PipelineStore {
 
     async queryJobsToReembed(options) {
       const sql = getPgClient("direct");
-      const safeLimit = Math.max(1, Math.min(options.limit, 1000));
+      const safeLimit = Math.max(1, Math.min(options.limit, 5000));
       const portalList =
         options.portals && options.portals.length > 0
           ? [...options.portals]
@@ -1160,6 +1160,7 @@ export async function runScraperPipeline(
       embedTexts(texts, {
         taskType: embedOpts.taskType,
         batchSize: embedOpts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE,
+        maxKeyFailovers: 10,
       }));
 
   const portalSummaries: PortalSyncSummary[] = [];
@@ -1630,6 +1631,7 @@ export async function reembedJobs(
       embedTexts(texts, {
         taskType: embedOpts.taskType,
         batchSize: embedOpts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE,
+        maxKeyFailovers: 10,
       }));
 
   try {
@@ -1665,42 +1667,55 @@ export async function reembedJobs(
       }),
     );
 
-    try {
-      const vectors = await embedFn(texts, {
-        taskType: "RETRIEVAL_DOCUMENT",
-        batchSize: DEFAULT_EMBED_BATCH_SIZE,
-      });
+    let totalUpdated = 0;
+    let totalFailed = 0;
+    const REEMBED_CHUNK_LIMIT = 100;
 
-      const updates: Array<{ id: string; embedding: number[]; embeddingModel: string }> = [];
-      let failed = 0;
+    for (let start = 0; start < rows.length; start += REEMBED_CHUNK_LIMIT) {
+      const rowChunk = rows.slice(start, start + REEMBED_CHUNK_LIMIT);
+      const textChunk = texts.slice(start, start + REEMBED_CHUNK_LIMIT);
+      try {
+        const vectors = await embedFn(textChunk, {
+          taskType: "RETRIEVAL_DOCUMENT",
+          batchSize: DEFAULT_EMBED_BATCH_SIZE,
+        });
 
-      for (let idx = 0; idx < rows.length; idx += 1) {
-        const row = rows[idx];
-        const vector = vectors[idx];
-        if (row && vector && vector.length > 0) {
-          updates.push({
-            id: row.id,
-            embedding: vector,
-            embeddingModel: DEFAULT_EMBEDDING_MODEL,
-          });
-        } else {
-          failed += 1;
+        const updates: Array<{ id: string; embedding: number[]; embeddingModel: string }> = [];
+        let chunkFailed = 0;
+
+        for (let idx = 0; idx < rowChunk.length; idx += 1) {
+          const row = rowChunk[idx];
+          const vector = vectors[idx];
+          if (row && vector && vector.length > 0) {
+            updates.push({
+              id: row.id,
+              embedding: vector,
+              embeddingModel: DEFAULT_EMBEDDING_MODEL,
+            });
+          } else {
+            chunkFailed += 1;
+          }
         }
-      }
 
-      const updated = await store.updateJobEmbeddings(updates);
-      logger.info("Reembed batch completed", {
-        scanned: rows.length,
-        updated,
-        failed,
-      });
-      return { scanned: rows.length, updated, failed };
-    } catch (error) {
-      logger.error("Reembed batch failed", {
-        error: redactScraperErrorMessage(error),
-      });
-      return { scanned: rows.length, updated: 0, failed: rows.length };
+        const chunkUpdated = await store.updateJobEmbeddings(updates);
+        totalUpdated += chunkUpdated;
+        totalFailed += chunkFailed;
+      } catch (error) {
+        logger.error("Reembed chunk failed", {
+          chunkStart: start,
+          chunkSize: rowChunk.length,
+          error: redactScraperErrorMessage(error),
+        });
+        totalFailed += rowChunk.length;
+      }
     }
+
+    logger.info("Reembed batch completed", {
+      scanned: rows.length,
+      updated: totalUpdated,
+      failed: totalFailed,
+    });
+    return { scanned: rows.length, updated: totalUpdated, failed: totalFailed };
   } finally {
     if (usingDefaultStore) {
       await closeDbClients().catch(() => undefined);

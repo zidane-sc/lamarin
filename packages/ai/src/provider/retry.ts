@@ -2,6 +2,7 @@ export interface RetryOptions {
   maxRetries?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
+  maxHintDelayMs?: number;
   sleepFn?: (ms: number) => Promise<void>;
   shouldRetry?: (err: unknown, attempt: number) => boolean;
 }
@@ -362,6 +363,10 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
   const maxRetries = Math.max(0, Math.floor(options.maxRetries ?? 3));
   const baseDelayMs = Math.max(0, options.baseDelayMs ?? 500);
   const maxDelayMs = Math.max(baseDelayMs, options.maxDelayMs ?? 10_000);
+  const maxHintDelayMs = Math.max(
+    maxDelayMs,
+    options.maxHintDelayMs ?? (options.maxDelayMs !== undefined ? maxDelayMs : 65_000),
+  );
   const sleep = options.sleepFn ?? defaultSleep;
   const shouldRetry = options.shouldRetry ?? isRetryableGeminiError;
 
@@ -377,9 +382,10 @@ export async function withRetry<T>(fn: () => Promise<T>, options: RetryOptions =
       const exponentialMs = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
       const jitteredMs = Math.round(exponentialMs * (0.5 + Math.random() * 0.5));
       const hintMs = extractRetryDelayMs(err);
+      const bufferedHintMs = hintMs !== null && hintMs >= 5_000 ? hintMs + 1_000 : hintMs;
       const delayMs =
-        hintMs !== null
-          ? Math.min(maxDelayMs, Math.max(jitteredMs, hintMs))
+        bufferedHintMs !== null
+          ? Math.min(maxHintDelayMs, Math.max(jitteredMs, bufferedHintMs))
           : Math.min(maxDelayMs, jitteredMs);
 
       attempt += 1;

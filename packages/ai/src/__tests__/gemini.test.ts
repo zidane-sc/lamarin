@@ -223,6 +223,32 @@ describe("Gemini provider & retry resilience", () => {
     );
   });
 
+  it("honors long Gemini retryDelay hints (58.8s) up to 65s when maxDelayMs is not explicitly capped", async () => {
+    const sleepDurations: number[] = [];
+    let attempt = 0;
+
+    const result = await withRetry(
+      async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          throw new Error('429 RESOURCE_EXHAUSTED. Please retry in 58.8s. {"retryDelay":"58s"}');
+        }
+        return "recovered";
+      },
+      {
+        maxRetries: 2,
+        sleepFn: async (ms) => {
+          sleepDurations.push(ms);
+        },
+      },
+    );
+
+    expect(result).toBe("recovered");
+    expect(attempt).toBe(2);
+    expect(sleepDurations[0]).toBeGreaterThanOrEqual(58_000);
+    expect(sleepDurations[0]).toBeLessThanOrEqual(65_000);
+  });
+
   it("retries 429 inside embedTexts and rejects zero-vector responses from Gemini", async () => {
     vi.useFakeTimers();
 

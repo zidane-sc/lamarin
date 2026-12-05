@@ -16,6 +16,11 @@ on:
         required: false
         default: "2500"
         type: string
+      command:
+        description: "Pipeline command: scrape (default, includes unindexed backfill) or reembed"
+        required: false
+        default: "scrape"
+        type: string
 
 permissions:
   contents: read
@@ -57,6 +62,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_LIMIT: ${{ inputs.limit }}
           INPUT_PORTAL: ${{ inputs.portal }}
+          INPUT_COMMAND: ${{ inputs.command }}
         run: |
           LIMIT_VAL="${INPUT_LIMIT:-2500}"
           if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]]; then
@@ -67,9 +73,19 @@ jobs:
           if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
             TRIGGERED_BY="manual"
           fi
+          CMD_VAL="$(printf '%s' "${INPUT_COMMAND:-scrape}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
           PORTAL_VAL="$(printf '%s' "${INPUT_PORTAL:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-          if [ -n "$PORTAL_VAL" ] && [ "$PORTAL_VAL" != "all" ]; then
-            pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=$PORTAL_VAL"
+          if [ "$CMD_VAL" = "reembed" ]; then
+            if [ -n "$PORTAL_VAL" ] && [ "$PORTAL_VAL" != "all" ]; then
+              pnpm --filter @lamarin/scraper reembed "--limit=$LIMIT_VAL" "--portal=$PORTAL_VAL"
+            else
+              pnpm --filter @lamarin/scraper reembed "--limit=$LIMIT_VAL"
+            fi
           else
-            pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY"
+            if [ -n "$PORTAL_VAL" ] && [ "$PORTAL_VAL" != "all" ]; then
+              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=$PORTAL_VAL"
+            else
+              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY"
+            fi
+            pnpm --filter @lamarin/scraper reembed --limit=5000
           fi
