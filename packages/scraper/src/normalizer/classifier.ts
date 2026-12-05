@@ -548,6 +548,10 @@ export function normalizeCity(
     return "Remote Global";
   }
 
+  if (workMode === "remote" && /\b(?:apac|asia(?:\s+pacific)?|southeast\s+asia)\b/i.test(cleaned)) {
+    return "Remote APAC";
+  }
+
   const firstPart = cleaned
     .split(/[,/|]/)[0]
     ?.replace(/^(?:kota|kabupaten|kab\.?)\s+/i, "")

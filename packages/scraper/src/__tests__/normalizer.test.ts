@@ -738,6 +738,7 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
     expect(normalizeCity("SRAGEN, JAWA TENGAH")).toBe("Sragen");
     expect(normalizeCity("KAB. KEDIRI")).toBe("Kediri");
     expect(normalizeCity("KARANGANYAR")).toBe("Karanganyar");
+    expect(normalizeCity("LATAM, Europe, USA, Canada, APAC", "remote")).toBe("Remote APAC");
 
     expect(isOutOfScopeJobListing({ title: "Terapis refleksi dan massage wanita" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Spa Terapis (Domisili Bali)" })).toBe(true);

@@ -17,6 +17,7 @@ import { isIndonesiaEligibleRemoteLocation, trimChar, trimTrailingChar } from ".
 import {
   formatCityDisplayName,
   isOutOfScopeJobListing,
+  normalizeCity,
   normalizeEmploymentType,
   normalizeExperienceLevel,
   normalizeJob,
@@ -652,6 +653,7 @@ export function createPgPipelineStore(): PipelineStore {
           title: string;
           locationRaw: string | null;
           city: string | null;
+          workMode: WorkMode;
           employmentType: EmploymentType;
           experienceLevel: ExperienceLevel;
           descriptionRaw: string;
@@ -664,6 +666,7 @@ export function createPgPipelineStore(): PipelineStore {
           title,
           location_raw AS "locationRaw",
           city,
+          work_mode AS "workMode",
           employment_type AS "employmentType",
           experience_level AS "experienceLevel",
           description_raw AS "descriptionRaw"
@@ -716,7 +719,12 @@ export function createPgPipelineStore(): PipelineStore {
           continue;
         }
 
-        const fixedCity = row.city ? formatCityDisplayName(row.city) : null;
+        const normalizedRemotiveCity =
+          row.sourcePortal === "remotive" && row.locationRaw
+            ? normalizeCity(row.locationRaw, row.workMode)
+            : null;
+        const fixedCity =
+          normalizedRemotiveCity ?? (row.city ? formatCityDisplayName(row.city) : null);
         let nextEmp = row.employmentType;
         let nextExp = row.experienceLevel;
 
