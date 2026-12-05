@@ -59,7 +59,6 @@ const ORDERED_EMPLOYMENT_TYPES: readonly EmploymentType[] = [
 ];
 
 const ORDERED_EXPERIENCE_LEVELS: readonly ExperienceLevel[] = [
-  "intern",
   "fresh_grad",
   "junior",
   "mid",
