@@ -342,7 +342,7 @@ export function formatSalaryRangeText(
     }
     if (amount >= 1_000) {
       const k = amount / 1_000;
-      return Number.isInteger(k) ? `${k}rb` : `${k.toFixed(1)}rb`;
+      return Number.isInteger(k) ? `${k}K` : `${k.toFixed(1)}K`;
     }
     return String(amount);
   };

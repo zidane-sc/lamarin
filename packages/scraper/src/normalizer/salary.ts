@@ -155,8 +155,14 @@ export function parseSalaryRange(input: SalaryParseInput): ParsedSalaryRange {
   const explicitMax = sanitizeExplicitInt(input.salaryMax);
 
   if (explicitMin !== null || explicitMax !== null) {
-    let minVal = explicitMin;
-    let maxVal = explicitMax;
+    let minVal =
+      explicitMin !== null && isPlausibleSalaryAmount(explicitMin, baseCurrency)
+        ? explicitMin
+        : null;
+    let maxVal =
+      explicitMax !== null && isPlausibleSalaryAmount(explicitMax, baseCurrency)
+        ? explicitMax
+        : null;
     if (minVal !== null && maxVal !== null && minVal > maxVal) {
       [minVal, maxVal] = [maxVal, minVal];
     }

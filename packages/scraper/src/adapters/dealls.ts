@@ -303,7 +303,24 @@ export const deallsAdapter: JobScraperAdapter = {
               : typeof item.location?.city === "string"
                 ? firstNonEmpty(item.location.city)
                 : firstNonEmpty(item.location?.city?.name);
+          const nestedCountry =
+            typeof item.location === "object" && item.location !== null
+              ? typeof item.location.country === "string"
+                ? firstNonEmpty(item.location.country)
+                : firstNonEmpty(item.location.country?.name)
+              : null;
+          const workModeHint = firstNonEmpty(item.workplaceType, item.workplace);
+          const isRemoteHint = workModeHint !== null && /\bremote\b/i.test(workModeHint);
           const locationRaw = firstNonEmpty(cityName, nestedLocationCity) ?? "Indonesia";
+          const isExplicitForeignOnsite =
+            !isRemoteHint &&
+            ((nestedCountry !== null && !/\bindonesia\b/i.test(nestedCountry)) ||
+              /\b(?:singapore|malaysia|philippines|vietnam|thailand|india|united\s+states|usa|japan|australia)\b/i.test(
+                `${locationRaw} ${title}`,
+              ));
+          if (isExplicitForeignOnsite) {
+            continue;
+          }
 
           const categoryHint =
             [
@@ -336,7 +353,7 @@ export const deallsAdapter: JobScraperAdapter = {
             descriptionRaw,
             qualificationsText,
             rawSkills: normalizeSkillEntries(item.skills),
-            workModeHint: firstNonEmpty(item.workplaceType, item.workplace),
+            workModeHint,
             employmentTypeHint,
             categoryHint,
             salaryMin,

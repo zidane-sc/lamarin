@@ -558,6 +558,12 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
       salaryMax: null,
       salaryCurrency: "IDR",
     });
+
+    expect(parseSalaryRange({ salaryMin: 1, salaryMax: 1, salaryCurrency: "IDR" })).toEqual({
+      salaryMin: null,
+      salaryMax: null,
+      salaryCurrency: "IDR",
+    });
   });
 
   it("canonicalizes skill aliases without false positives on ordinary words", () => {
@@ -742,6 +748,7 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
 
     expect(isOutOfScopeJobListing({ title: "Terapis refleksi dan massage wanita" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Spa Terapis (Domisili Bali)" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Crew Barista – Fresh Graduate Welcome" })).toBe(true);
 
     expect(
       normalizeEmploymentType({

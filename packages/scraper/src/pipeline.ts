@@ -656,6 +656,9 @@ export function createPgPipelineStore(): PipelineStore {
           workMode: WorkMode;
           employmentType: EmploymentType;
           experienceLevel: ExperienceLevel;
+          salaryMin: number | null;
+          salaryMax: number | null;
+          salaryCurrency: string;
           descriptionRaw: string;
         }>
       >`
@@ -669,6 +672,9 @@ export function createPgPipelineStore(): PipelineStore {
           work_mode AS "workMode",
           employment_type AS "employmentType",
           experience_level AS "experienceLevel",
+          salary_min AS "salaryMin",
+          salary_max AS "salaryMax",
+          salary_currency AS "salaryCurrency",
           description_raw AS "descriptionRaw"
         FROM public.jobs
         WHERE status = 'active'
@@ -685,6 +691,19 @@ export function createPgPipelineStore(): PipelineStore {
       const hasValidKarirhubV2Urls = activeRows.some(
         (r) => r.sourcePortal === "karirhub" && !isLegacyKarirhubBareUuidUrl(r.sourceUrl),
       );
+      const FOREIGN_ONSITE_CITIES: Readonly<Record<string, true>> = {
+        singapore: true,
+        malaysia: true,
+        philippines: true,
+        vietnam: true,
+        thailand: true,
+        india: true,
+        usa: true,
+        europe: true,
+        americas: true,
+        japan: true,
+        australia: true,
+      };
 
       const archiveIds: string[] = [];
       const metadataUpdates: Array<{
@@ -692,6 +711,8 @@ export function createPgPipelineStore(): PipelineStore {
         city: string | null;
         employmentType: EmploymentType;
         experienceLevel: ExperienceLevel;
+        salaryMin: number | null;
+        salaryMax: number | null;
       }> = [];
 
       for (const row of activeRows) {
@@ -702,6 +723,14 @@ export function createPgPipelineStore(): PipelineStore {
         if (
           row.sourcePortal === "remotive" &&
           !isIndonesiaEligibleRemoteLocation(row.locationRaw)
+        ) {
+          archiveIds.push(row.id);
+          continue;
+        }
+        if (
+          row.workMode !== "remote" &&
+          row.city !== null &&
+          FOREIGN_ONSITE_CITIES[row.city.trim().toLowerCase()] === true
         ) {
           archiveIds.push(row.id);
           continue;
@@ -758,16 +787,26 @@ export function createPgPipelineStore(): PipelineStore {
           }
         }
 
+        const isIdrCurrency = (row.salaryCurrency || "IDR").toUpperCase() === "IDR";
+        const nextSalaryMin =
+          isIdrCurrency && row.salaryMin !== null && row.salaryMin < 100_000 ? null : row.salaryMin;
+        const nextSalaryMax =
+          isIdrCurrency && row.salaryMax !== null && row.salaryMax < 100_000 ? null : row.salaryMax;
+
         if (
           fixedCity !== row.city ||
           nextEmp !== row.employmentType ||
-          nextExp !== row.experienceLevel
+          nextExp !== row.experienceLevel ||
+          nextSalaryMin !== row.salaryMin ||
+          nextSalaryMax !== row.salaryMax
         ) {
           metadataUpdates.push({
             id: row.id,
             city: fixedCity,
             employmentType: nextEmp,
             experienceLevel: nextExp,
+            salaryMin: nextSalaryMin,
+            salaryMax: nextSalaryMax,
           });
         }
       }
@@ -798,12 +837,16 @@ export function createPgPipelineStore(): PipelineStore {
               city = v.city,
               employment_type = v."employmentType",
               experience_level = v."experienceLevel",
+              salary_min = v."salaryMin",
+              salary_max = v."salaryMax",
               updated_at = now()
             FROM jsonb_to_recordset((${payloadJson}::text)::jsonb) AS v(
               id uuid,
               city text,
               "employmentType" text,
-              "experienceLevel" text
+              "experienceLevel" text,
+              "salaryMin" int,
+              "salaryMax" int
             )
             WHERE j.id = v.id
               AND j.status = 'active'

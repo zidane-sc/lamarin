@@ -76,7 +76,8 @@ describe("catalog query parser & formatters", () => {
     expect(formatSalaryRangeText(4_000_000, 5_500_000, "IDR")).toBe("Rp 4–5,5 jt/bln");
     expect(formatSalaryRangeText(5_000_000, 5_000_000, "IDR")).toBe("Rp 5 jt/bln");
     expect(formatSalaryRangeText(null, null, "IDR")).toBe("Gaji tidak ditampilkan");
-    expect(formatSalaryRangeText(3500, 5000, "USD")).toBe("USD 3.5rb–5rb");
+    expect(formatSalaryRangeText(3500, 5000, "USD")).toBe("USD 3.5K–5K");
+    expect(formatSalaryRangeText(98_000, 196_000, "JPY")).toBe("JPY 98K–196K");
   });
 
   it("formats relative Indonesian timestamps", () => {
