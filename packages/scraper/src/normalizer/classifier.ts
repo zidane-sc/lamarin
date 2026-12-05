@@ -171,6 +171,16 @@ export function normalizeEmploymentType(input: {
   title?: string;
   descriptionRaw?: string;
 }): EmploymentType {
+  const headText = `${input.title ?? ""} ${input.employmentTypeHint ?? ""}`.trim().toLowerCase();
+  if (
+    headText &&
+    /\b(?:internship|intern|magang|pkl|praktik\s+kerja|kampus\s+merdeka|msib|co-op|apprentice)\b/i.test(
+      headText,
+    )
+  ) {
+    return "internship";
+  }
+
   const candidates = [
     input.employmentTypeHint ?? "",
     input.title ?? "",

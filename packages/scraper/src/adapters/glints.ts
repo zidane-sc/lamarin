@@ -322,13 +322,26 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
   return jobs;
 }
 
-const GLINTS_LIVE_ENDPOINTS = [
-  "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP,FULL_TIME",
-  "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Software+Developer",
-  "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Analyst",
-  "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UI+UX+Designer",
-  "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Digital+Marketing",
-] as const;
+const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boolean }> = [
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Magang",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Marketing",
+    internshipOnly: true,
+  },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Fresh+Graduate" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Software+Developer" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Analyst" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UI+UX+Designer" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Digital+Marketing" },
+];
 
 export const glintsAdapter: JobScraperAdapter = {
   portal: "glints",
@@ -337,7 +350,10 @@ export const glintsAdapter: JobScraperAdapter = {
 
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
-    const defaultEndpoint = "https://glints.com/id/opportunities/jobs/explore?country=ID";
+    const internQuota = Math.min(35, Math.max(10, Math.ceil(limit * 0.4)));
+    const defaultEndpoint: { url: string; internshipOnly?: boolean } = {
+      url: "https://glints.com/id/opportunities/jobs/explore?country=ID",
+    };
     const endpointsToTry = options.fetchImpl ? [defaultEndpoint] : [...GLINTS_LIVE_ENDPOINTS];
     const collectedJobs: RawScrapedJob[] = [];
     const seenIds = new Set<string>();
@@ -348,9 +364,12 @@ export const glintsAdapter: JobScraperAdapter = {
     let sawAnyOk = false;
 
     try {
-      for (const endpoint of endpointsToTry) {
+      for (const { url: endpoint, internshipOnly } of endpointsToTry) {
         if (collectedJobs.length >= limit) {
           break;
+        }
+        if (internshipOnly && collectedJobs.length >= internQuota) {
+          continue;
         }
 
         const response = await politeFetch(endpoint, {
@@ -380,8 +399,9 @@ export const glintsAdapter: JobScraperAdapter = {
 
         sawAnyOk = true;
         const parsed = parseGlintsHtml(html, limit);
+        const passCap = internshipOnly ? Math.min(limit, internQuota) : limit;
         for (const job of parsed) {
-          if (collectedJobs.length >= limit) {
+          if (collectedJobs.length >= passCap) {
             break;
           }
           if (seenIds.has(job.externalId)) {

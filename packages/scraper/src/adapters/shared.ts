@@ -74,9 +74,9 @@ export function normalizeSkillEntries(
 
 export function clampAdapterLimit(limit: number): number {
   if (!Number.isFinite(limit) || limit <= 0) {
-    return 30;
+    return 100;
   }
-  return Math.min(Math.floor(limit), 100);
+  return Math.min(Math.floor(limit), 200);
 }
 
 export function trimChar(

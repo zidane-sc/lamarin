@@ -180,136 +180,184 @@ export const deallsAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const endpoint = `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${limit}`;
+    const internQuota = Math.min(45, Math.max(10, Math.ceil(limit * 0.4)));
+    const endpoints: Array<{ url: string; cap: number }> = [
+      {
+        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${internQuota}&search=intern`,
+        cap: internQuota,
+      },
+      {
+        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${Math.min(limit, 40)}`,
+        cap: limit,
+      },
+    ];
+    if (limit > 40) {
+      endpoints.push({
+        url: `https://api.sejutacita.id/v1/job-portal/job?page=2&limit=40`,
+        cap: limit,
+      });
+    }
+    if (limit > 80) {
+      endpoints.push({
+        url: `https://api.sejutacita.id/v1/job-portal/job?page=3&limit=40`,
+        cap: limit,
+      });
+    }
+
+    const jobs: RawScrapedJob[] = [];
+    const seenIds = new Set<string>();
+    let sawAnyOk = false;
+    let lastErrorStatus: string | null = null;
 
     try {
-      const response = await politeFetch(endpoint, {
-        allowedHosts: this.allowedHosts,
-        timeoutMs: options.timeoutMs,
-        delayMs: options.requestDelayMs,
-        fetchImpl: options.fetchImpl,
-        dnsLookup: options.dnsLookup,
-        logger: options.logger,
-      });
+      for (const { url: endpoint, cap } of endpoints) {
+        if (jobs.length >= limit) {
+          break;
+        }
 
-      if (!response.ok) {
+        const response = await politeFetch(endpoint, {
+          allowedHosts: this.allowedHosts,
+          timeoutMs: options.timeoutMs,
+          delayMs: options.requestDelayMs,
+          fetchImpl: options.fetchImpl,
+          dnsLookup: options.dnsLookup,
+          logger: options.logger,
+        });
+
+        if (!response.ok) {
+          lastErrorStatus = `HTTP ${response.status}`;
+          warnings.push(`Dealls returned HTTP ${response.status}`);
+          continue;
+        }
+
+        sawAnyOk = true;
+        const json: unknown = await response.json();
+        const rawItems = extractDeallsItems(json);
+        if (rawItems.length === 0) {
+          continue;
+        }
+
+        for (const rawEntry of rawItems) {
+          if (jobs.length >= limit || jobs.length >= cap) {
+            break;
+          }
+          const parsed = deallsJobSchema.safeParse(rawEntry);
+          if (!parsed.success) {
+            warnings.push("Skipped malformed Dealls job entry");
+            continue;
+          }
+          const item = parsed.data;
+
+          const externalId = firstIdString(item.id, item._id, item.slug);
+          const title = firstNonEmpty(item.role, item.title, item.name);
+          if (!externalId || !title) {
+            warnings.push("Skipped Dealls entry missing id or role");
+            continue;
+          }
+          if (seenIds.has(externalId)) {
+            continue;
+          }
+          seenIds.add(externalId);
+
+          const companyName =
+            firstNonEmpty(item.company?.name, item.companyName) ?? "Perusahaan Mitra Dealls";
+          const companyLogoUrl = firstNonEmpty(
+            item.company?.logoUrl,
+            item.company?.logo,
+            item.company?.logo_url,
+          );
+
+          const rawSlug = firstNonEmpty(item.slug, externalId) ?? externalId;
+          const safeSlug = sanitizeSlugSegment(rawSlug) || encodeURIComponent(externalId);
+          const sourceUrl = `https://dealls.com/loker/${encodeURIComponent(safeSlug)}`;
+
+          const descriptionPart = firstNonEmpty(item.description);
+          const responsibilitiesPart = joinTextField(item.responsibilities);
+          const descriptionRaw =
+            [descriptionPart, responsibilitiesPart].filter(Boolean).join("\n\n") ||
+            `Lowongan ${title} di ${companyName}.`;
+          const qualificationsText = joinTextField(item.requirements ?? item.qualifications);
+
+          const employmentTypeHint = Array.isArray(item.employmentTypes)
+            ? item.employmentTypes.join(" ")
+            : firstNonEmpty(item.employmentTypes, item.employmentType);
+
+          const cityName =
+            typeof item.city === "string"
+              ? firstNonEmpty(item.city)
+              : firstNonEmpty(item.city?.name);
+          const nestedLocationCity =
+            typeof item.location === "string"
+              ? firstNonEmpty(item.location)
+              : typeof item.location?.city === "string"
+                ? firstNonEmpty(item.location.city)
+                : firstNonEmpty(item.location?.city?.name);
+          const locationRaw = firstNonEmpty(cityName, nestedLocationCity) ?? "Indonesia";
+
+          const categoryHint =
+            [
+              typeof item.category === "string" ? item.category : item.category?.name,
+              typeof item.jobFunction === "string" ? item.jobFunction : item.jobFunction?.name,
+            ]
+              .filter(Boolean)
+              .join(" ") || null;
+
+          const salaryMin = firstFiniteNumber(
+            item.salaryRange?.start,
+            item.salaryRange?.min,
+            item.salaryMin,
+          );
+          const salaryMax = firstFiniteNumber(
+            item.salaryRange?.end,
+            item.salaryRange?.max,
+            item.salaryMax,
+          );
+          const salaryCurrency = firstNonEmpty(item.salaryRange?.currency) ?? "IDR";
+
+          jobs.push({
+            sourcePortal: "dealls",
+            externalId,
+            sourceUrl,
+            title,
+            companyName,
+            companyLogoUrl,
+            locationRaw,
+            descriptionRaw,
+            qualificationsText,
+            rawSkills: normalizeSkillEntries(item.skills),
+            workModeHint: firstNonEmpty(item.workplaceType, item.workplace),
+            employmentTypeHint,
+            categoryHint,
+            salaryMin,
+            salaryMax,
+            salaryCurrency,
+            postedAt: firstNonEmpty(item.publishedAt, item.createdAt),
+          });
+        }
+      }
+
+      if (!sawAnyOk && jobs.length === 0) {
         return {
           jobs: [],
-          warnings: [`Dealls returned HTTP ${response.status}`],
+          warnings,
           status: "failed",
-          errorSummary: `HTTP ${response.status}`,
+          errorSummary: lastErrorStatus ?? "HTTP failure",
         };
       }
 
-      const json: unknown = await response.json();
-      const rawItems = extractDeallsItems(json);
-      if (rawItems.length === 0) {
+      if (jobs.length === 0) {
         return {
           jobs: [],
-          warnings: ["Dealls returned 0 jobs"],
+          warnings: warnings.length > 0 ? warnings : ["Dealls returned 0 jobs"],
           status: "partial",
           errorSummary: "Empty Dealls payload",
         };
       }
 
-      const jobs: RawScrapedJob[] = [];
-      for (const rawEntry of rawItems) {
-        if (jobs.length >= limit) {
-          break;
-        }
-        const parsed = deallsJobSchema.safeParse(rawEntry);
-        if (!parsed.success) {
-          warnings.push("Skipped malformed Dealls job entry");
-          continue;
-        }
-        const item = parsed.data;
-
-        const externalId = firstIdString(item.id, item._id, item.slug);
-        const title = firstNonEmpty(item.role, item.title, item.name);
-        if (!externalId || !title) {
-          warnings.push("Skipped Dealls entry missing id or role");
-          continue;
-        }
-
-        const companyName =
-          firstNonEmpty(item.company?.name, item.companyName) ?? "Perusahaan Mitra Dealls";
-        const companyLogoUrl = firstNonEmpty(
-          item.company?.logoUrl,
-          item.company?.logo,
-          item.company?.logo_url,
-        );
-
-        const rawSlug = firstNonEmpty(item.slug, externalId) ?? externalId;
-        const safeSlug = sanitizeSlugSegment(rawSlug) || encodeURIComponent(externalId);
-        const sourceUrl = `https://dealls.com/loker/${encodeURIComponent(safeSlug)}`;
-
-        const descriptionPart = firstNonEmpty(item.description);
-        const responsibilitiesPart = joinTextField(item.responsibilities);
-        const descriptionRaw =
-          [descriptionPart, responsibilitiesPart].filter(Boolean).join("\n\n") ||
-          `Lowongan ${title} di ${companyName}.`;
-        const qualificationsText = joinTextField(item.requirements ?? item.qualifications);
-
-        const employmentTypeHint = Array.isArray(item.employmentTypes)
-          ? item.employmentTypes.join(" ")
-          : firstNonEmpty(item.employmentTypes, item.employmentType);
-
-        const cityName =
-          typeof item.city === "string" ? firstNonEmpty(item.city) : firstNonEmpty(item.city?.name);
-        const nestedLocationCity =
-          typeof item.location === "string"
-            ? firstNonEmpty(item.location)
-            : typeof item.location?.city === "string"
-              ? firstNonEmpty(item.location.city)
-              : firstNonEmpty(item.location?.city?.name);
-        const locationRaw = firstNonEmpty(cityName, nestedLocationCity) ?? "Indonesia";
-
-        const categoryHint =
-          [
-            typeof item.category === "string" ? item.category : item.category?.name,
-            typeof item.jobFunction === "string" ? item.jobFunction : item.jobFunction?.name,
-          ]
-            .filter(Boolean)
-            .join(" ") || null;
-
-        const salaryMin = firstFiniteNumber(
-          item.salaryRange?.start,
-          item.salaryRange?.min,
-          item.salaryMin,
-        );
-        const salaryMax = firstFiniteNumber(
-          item.salaryRange?.end,
-          item.salaryRange?.max,
-          item.salaryMax,
-        );
-        const salaryCurrency = firstNonEmpty(item.salaryRange?.currency) ?? "IDR";
-
-        jobs.push({
-          sourcePortal: "dealls",
-          externalId,
-          sourceUrl,
-          title,
-          companyName,
-          companyLogoUrl,
-          locationRaw,
-          descriptionRaw,
-          qualificationsText,
-          rawSkills: normalizeSkillEntries(item.skills),
-          workModeHint: firstNonEmpty(item.workplaceType, item.workplace),
-          employmentTypeHint,
-          categoryHint,
-          salaryMin,
-          salaryMax,
-          salaryCurrency,
-          postedAt: firstNonEmpty(item.publishedAt, item.createdAt),
-        });
-      }
-
       return {
         jobs,
         warnings,
-        status: jobs.length === 0 ? "partial" : "success",
-        ...(jobs.length === 0 ? { errorSummary: "No valid Dealls job items extracted" } : {}),
+        status: "success",
       };
     } catch (error) {
       const message =

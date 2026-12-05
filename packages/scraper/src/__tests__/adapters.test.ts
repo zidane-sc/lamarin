@@ -421,4 +421,252 @@ describe("portal adapters & registry", () => {
     expect(failedRes.jobs).toEqual([]);
     expect(failedRes.errorSummary).toBe("Socket hang up");
   });
+
+  it("techinasiaAdapter parses API 2.0 JSON, filters Indonesia & remote global, respects salary visibility, and paginates", async () => {
+    const requestedUrls: string[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(url);
+      const headers = new Headers(init?.headers);
+      expect(headers.get("User-Agent")).toContain("Mozilla/5.0");
+
+      if (url.includes("page=1")) {
+        return new Response(
+          JSON.stringify({
+            total: 3,
+            data: [
+              {
+                id: "tia-id-1",
+                title: "Backend Engineer Intern",
+                description: "<p>Build Node.js APIs.</p>",
+                is_remote: false,
+                work_arrangement: "on-site",
+                is_salary_visible: true,
+                salary_min: 4_000_000,
+                salary_max: 6_000_000,
+                period: "MONTHLY",
+                experience_min: 0,
+                published_at: "2026-12-04 08:00:00",
+                city: { name: "Jakarta", country: { name: "Indonesia" } },
+                company: {
+                  name: "PT Startup Nusantara",
+                  entity: {
+                    images: [{ url: "https://cdn.techinasia.com/logo.png", type: "avatar" }],
+                  },
+                },
+                currency: { currency_code: "IDR" },
+                job_skills: [{ name: "TypeScript" }, { name: "PostgreSQL" }],
+                job_type: { name: "Internship" },
+                position: { name: "Software Engineering" },
+              },
+              {
+                id: "tia-sg-skip",
+                title: "Product Manager",
+                description: "<p>Onsite Singapore role.</p>",
+                is_remote: false,
+                work_arrangement: "on-site",
+                city: { name: "Singapore", country: { name: "Singapore" } },
+                company: { name: "SG Corp" },
+                job_type: { name: "Full-time" },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          total: 3,
+          data: [
+            {
+              id: "tia-remote-2",
+              title: "DevOps Engineer",
+              description: "<p>Remote infrastructure role.</p>",
+              is_remote: true,
+              work_arrangement: "remote",
+              is_salary_visible: false,
+              salary_min: 99_000_000,
+              salary_max: 120_000_000,
+              period: "MONTHLY",
+              city: null,
+              company: { name: "Global Tech" },
+              currency: { currency_code: "USD" },
+              job_skills: [{ name: "Kubernetes" }],
+              job_type: { name: "Full-time" },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const res = await techinasiaAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(requestedUrls.some((u) => u.includes("/api/2.0/job-postings?page=1&limit=25"))).toBe(
+      true,
+    );
+    expect(requestedUrls.some((u) => u.includes("/api/2.0/job-postings?page=2&limit=25"))).toBe(
+      true,
+    );
+    expect(res.jobs).toHaveLength(2);
+    expect(res.jobs[0]?.externalId).toBe("tia-id-1");
+    expect(res.jobs[0]?.sourceUrl).toBe("https://www.techinasia.com/jobs/tia-id-1");
+    expect(res.jobs[0]?.salaryMin).toBe(4_000_000);
+    expect(res.jobs[0]?.employmentTypeHint).toBe("Internship");
+    expect(res.jobs[0]?.locationRaw).toBe("Jakarta, Indonesia");
+    expect(res.jobs[1]?.externalId).toBe("tia-remote-2");
+    expect(res.jobs[1]?.salaryMin).toBeNull();
+    expect(res.jobs[1]?.workModeHint).toBe("remote");
+  });
+
+  it("deallsAdapter, kalibrrAdapter, and karirhubAdapter prioritize internship queries and combine with general jobs", async () => {
+    const deallsUrls: string[] = [];
+    const deallsRes = await deallsAdapter.fetchJobs({
+      limit: 12,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        deallsUrls.push(url);
+        if (url.includes("search=intern")) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                docs: [
+                  {
+                    id: "dl-intern-1",
+                    slug: "ui-ux-intern",
+                    role: "UI/UX Designer Intern",
+                    company: { name: "Dealls Intern Co" },
+                    employmentTypes: ["internship"],
+                  },
+                ],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: {
+              docs: [
+                {
+                  id: "dl-ft-1",
+                  slug: "backend-eng",
+                  role: "Backend Engineer",
+                  company: { name: "Dealls FT Co" },
+                  employmentTypes: ["full_time"],
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }),
+    });
+
+    expect(deallsRes.status).toBe("success");
+    expect(deallsUrls[0]).toContain("search=intern");
+    expect(deallsRes.jobs.map((j) => j.externalId)).toEqual(["dl-intern-1", "dl-ft-1"]);
+
+    const kalibrrUrls: string[] = [];
+    const kalibrrRes = await kalibrrAdapter.fetchJobs({
+      limit: 12,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        kalibrrUrls.push(url);
+        if (url.includes("text=Intern")) {
+          return new Response(
+            JSON.stringify({
+              jobs: [
+                {
+                  id: 101,
+                  slug: "data-intern",
+                  name: "Data Analyst Intern",
+                  company_info: { name: "Kalibrr Co", url_slug: "kalibrr-co" },
+                  tenure: "Internship",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("text=Magang")) {
+          return new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 102,
+                slug: "product-mgr",
+                name: "Product Manager",
+                company_info: { name: "Kalibrr Co 2", url_slug: "kalibrr-co-2" },
+                tenure: "Full time",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }),
+    });
+
+    expect(kalibrrRes.status).toBe("success");
+    expect(kalibrrUrls[0]).toContain("text=Intern");
+    expect(kalibrrRes.jobs.map((j) => j.externalId)).toEqual(["101", "102"]);
+
+    const karirhubUrls: string[] = [];
+    const karirhubRes = await karirhubAdapter.fetchJobs({
+      limit: 12,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        karirhubUrls.push(url);
+        if (url.includes("keyword=internship")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { id: "kh-int-1", title: "Software Engineer Internship", company_name: "PT A" },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes("keyword=magang")) {
+          return new Response(
+            JSON.stringify({
+              data: [{ id: "kh-mg-1", title: "Magang Social Media", company_name: "PT B" }],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "kh-ft-1", title: "Staff Finance", company_name: "PT C" }],
+          }),
+          { status: 200 },
+        );
+      }),
+    });
+
+    expect(karirhubRes.status).toBe("success");
+    expect(karirhubUrls[0]).toContain("keyword=internship");
+    expect(karirhubUrls[1]).toContain("keyword=magang");
+    expect(karirhubRes.jobs.map((j) => j.externalId)).toEqual(["kh-int-1", "kh-mg-1", "kh-ft-1"]);
+  });
 });

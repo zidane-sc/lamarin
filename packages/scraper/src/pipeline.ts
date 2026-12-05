@@ -32,7 +32,7 @@ import {
 
 export { redactScraperErrorMessage } from "./polite-http";
 
-export const DEFAULT_PIPELINE_LIMIT = 30;
+export const DEFAULT_PIPELINE_LIMIT = 100;
 export const DEFAULT_ARCHIVE_STALE_DAYS = 30;
 export const DEFAULT_EMBED_BATCH_SIZE = 25;
 export const DEFAULT_UPSERT_CHUNK_SIZE = 50;

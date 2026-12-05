@@ -14,7 +14,7 @@ on:
       limit:
         description: "Max jobs per portal per run"
         required: false
-        default: "30"
+        default: "100"
         type: string
 
 permissions:
@@ -58,7 +58,7 @@ jobs:
           INPUT_LIMIT: ${{ inputs.limit }}
           INPUT_PORTAL: ${{ inputs.portal }}
         run: |
-          LIMIT_VAL="${INPUT_LIMIT:-30}"
+          LIMIT_VAL="${INPUT_LIMIT:-100}"
           if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]]; then
             echo "Invalid limit input"
             exit 1

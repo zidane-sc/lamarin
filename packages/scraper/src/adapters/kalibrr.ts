@@ -150,125 +150,179 @@ export const kalibrrAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const endpoint = `https://www.kalibrr.com/kjs/job_board/search?limit=${limit}&offset=0&country=Indonesia`;
+    const internQuota = Math.min(35, Math.max(10, Math.ceil(limit * 0.35)));
+    const endpoints: Array<{ url: string; cap: number }> = [
+      {
+        url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, internQuota)}&offset=0&country=Indonesia&text=Intern`,
+        cap: internQuota,
+      },
+      {
+        url: `https://www.kalibrr.com/kjs/job_board/search?limit=20&offset=0&country=Indonesia&text=Magang`,
+        cap: Math.min(limit, internQuota + 15),
+      },
+      {
+        url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, 50)}&offset=0&country=Indonesia`,
+        cap: limit,
+      },
+    ];
+    if (limit > 50) {
+      endpoints.push({
+        url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=50&country=Indonesia",
+        cap: limit,
+      });
+    }
+    if (limit > 100) {
+      endpoints.push({
+        url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=100&country=Indonesia",
+        cap: limit,
+      });
+    }
+
+    const jobs: RawScrapedJob[] = [];
+    const seenIds = new Set<string>();
+    let sawAnyOk = false;
+    let lastErrorStatus: string | null = null;
 
     try {
-      const response = await politeFetch(endpoint, {
-        allowedHosts: this.allowedHosts,
-        timeoutMs: options.timeoutMs,
-        delayMs: options.requestDelayMs,
-        fetchImpl: options.fetchImpl,
-        dnsLookup: options.dnsLookup,
-        logger: options.logger,
-      });
+      for (const { url: endpoint, cap } of endpoints) {
+        if (jobs.length >= limit) {
+          break;
+        }
 
-      if (!response.ok) {
+        const response = await politeFetch(endpoint, {
+          allowedHosts: this.allowedHosts,
+          timeoutMs: options.timeoutMs,
+          delayMs: options.requestDelayMs,
+          fetchImpl: options.fetchImpl,
+          dnsLookup: options.dnsLookup,
+          logger: options.logger,
+        });
+
+        if (!response.ok) {
+          lastErrorStatus = `HTTP ${response.status}`;
+          warnings.push(`Kalibrr returned HTTP ${response.status}`);
+          continue;
+        }
+
+        sawAnyOk = true;
+        const json: unknown = await response.json();
+        const envelope = kalibrrEnvelopeSchema.safeParse(json);
+        if (!envelope.success || envelope.data.jobs.length === 0) {
+          continue;
+        }
+
+        for (const rawEntry of envelope.data.jobs) {
+          if (jobs.length >= limit || jobs.length >= cap) {
+            break;
+          }
+          const parsed = kalibrrJobSchema.safeParse(rawEntry);
+          if (!parsed.success) {
+            warnings.push("Skipped malformed Kalibrr entry");
+            continue;
+          }
+          const item = parsed.data;
+
+          const externalId = firstIdString(item.id);
+          const title = firstNonEmpty(item.name, item.title);
+          if (!externalId || !title) {
+            warnings.push("Skipped Kalibrr entry missing id or title");
+            continue;
+          }
+          if (seenIds.has(externalId)) {
+            continue;
+          }
+          seenIds.add(externalId);
+
+          const companyInfo = item.company_info ?? item.company;
+          const companyName = firstNonEmpty(item.company_name, companyInfo?.name) ?? "Perusahaan";
+          const companySlug = firstNonEmpty(
+            companyInfo?.url_slug,
+            companyInfo?.code,
+            companyInfo?.slug,
+          );
+          const companyLogoUrl = firstNonEmpty(
+            item.company_logo,
+            companyInfo?.logo,
+            companyInfo?.logo_120x120,
+            companyInfo?.logo_small,
+          );
+
+          const sourceUrl = buildKalibrrSourceUrl(
+            companySlug,
+            externalId,
+            firstNonEmpty(item.slug),
+          );
+
+          const isHybrid = item.is_hybrid === true;
+          const isWfh = item.work_from_home === true || item.is_work_from_home === true;
+          const workModeHint = isHybrid
+            ? "hybrid"
+            : isWfh
+              ? "remote"
+              : firstNonEmpty(item.work_setup, item.work_mode);
+
+          const descriptionRaw = firstNonEmpty(item.description) ?? `${title} at ${companyName}.`;
+          const qualificationsText = firstNonEmpty(item.qualifications);
+
+          const extractedLocation = extractKalibrrLocation(item);
+          const locationRaw = extractedLocation ?? "Indonesia";
+          const rawSalaryMin = firstFiniteNumber(item.base_salary, item.salary_min);
+          const rawSalaryMax = firstFiniteNumber(item.maximum_salary, item.salary_max);
+          const rawCurrency = (firstNonEmpty(item.salary_currency) ?? "IDR").toUpperCase();
+          const isIndonesiaLocation =
+            extractedLocation !== null && /\bindonesia\b/i.test(extractedLocation);
+          const hasUntrustedPhpSalary = rawCurrency === "PHP" && isIndonesiaLocation;
+          const salaryMin = hasUntrustedPhpSalary ? null : rawSalaryMin;
+          const salaryMax = hasUntrustedPhpSalary ? null : rawSalaryMax;
+          const salaryCurrency = hasUntrustedPhpSalary ? "IDR" : rawCurrency;
+
+          const rawSkills = normalizeSkillEntries(item.skills);
+          const functionHint = firstNonEmpty(item.function, item.job_function, item.category);
+
+          jobs.push({
+            sourcePortal: "kalibrr",
+            externalId,
+            sourceUrl,
+            title,
+            companyName,
+            companyLogoUrl,
+            locationRaw,
+            descriptionRaw,
+            qualificationsText,
+            rawSkills,
+            workModeHint,
+            employmentTypeHint: firstNonEmpty(item.tenure, item.employment_type),
+            categoryHint: functionHint,
+            salaryMin,
+            salaryMax,
+            salaryCurrency,
+            postedAt: firstNonEmpty(item.activation_date, item.created_at, item.updated_at),
+          });
+        }
+      }
+
+      if (!sawAnyOk && jobs.length === 0) {
         return {
           jobs: [],
-          warnings: [`Kalibrr returned HTTP ${response.status}`],
+          warnings,
           status: "failed",
-          errorSummary: `HTTP ${response.status}`,
+          errorSummary: lastErrorStatus ?? "HTTP failure",
         };
       }
 
-      const json: unknown = await response.json();
-      const envelope = kalibrrEnvelopeSchema.safeParse(json);
-      if (!envelope.success || envelope.data.jobs.length === 0) {
+      if (jobs.length === 0) {
         return {
           jobs: [],
-          warnings: ["Kalibrr search returned 0 jobs"],
+          warnings: warnings.length > 0 ? warnings : ["Kalibrr search returned 0 jobs"],
           status: "partial",
           errorSummary: "Empty Kalibrr jobs list",
         };
       }
 
-      const jobs: RawScrapedJob[] = [];
-      for (const rawEntry of envelope.data.jobs) {
-        if (jobs.length >= limit) {
-          break;
-        }
-        const parsed = kalibrrJobSchema.safeParse(rawEntry);
-        if (!parsed.success) {
-          warnings.push("Skipped malformed Kalibrr entry");
-          continue;
-        }
-        const item = parsed.data;
-
-        const externalId = firstIdString(item.id);
-        const title = firstNonEmpty(item.name, item.title);
-        if (!externalId || !title) {
-          warnings.push("Skipped Kalibrr entry missing id or title");
-          continue;
-        }
-
-        const companyInfo = item.company_info ?? item.company;
-        const companyName = firstNonEmpty(item.company_name, companyInfo?.name) ?? "Perusahaan";
-        const companySlug = firstNonEmpty(
-          companyInfo?.url_slug,
-          companyInfo?.code,
-          companyInfo?.slug,
-        );
-        const companyLogoUrl = firstNonEmpty(
-          item.company_logo,
-          companyInfo?.logo,
-          companyInfo?.logo_120x120,
-          companyInfo?.logo_small,
-        );
-
-        const sourceUrl = buildKalibrrSourceUrl(companySlug, externalId, firstNonEmpty(item.slug));
-
-        const isHybrid = item.is_hybrid === true;
-        const isWfh = item.work_from_home === true || item.is_work_from_home === true;
-        const workModeHint = isHybrid
-          ? "hybrid"
-          : isWfh
-            ? "remote"
-            : firstNonEmpty(item.work_setup, item.work_mode);
-
-        const descriptionRaw = firstNonEmpty(item.description) ?? `${title} at ${companyName}.`;
-        const qualificationsText = firstNonEmpty(item.qualifications);
-
-        const extractedLocation = extractKalibrrLocation(item);
-        const locationRaw = extractedLocation ?? "Indonesia";
-        const rawSalaryMin = firstFiniteNumber(item.base_salary, item.salary_min);
-        const rawSalaryMax = firstFiniteNumber(item.maximum_salary, item.salary_max);
-        const rawCurrency = (firstNonEmpty(item.salary_currency) ?? "IDR").toUpperCase();
-        const isIndonesiaLocation =
-          extractedLocation !== null && /\bindonesia\b/i.test(extractedLocation);
-        const hasUntrustedPhpSalary = rawCurrency === "PHP" && isIndonesiaLocation;
-        const salaryMin = hasUntrustedPhpSalary ? null : rawSalaryMin;
-        const salaryMax = hasUntrustedPhpSalary ? null : rawSalaryMax;
-        const salaryCurrency = hasUntrustedPhpSalary ? "IDR" : rawCurrency;
-
-        const rawSkills = normalizeSkillEntries(item.skills);
-        const functionHint = firstNonEmpty(item.function, item.job_function, item.category);
-
-        jobs.push({
-          sourcePortal: "kalibrr",
-          externalId,
-          sourceUrl,
-          title,
-          companyName,
-          companyLogoUrl,
-          locationRaw,
-          descriptionRaw,
-          qualificationsText,
-          rawSkills,
-          workModeHint,
-          employmentTypeHint: firstNonEmpty(item.tenure, item.employment_type),
-          categoryHint: functionHint,
-          salaryMin,
-          salaryMax,
-          salaryCurrency,
-          postedAt: firstNonEmpty(item.activation_date, item.created_at, item.updated_at),
-        });
-      }
-
       return {
         jobs,
         warnings,
-        status: jobs.length === 0 ? "partial" : "success",
-        ...(jobs.length === 0 ? { errorSummary: "No valid Kalibrr job items extracted" } : {}),
+        status: "success",
       };
     } catch (error) {
       const message =

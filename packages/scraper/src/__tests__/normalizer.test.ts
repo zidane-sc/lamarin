@@ -715,4 +715,20 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
     expect(isOutOfScopeJobListing({ title: "Operations Coordinator" })).toBe(false);
     expect(isOutOfScopeJobListing({ title: "Product Manager" })).toBe(false);
   });
+
+  it("prioritizes internship/magang keywords in title even when portal employmentTypeHint says Full time", () => {
+    const job = normalizeJob({
+      sourcePortal: "karirhub",
+      externalId: "kh-magang-ft",
+      sourceUrl: "https://karirhub.kemnaker.go.id/lowongan-dalam-negeri/lowongan/kh-magang-ft",
+      title: "Admin Finance (Magang / Internship)",
+      companyName: "PT Karya Mandiri",
+      locationRaw: "Jakarta Selatan, DKI Jakarta",
+      descriptionRaw: "Program magang 6 bulan di divisi keuangan dan akuntansi.",
+      employmentTypeHint: "Full time",
+    });
+
+    expect(job.employmentType).toBe("internship");
+    expect(job.experienceLevel).toBe("intern");
+  });
 });

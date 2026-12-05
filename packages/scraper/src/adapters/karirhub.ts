@@ -203,129 +203,183 @@ export const karirhubAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const endpoint = `https://api.kemnaker.go.id/karirhub/catalogue/v1/industrial-vacancies?page=1&limit=${limit}`;
+    const internQuota = Math.min(35, Math.max(10, Math.ceil(limit * 0.35)));
+    const endpoints: Array<{ url: string; cap: number }> = [
+      {
+        url: `https://api.kemnaker.go.id/karirhub/catalogue/v1/industrial-vacancies?page=1&limit=${Math.min(limit, 25)}&keyword=internship`,
+        cap: Math.min(limit, Math.ceil(internQuota * 0.6)),
+      },
+      {
+        url: `https://api.kemnaker.go.id/karirhub/catalogue/v1/industrial-vacancies?page=1&limit=${Math.min(limit, 25)}&keyword=magang`,
+        cap: internQuota,
+      },
+      {
+        url: `https://api.kemnaker.go.id/karirhub/catalogue/v1/industrial-vacancies?page=1&limit=${Math.min(limit, 40)}`,
+        cap: limit,
+      },
+    ];
+    if (limit > 40) {
+      endpoints.push({
+        url: "https://api.kemnaker.go.id/karirhub/catalogue/v1/industrial-vacancies?page=2&limit=40",
+        cap: limit,
+      });
+    }
+    if (limit > 80) {
+      endpoints.push({
+        url: "https://api.kemnaker.go.id/karirhub/catalogue/v1/industrial-vacancies?page=3&limit=40",
+        cap: limit,
+      });
+    }
+
+    const jobs: RawScrapedJob[] = [];
+    const seenIds = new Set<string>();
+    let sawAnyOk = false;
+    let lastErrorStatus: string | null = null;
 
     try {
-      const response = await politeFetch(endpoint, {
-        allowedHosts: this.allowedHosts,
-        timeoutMs: options.timeoutMs,
-        delayMs: options.requestDelayMs,
-        fetchImpl: options.fetchImpl,
-        dnsLookup: options.dnsLookup,
-        logger: options.logger,
-      });
+      for (const { url: endpoint, cap } of endpoints) {
+        if (jobs.length >= limit) {
+          break;
+        }
 
-      if (!response.ok) {
+        const response = await politeFetch(endpoint, {
+          allowedHosts: this.allowedHosts,
+          timeoutMs: options.timeoutMs,
+          delayMs: options.requestDelayMs,
+          fetchImpl: options.fetchImpl,
+          dnsLookup: options.dnsLookup,
+          logger: options.logger,
+        });
+
+        if (!response.ok) {
+          lastErrorStatus = `HTTP ${response.status}`;
+          warnings.push(`Karirhub returned HTTP ${response.status}`);
+          continue;
+        }
+
+        sawAnyOk = true;
+        const json: unknown = await response.json();
+        const rawItems = extractKarirhubItems(json);
+        if (rawItems.length === 0) {
+          continue;
+        }
+
+        for (const rawEntry of rawItems) {
+          if (jobs.length >= limit || jobs.length >= cap) {
+            break;
+          }
+          const parsed = karirhubVacancySchema.safeParse(rawEntry);
+          if (!parsed.success) {
+            warnings.push("Skipped malformed Karirhub vacancy entry");
+            continue;
+          }
+          const item = parsed.data;
+
+          const externalId = firstIdString(item.id, item.vacancy_id, item.uuid);
+          const title = firstNonEmpty(item.title, item.vacancy_name, item.name, item.position);
+          if (!externalId || !title) {
+            warnings.push("Skipped Karirhub entry missing id or title");
+            continue;
+          }
+          if (seenIds.has(externalId)) {
+            continue;
+          }
+          seenIds.add(externalId);
+
+          const companyName =
+            firstNonEmpty(item.company_name, item.company?.name, item.company?.company_name) ??
+            "Perusahaan Mitra Kemnaker";
+          const companyLogoUrl = firstNonEmpty(
+            item.company_logo_uri,
+            item.company_logo,
+            item.company_logo_url,
+            item.company?.logo,
+            item.company?.logo_url,
+          );
+
+          const city = firstNonEmpty(item.city_name, item.regency_name, item.location);
+          const province = firstNonEmpty(item.province_name);
+          const locationRaw = [city, province].filter(Boolean).join(", ") || "Indonesia";
+
+          const rawSkills = normalizeSkillEntries(item.skills);
+          const descriptionRaw = buildSynthesizedDescription(item, title, companyName, rawSkills);
+          const qualificationsText = firstNonEmpty(
+            item.requirements,
+            item.qualifications,
+            item.requirement,
+          );
+
+          const jobFunction = firstNonEmpty(
+            item.job_function_name,
+            item.job_function,
+            item.category,
+          );
+          const industry = firstNonEmpty(item.industry_name, item.industry);
+          const salaryMin = firstFiniteNumber(
+            item.min_salary_amount,
+            item.min_salary,
+            item.salary_min,
+          );
+          const salaryMax = firstFiniteNumber(
+            item.max_salary_amount,
+            item.max_salary,
+            item.salary_max,
+          );
+          const salaryCurrency = firstNonEmpty(item.min_salary_currency, item.max_salary_currency);
+          const salaryText = firstNonEmpty(item.salary_text, item.salary);
+
+          const sourceUrl = `https://karirhub.kemnaker.go.id/lowongan-dalam-negeri/lowongan/${encodeURIComponent(externalId)}`;
+
+          jobs.push({
+            sourcePortal: "karirhub",
+            externalId,
+            sourceUrl,
+            title,
+            companyName,
+            companyLogoUrl,
+            locationRaw,
+            descriptionRaw,
+            qualificationsText,
+            rawSkills,
+            workModeHint: firstNonEmpty(item.work_type, item.work_mode, item.working_type),
+            employmentTypeHint: firstNonEmpty(
+              item.job_type_name,
+              item.employment_type,
+              item.job_type,
+              item.status_name,
+            ),
+            categoryHint: [jobFunction, industry].filter(Boolean).join(" ") || null,
+            salaryText,
+            salaryMin,
+            salaryMax,
+            salaryCurrency: salaryCurrency ?? "IDR",
+            postedAt: parseKarirhubTimestamp(item.published_at, item.created_at, item.posted_at),
+          });
+        }
+      }
+
+      if (!sawAnyOk && jobs.length === 0) {
         return {
           jobs: [],
-          warnings: [`Karirhub returned HTTP ${response.status}`],
+          warnings,
           status: "failed",
-          errorSummary: `HTTP ${response.status}`,
+          errorSummary: lastErrorStatus ?? "HTTP failure",
         };
       }
 
-      const json: unknown = await response.json();
-      const rawItems = extractKarirhubItems(json);
-      if (rawItems.length === 0) {
+      if (jobs.length === 0) {
         return {
           jobs: [],
-          warnings: ["Karirhub returned 0 industrial vacancies"],
+          warnings: warnings.length > 0 ? warnings : ["Karirhub returned 0 industrial vacancies"],
           status: "partial",
           errorSummary: "Empty Karirhub payload",
         };
       }
 
-      const jobs: RawScrapedJob[] = [];
-      for (const rawEntry of rawItems) {
-        if (jobs.length >= limit) {
-          break;
-        }
-        const parsed = karirhubVacancySchema.safeParse(rawEntry);
-        if (!parsed.success) {
-          warnings.push("Skipped malformed Karirhub vacancy entry");
-          continue;
-        }
-        const item = parsed.data;
-
-        const externalId = firstIdString(item.id, item.vacancy_id, item.uuid);
-        const title = firstNonEmpty(item.title, item.vacancy_name, item.name, item.position);
-        if (!externalId || !title) {
-          warnings.push("Skipped Karirhub entry missing id or title");
-          continue;
-        }
-
-        const companyName =
-          firstNonEmpty(item.company_name, item.company?.name, item.company?.company_name) ??
-          "Perusahaan Mitra Kemnaker";
-        const companyLogoUrl = firstNonEmpty(
-          item.company_logo_uri,
-          item.company_logo,
-          item.company_logo_url,
-          item.company?.logo,
-          item.company?.logo_url,
-        );
-
-        const city = firstNonEmpty(item.city_name, item.regency_name, item.location);
-        const province = firstNonEmpty(item.province_name);
-        const locationRaw = [city, province].filter(Boolean).join(", ") || "Indonesia";
-
-        const rawSkills = normalizeSkillEntries(item.skills);
-        const descriptionRaw = buildSynthesizedDescription(item, title, companyName, rawSkills);
-        const qualificationsText = firstNonEmpty(
-          item.requirements,
-          item.qualifications,
-          item.requirement,
-        );
-
-        const jobFunction = firstNonEmpty(item.job_function_name, item.job_function, item.category);
-        const industry = firstNonEmpty(item.industry_name, item.industry);
-        const salaryMin = firstFiniteNumber(
-          item.min_salary_amount,
-          item.min_salary,
-          item.salary_min,
-        );
-        const salaryMax = firstFiniteNumber(
-          item.max_salary_amount,
-          item.max_salary,
-          item.salary_max,
-        );
-        const salaryCurrency = firstNonEmpty(item.min_salary_currency, item.max_salary_currency);
-        const salaryText = firstNonEmpty(item.salary_text, item.salary);
-
-        const sourceUrl = `https://karirhub.kemnaker.go.id/lowongan-dalam-negeri/lowongan/${encodeURIComponent(externalId)}`;
-
-        jobs.push({
-          sourcePortal: "karirhub",
-          externalId,
-          sourceUrl,
-          title,
-          companyName,
-          companyLogoUrl,
-          locationRaw,
-          descriptionRaw,
-          qualificationsText,
-          rawSkills,
-          workModeHint: firstNonEmpty(item.work_type, item.work_mode, item.working_type),
-          employmentTypeHint: firstNonEmpty(
-            item.job_type_name,
-            item.employment_type,
-            item.job_type,
-            item.status_name,
-          ),
-          categoryHint: [jobFunction, industry].filter(Boolean).join(" ") || null,
-          salaryText,
-          salaryMin,
-          salaryMax,
-          salaryCurrency: salaryCurrency ?? "IDR",
-          postedAt: parseKarirhubTimestamp(item.published_at, item.created_at, item.posted_at),
-        });
-      }
-
       return {
         jobs,
         warnings,
-        status: jobs.length === 0 ? "partial" : "success",
-        ...(jobs.length === 0 ? { errorSummary: "No valid Karirhub vacancy items extracted" } : {}),
+        status: "success",
       };
     } catch (error) {
       const message =
