@@ -356,8 +356,8 @@ function computeExperiencePoints(
       return 12;
     case "senior":
       if (yoe >= 4) return 25;
-      if (yoe >= 2) return 16;
-      return 8;
+      if (yoe >= 1.5) return 14;
+      return 2;
   }
 }
 
@@ -418,7 +418,11 @@ export function computeJobMatchScore(input: ComputeJobMatchInput): ComputedJobMa
     const preferredRatio = preferredMatchedCount / preferredTotal;
     skillScore = Math.round((0.8 * 0.7 + 0.2 * preferredRatio) * 100);
   } else if (preferredTotal === 0) {
-    skillScore = Math.round((requiredMatchedCount / requiredTotal) * 100);
+    if (requiredTotal === 1) {
+      skillScore = requiredMatchedCount === 1 ? 85 : 0;
+    } else {
+      skillScore = Math.round((requiredMatchedCount / requiredTotal) * 100);
+    }
   } else {
     const requiredRatio = requiredMatchedCount / requiredTotal;
     const preferredRatio = preferredMatchedCount / preferredTotal;
@@ -465,9 +469,17 @@ export function computeJobMatchScore(input: ComputeJobMatchInput): ComputedJobMa
       ? calibrateVectorSimilarity(resolvedSimilarity)
       : Math.max(25, Math.min(85, Math.round(0.65 * skillScore + 0.35 * clusterNormalized)));
 
+  const hasOverLevelSeniorMismatch =
+    input.jobExperienceLevel === "senior" &&
+    input.cvYearsOfExperience !== null &&
+    input.cvYearsOfExperience !== undefined &&
+    Number.isFinite(input.cvYearsOfExperience) &&
+    input.cvYearsOfExperience < 1.5;
+
+  const rawOverall = Math.round(0.45 * vectorScore + 0.35 * skillScore + 0.2 * fitScore);
   const overallScore = Math.max(
     0,
-    Math.min(100, Math.round(0.45 * vectorScore + 0.35 * skillScore + 0.2 * fitScore)),
+    Math.min(100, hasOverLevelSeniorMismatch ? rawOverall - 12 : rawOverall),
   );
 
   return {

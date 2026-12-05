@@ -1226,12 +1226,14 @@ function buildCityMatchBoostSql(
   city: string | null | undefined,
   cityCol: SQL,
   locationRawCol: SQL,
+  options: { isRelaxed?: boolean } = {},
 ): { boostScoreSql: SQL<number>; exactMatchOrderExpr: SQL | null } {
   const trimmed = city?.trim() ?? "";
   if (!trimmed) {
     return { boostScoreSql: sql<number>`0::float8`, exactMatchOrderExpr: null };
   }
 
+  const isRelaxed = options.isRelaxed === true;
   const lower = trimmed.toLowerCase();
   const aliases = Object.hasOwn(JAKARTA_SUB_CITY_ALIASES, lower)
     ? JAKARTA_SUB_CITY_ALIASES[lower]
@@ -1245,6 +1247,12 @@ function buildCityMatchBoostSql(
       ];
     });
     const exactExpr = sql`(${sql.join(matchChecks, sql` OR `)})`;
+    if (isRelaxed) {
+      return {
+        boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.26::float8 WHEN ${cityCol} = 'Jakarta' THEN 0.14::float8 ELSE 0::float8 END`,
+        exactMatchOrderExpr: sql`CASE WHEN ${exactExpr} THEN 2 WHEN ${cityCol} = 'Jakarta' THEN 1 ELSE 0 END`,
+      };
+    }
     return {
       boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.12::float8 ELSE 0::float8 END`,
       exactMatchOrderExpr: sql`CASE WHEN ${exactExpr} THEN 1 ELSE 0 END`,
@@ -1254,9 +1262,24 @@ function buildCityMatchBoostSql(
   if (lower === "jabodetabek") {
     const jabodetabekPattern = `%${escapeLikePattern(trimmed)}%`;
     const explicitExpr = sql`(${locationRawCol} ILIKE ${jabodetabekPattern} ESCAPE '\\' OR ${cityCol} ILIKE ${jabodetabekPattern} ESCAPE '\\')`;
+    if (isRelaxed) {
+      return {
+        boostScoreSql: sql<number>`CASE WHEN ${explicitExpr} THEN 0.26::float8 WHEN ${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') THEN 0.20::float8 ELSE 0::float8 END`,
+        exactMatchOrderExpr: sql`CASE WHEN ${explicitExpr} THEN 2 WHEN ${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') THEN 1 ELSE 0 END`,
+      };
+    }
     return {
       boostScoreSql: sql<number>`CASE WHEN ${explicitExpr} THEN 0.10::float8 WHEN ${cityCol} = 'Jakarta' THEN 0.04::float8 ELSE 0::float8 END`,
       exactMatchOrderExpr: sql`CASE WHEN ${explicitExpr} THEN 2 WHEN ${cityCol} = 'Jakarta' THEN 1 ELSE 0 END`,
+    };
+  }
+
+  if (isRelaxed) {
+    const cityPattern = `%${escapeLikePattern(trimmed)}%`;
+    const exactExpr = sql`(${cityCol} ILIKE ${cityPattern} ESCAPE '\\' OR ${locationRawCol} ILIKE ${cityPattern} ESCAPE '\\')`;
+    return {
+      boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.26::float8 ELSE 0::float8 END`,
+      exactMatchOrderExpr: sql`CASE WHEN ${exactExpr} THEN 1 ELSE 0 END`,
     };
   }
 
@@ -1407,13 +1430,18 @@ async function runVectorSearchPass(
   unlockedCvId: string | null,
   unlockedCvUserId: string | null,
   applyIterativeScan: boolean,
+  preferredCity?: string | null,
 ): Promise<{ items: HybridSearchItemDto[]; totalCandidates: number }> {
   const candidatePoolLimit = Math.max(limit * HNSW_CANDIDATE_MULTIPLIER, MIN_HNSW_CANDIDATES);
   const whereSql = sql.join(buildVectorFilterClauses(filters), sql` AND `);
   const skillScoreSql = buildVectorSkillScoreSql(termsCtx.requestedSkills);
   const keywordScoreSql = buildVectorKeywordScoreSql(termsCtx);
   const hasSkillsFilter = termsCtx.lowerSkills.length > 0;
-  const scoredCityBoost = buildCityMatchBoostSql(filters.city, sql`s."city"`, sql`s."locationRaw"`);
+  const boostCity = filters.city ?? preferredCity ?? null;
+  const isRelaxedCityBoost = !filters.city && Boolean(preferredCity?.trim());
+  const scoredCityBoost = buildCityMatchBoostSql(boostCity, sql`s."city"`, sql`s."locationRaw"`, {
+    isRelaxed: isRelaxedCityBoost,
+  });
 
   const baseWeightedScoreSql = hasSkillsFilter
     ? sql`(0.65 * s."vectorSimilarity" + 0.25 * s."skillScore" + 0.10 * s."keywordScore")`
@@ -1427,11 +1455,9 @@ async function runVectorSearchPass(
     ? sql`"relevanceScore" DESC, ${scoredCityBoost.exactMatchOrderExpr} DESC, s."isFeatured" DESC, s."lastSeenAt" DESC, s."id" DESC`
     : sql`"relevanceScore" DESC, s."isFeatured" DESC, s."lastSeenAt" DESC, s."id" DESC`;
 
-  const outerCityBoost = buildCityMatchBoostSql(
-    filters.city,
-    sql`tr."city"`,
-    sql`tr."locationRaw"`,
-  );
+  const outerCityBoost = buildCityMatchBoostSql(boostCity, sql`tr."city"`, sql`tr."locationRaw"`, {
+    isRelaxed: isRelaxedCityBoost,
+  });
   const outerOrderBySql = outerCityBoost.exactMatchOrderExpr
     ? sql`tr."relevanceScore" DESC, ${outerCityBoost.exactMatchOrderExpr} DESC, tr."isFeatured" DESC, tr."lastSeenAt" DESC, tr."id" DESC`
     : sql`tr."relevanceScore" DESC, tr."isFeatured" DESC, tr."lastSeenAt" DESC, tr."id" DESC`;
@@ -1827,15 +1853,16 @@ async function runDeterministicSearchPass(
   limit: number,
   unlockedCvId: string | null,
   unlockedCvUserId: string | null,
+  preferredCity?: string | null,
 ): Promise<{ items: HybridSearchItemDto[]; totalCandidates: number }> {
   const conditions = buildDeterministicWhereConditions(filters, termsCtx);
   const skillScoreSql = buildDeterministicSkillScoreSql(termsCtx.requestedSkills);
   const keywordScoreSql = buildDeterministicKeywordScoreSql(termsCtx);
-  const cityBoost = buildCityMatchBoostSql(
-    filters.city,
-    sql`${jobs.city}`,
-    sql`${jobs.locationRaw}`,
-  );
+  const boostCity = filters.city ?? preferredCity ?? null;
+  const isRelaxedCityBoost = !filters.city && Boolean(preferredCity?.trim());
+  const cityBoost = buildCityMatchBoostSql(boostCity, sql`${jobs.city}`, sql`${jobs.locationRaw}`, {
+    isRelaxed: isRelaxedCityBoost,
+  });
   const hasCityBoost = cityBoost.exactMatchOrderExpr !== null;
   const relevanceScoreSql = buildDeterministicRelevanceScoreSql(
     termsCtx,
@@ -1965,6 +1992,7 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
           unlockedCvId,
           unlockedCvUserId,
           applyIterativeScan,
+          normalizedFilters.city,
         );
       }
       return runDeterministicSearchPass(
@@ -1973,6 +2001,7 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
         limit,
         unlockedCvId,
         unlockedCvUserId,
+        normalizedFilters.city,
       );
     };
 

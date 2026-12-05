@@ -1363,5 +1363,56 @@ describe("ai-search repository", () => {
 
       expect(result.items).toHaveLength(1);
     });
+
+    it("applies soft-boost to original city in SQL when city filter is relaxed on vector search", async () => {
+      const vec = makeUnitVector();
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        // Pass 1 (strict Bandung): returns only 1 row (< MIN_RESULTS_BEFORE_RELAXATION = 3)
+        [makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", city: "Bandung" })],
+        undefined,
+        undefined,
+        undefined,
+        // Pass 2 (relaxed city): returns 3 rows across Bandung & Jakarta
+        [
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            city: "Bandung",
+            locationRaw: "Bandung, Jawa Barat",
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "22222222-2222-4222-8222-222222222222",
+            city: "Jakarta",
+            locationRaw: "Jakarta",
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "33333333-3333-4333-8333-333333333333",
+            city: "Jakarta",
+            locationRaw: "Jakarta",
+            totalCandidates: 3,
+          }),
+        ],
+      ];
+
+      const result = await hybridSearchJobs({
+        query: "ui ux intern bandung",
+        normalizedQuery: "ui ux",
+        roleTerms: ["ui", "ux"],
+        filters: { city: "Bandung", employmentType: "internship" },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      expect(result.relaxed).toBe(true);
+      expect(result.relaxedFilters).toEqual(["city"]);
+
+      const relaxedVectorQuery = mockState.txExecutedQueries[7];
+      expect(relaxedVectorQuery?.sql).toContain("0.26::float8");
+      expect(relaxedVectorQuery?.params).toContain("%Bandung%");
+    });
   });
 });

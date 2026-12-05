@@ -429,6 +429,38 @@ describe("45/35/20 deterministic match scorer", () => {
     }
     expect(minMatch - maxNonMatch).toBeGreaterThanOrEqual(25);
   });
+
+  it("dampens 1-skill-only matches and penalizes senior over-level jobs for intern/fresh_grad candidates", () => {
+    const internJob = computeJobMatchScore({
+      vectorSimilarity: 0.78,
+      cvSkills: ["TypeScript", "React", "Next.js", "Node.js", "PostgreSQL", "Docker", "Git"],
+      jobRequiredSkills: ["Git", "Docker", "Node.js"],
+      cvCluster: "software-it",
+      jobCluster: "software-it",
+      cvCity: "Jakarta",
+      jobCity: "Jakarta",
+      jobWorkMode: "onsite",
+      cvYearsOfExperience: 0,
+      jobExperienceLevel: "intern",
+    });
+
+    const singleSkillSeniorJob = computeJobMatchScore({
+      vectorSimilarity: 0.78,
+      cvSkills: ["TypeScript", "React", "Next.js", "Node.js", "PostgreSQL", "Docker", "Git"],
+      jobRequiredSkills: ["TypeScript"],
+      cvCluster: "software-it",
+      jobCluster: "software-it",
+      cvCity: "Jakarta",
+      jobCity: "Jakarta",
+      jobWorkMode: "onsite",
+      cvYearsOfExperience: 0,
+      jobExperienceLevel: "senior",
+    });
+
+    expect(singleSkillSeniorJob.skillScore).toBe(85);
+    expect(internJob.overallScore).toBeGreaterThan(singleSkillSeniorJob.overallScore);
+    expect(internJob.overallScore - singleSkillSeniorJob.overallScore).toBeGreaterThanOrEqual(15);
+  });
 });
 
 describe("Deep tactical advice prompt zero-PII guarantee and fallback", () => {
