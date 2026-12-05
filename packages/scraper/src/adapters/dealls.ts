@@ -207,12 +207,28 @@ export const deallsAdapter: JobScraperAdapter = {
         "fresh%20graduate",
         "management%20trainee",
         "developer",
+        "frontend",
+        "backend",
+        "fullstack",
+        "mobile",
+        "qa",
+        "devops",
         "data",
         "design",
+        "ui%20ux",
         "marketing",
+        "social%20media",
+        "content",
         "finance",
+        "accounting",
+        "tax",
+        "hr",
         "product",
+        "project",
         "analyst",
+        "operations",
+        "business%20development",
+        "sales",
         "admin",
       ]) {
         endpoints.push({
@@ -255,19 +271,28 @@ export const deallsAdapter: JobScraperAdapter = {
 
     try {
       for (const { url: endpoint, isGeneral } of endpoints) {
+        const currentKeptAll = countKeptIfWithinCap([
+          ...internJobs,
+          ...entryJobs,
+          ...generalJobs,
+        ]).length;
         const currentKeptInternAndEntry = countKeptIfWithinCap([
           ...internJobs,
           ...entryJobs,
         ]).length;
         const currentKeptIntern = countKeptIfWithinCap(internJobs).length;
-        if (currentKeptIntern >= internTarget && currentKeptInternAndEntry >= entryTarget) {
+        if (
+          currentKeptAll >= limit &&
+          currentKeptIntern >= internTarget &&
+          currentKeptInternAndEntry >= entryTarget
+        ) {
           break;
         }
 
         const response = await politeFetch(endpoint, {
           allowedHosts: this.allowedHosts,
           timeoutMs: options.timeoutMs,
-          delayMs: options.requestDelayMs,
+          delayMs: options.requestDelayMs ?? ([450, 850] as const),
           fetchImpl: options.fetchImpl,
           dnsLookup: options.dnsLookup,
           logger: options.logger,

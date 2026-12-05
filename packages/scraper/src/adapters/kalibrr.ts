@@ -264,27 +264,64 @@ export const kalibrrAdapter: JobScraperAdapter = {
         ...[
           "Software",
           "Developer",
+          "Frontend",
+          "Backend",
+          "Fullstack",
+          "Mobile",
+          "QA",
           "Data",
           "Design",
           "UI%20UX",
           "Product",
           "Marketing",
+          "Content",
+          "Social%20Media",
           "Finance",
           "Accounting",
+          "Tax",
           "Analyst",
+          "Operations",
+          "Sales",
           "Human%20Resources",
-        ].map((kw) => ({
-          url: `https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=0&country=Indonesia&text=${kw}`,
-          cap: limit,
-        })),
+          "Recruitment",
+          "Jakarta",
+          "Bandung",
+          "Surabaya",
+          "Yogyakarta",
+          "Bali",
+          "Medan",
+          "Tangerang",
+          "Bekasi",
+          "Remote",
+        ].flatMap((kw) => [
+          {
+            url: `https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=0&country=Indonesia&text=${kw}`,
+            cap: limit,
+          },
+          ...(limit > 900
+            ? [
+                {
+                  url: `https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=50&country=Indonesia&text=${kw}`,
+                  cap: limit,
+                },
+              ]
+            : []),
+        ]),
       );
     }
 
-    const generalOffsets = Math.min(35, Math.max(1, Math.ceil(limit / 25)));
+    const generalOffsets = Math.min(55, Math.max(1, Math.ceil(limit / 25)));
+    const endpointConfigs: Array<{
+      url: string;
+      cap: number;
+      internOnly?: boolean;
+      isGeneral?: boolean;
+    }> = [...endpoints];
     for (let page = 0; page < generalOffsets; page += 1) {
-      endpoints.push({
+      endpointConfigs.push({
         url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, 50)}&offset=${page * 50}&country=Indonesia`,
         cap: limit,
+        isGeneral: true,
       });
     }
 
@@ -294,6 +331,7 @@ export const kalibrrAdapter: JobScraperAdapter = {
     const companyCounts = new Map<string, number>();
     let sawAnyOk = false;
     let lastErrorStatus: string | null = null;
+    let consecutiveEmptyGeneral = 0;
 
     const pushIfWithinCompanyCap = (record: RawScrapedJob): boolean => {
       const compKey = record.companyName.trim().toLowerCase();
@@ -309,7 +347,7 @@ export const kalibrrAdapter: JobScraperAdapter = {
     };
 
     try {
-      for (const { url: endpoint, cap, internOnly } of endpoints) {
+      for (const { url: endpoint, cap, internOnly, isGeneral } of endpointConfigs) {
         if (jobs.length >= limit) {
           break;
         }
@@ -320,7 +358,7 @@ export const kalibrrAdapter: JobScraperAdapter = {
         const response = await politeFetch(endpoint, {
           allowedHosts: this.allowedHosts,
           timeoutMs: options.timeoutMs,
-          delayMs: options.requestDelayMs,
+          delayMs: options.requestDelayMs ?? ([450, 850] as const),
           fetchImpl: options.fetchImpl,
           dnsLookup: options.dnsLookup,
           logger: options.logger,
@@ -336,7 +374,16 @@ export const kalibrrAdapter: JobScraperAdapter = {
         const json: unknown = await response.json();
         const envelope = kalibrrEnvelopeSchema.safeParse(json);
         if (!envelope.success || envelope.data.jobs.length === 0) {
+          if (isGeneral) {
+            consecutiveEmptyGeneral += 1;
+            if (consecutiveEmptyGeneral >= 2) {
+              break;
+            }
+          }
           continue;
+        }
+        if (isGeneral) {
+          consecutiveEmptyGeneral = 0;
         }
 
         for (const rawEntry of envelope.data.jobs) {

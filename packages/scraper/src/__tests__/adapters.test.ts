@@ -787,10 +787,10 @@ describe("portal adapters & registry", () => {
     expect(res.jobs.map((j) => j.externalId)).toEqual(["3", "4"]);
   });
 
-  it("clampAdapterLimit allows scaling up to 1200 and kalibrr/karirhub scale intern, junior, and fresh graduate pagination", async () => {
+  it("clampAdapterLimit allows scaling up to 4000 and kalibrr/karirhub scale intern, junior, and fresh graduate pagination", async () => {
     expect(clampAdapterLimit(250)).toBe(250);
-    expect(clampAdapterLimit(600)).toBe(600);
-    expect(clampAdapterLimit(1500)).toBe(1200);
+    expect(clampAdapterLimit(1500)).toBe(1500);
+    expect(clampAdapterLimit(5000)).toBe(4000);
 
     const kalibrrUrls: string[] = [];
     await kalibrrAdapter.fetchJobs({
@@ -1035,7 +1035,7 @@ describe("portal adapters & registry", () => {
       }),
     });
 
-    expect(kalibrrRes.jobs.filter((j) => j.companyName === "Flood Corp")).toHaveLength(10);
+    expect(kalibrrRes.jobs.filter((j) => j.companyName === "Flood Corp")).toHaveLength(12);
     expect(kalibrrRes.jobs.some((j) => j.externalId === "2001")).toBe(false);
     expect(kalibrrRes.jobs.some((j) => j.externalId === "2002")).toBe(true);
 
@@ -1082,8 +1082,55 @@ describe("portal adapters & registry", () => {
       }),
     });
 
-    expect(deallsRes.jobs.filter((j) => j.companyName === "Dealls Flood Corp")).toHaveLength(10);
+    expect(deallsRes.jobs.filter((j) => j.companyName === "Dealls Flood Corp")).toHaveLength(12);
     expect(deallsRes.jobs.some((j) => j.externalId === "dl-oos")).toBe(false);
     expect(deallsRes.jobs[0]?.externalId).toBe("dl-good");
+  });
+
+  it("deallsAdapter keeps fetching general pages after intern/entry targets are met until limit is reached", async () => {
+    const internEntries = Array.from({ length: 12 }, (_, idx) => ({
+      id: `dl-int-${idx}`,
+      slug: `intern-${idx}`,
+      role: `Software Intern #${idx}`,
+      company: { name: `Intern Co ${idx}` },
+      employmentTypes: ["internship"],
+    }));
+    const entryEntries = Array.from({ length: 10 }, (_, idx) => ({
+      id: `dl-ent-${idx}`,
+      slug: `junior-${idx}`,
+      role: `Junior Engineer #${idx}`,
+      company: { name: `Entry Co ${idx}` },
+      employmentTypes: ["fullTime"],
+    }));
+    const generalEntries = Array.from({ length: 8 }, (_, idx) => ({
+      id: `dl-gen-${idx}`,
+      slug: `lead-${idx}`,
+      role: `Software Architect #${idx}`,
+      company: { name: `General Co ${idx}` },
+      employmentTypes: ["fullTime"],
+    }));
+
+    const res = await deallsAdapter.fetchJobs({
+      limit: 25,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("search=intern")) {
+          return new Response(JSON.stringify({ data: { docs: internEntries } }), { status: 200 });
+        }
+        if (url.includes("page=1") && !url.includes("search=")) {
+          return new Response(JSON.stringify({ data: { docs: entryEntries } }), { status: 200 });
+        }
+        if (url.includes("page=2") && !url.includes("search=")) {
+          return new Response(JSON.stringify({ data: { docs: generalEntries } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ data: { docs: [] } }), { status: 200 });
+      }),
+    });
+
+    expect(res.jobs).toHaveLength(25);
+    expect(res.jobs.some((j) => j.externalId.startsWith("dl-gen-"))).toBe(true);
   });
 });

@@ -14,7 +14,7 @@ on:
       limit:
         description: "Max jobs per portal per run"
         required: false
-        default: "900"
+        default: "2500"
         type: string
 
 permissions:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   scrape-and-index:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -58,7 +58,7 @@ jobs:
           INPUT_LIMIT: ${{ inputs.limit }}
           INPUT_PORTAL: ${{ inputs.portal }}
         run: |
-          LIMIT_VAL="${INPUT_LIMIT:-900}"
+          LIMIT_VAL="${INPUT_LIMIT:-2500}"
           if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]]; then
             echo "Invalid limit input"
             exit 1

@@ -763,6 +763,11 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
     expect(isOutOfScopeJobListing({ title: "Setter Produksi" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Operator Bordir Komputer" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Staff Gudang (Penempatan Pekanbaru)" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Tim Loading - Jakarta Timur" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Supervisor Produksi" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Kepala Gudang" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Sales Lapangan" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Pramuniaga" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Teknisi Outlet" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Crew Sales Store area Tangerang" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Staff Penagihan Penempatan Denpasar" })).toBe(true);

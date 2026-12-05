@@ -44,9 +44,9 @@ import {
 
 export { redactScraperErrorMessage } from "./polite-http";
 
-export const DEFAULT_PIPELINE_LIMIT = 900;
+export const DEFAULT_PIPELINE_LIMIT = 2500;
 export const DEFAULT_ARCHIVE_STALE_DAYS = 30;
-export const DEFAULT_EMBED_BATCH_SIZE = 25;
+export const DEFAULT_EMBED_BATCH_SIZE = 40;
 export const DEFAULT_UPSERT_CHUNK_SIZE = 50;
 export const DEFAULT_REEMBED_LIMIT = 200;
 export const ORPHAN_CV_MAX_AGE_MS = 24 * 60 * 60 * 1000;

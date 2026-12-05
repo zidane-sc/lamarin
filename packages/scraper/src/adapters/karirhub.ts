@@ -430,17 +430,33 @@ export const karirhubAdapter: JobScraperAdapter = {
         { kw: "software", pages: [1, 2], cap: limit },
         { kw: "developer", pages: [1, 2], cap: limit },
         { kw: "programmer", pages: [1], cap: limit },
+        { kw: "frontend", pages: [1], cap: limit },
+        { kw: "backend", pages: [1], cap: limit },
+        { kw: "fullstack", pages: [1], cap: limit },
+        { kw: "mobile", pages: [1], cap: limit },
+        { kw: "qa", pages: [1], cap: limit },
+        { kw: "devops", pages: [1], cap: limit },
         { kw: "data", pages: [1, 2], cap: limit },
         { kw: "analyst", pages: [1, 2], cap: limit },
         { kw: "ui", pages: [1], cap: limit },
+        { kw: "ux", pages: [1], cap: limit },
         { kw: "design", pages: [1, 2], cap: limit },
         { kw: "product", pages: [1], cap: limit },
+        { kw: "project", pages: [1], cap: limit },
         { kw: "digital", pages: [1], cap: limit },
         { kw: "marketing", pages: [1, 2], cap: limit },
+        { kw: "social%20media", pages: [1], cap: limit },
+        { kw: "content", pages: [1], cap: limit },
         { kw: "finance", pages: [1, 2], cap: limit },
         { kw: "accounting", pages: [1, 2], cap: limit },
+        { kw: "tax", pages: [1], cap: limit },
+        { kw: "audit", pages: [1], cap: limit },
         { kw: "hr", pages: [1], cap: limit },
+        { kw: "recruitment", pages: [1], cap: limit },
         { kw: "admin", pages: [1, 2], cap: limit },
+        { kw: "operations", pages: [1], cap: limit },
+        { kw: "supply%20chain", pages: [1], cap: limit },
+        { kw: "business%20development", pages: [1], cap: limit },
       ];
       for (const { kw, pages, cap } of extraKeywords) {
         for (const p of pages) {
@@ -451,11 +467,18 @@ export const karirhubAdapter: JobScraperAdapter = {
         }
       }
     }
-    const generalPages = Math.min(20, Math.max(1, Math.ceil(limit / 35)));
+    const generalPages = Math.min(200, Math.max(20, Math.ceil(limit / 18)));
+    const endpointConfigs: Array<{
+      url: string;
+      cap: number;
+      internOnly?: boolean;
+      isGeneral?: boolean;
+    }> = [...endpoints];
     for (let page = 1; page <= generalPages; page += 1) {
-      endpoints.push({
+      endpointConfigs.push({
         url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=${page}&limit=${Math.min(limit, 40)}`,
         cap: limit,
+        isGeneral: true,
       });
     }
 
@@ -464,9 +487,10 @@ export const karirhubAdapter: JobScraperAdapter = {
     const companyCounts = new Map<string, number>();
     let sawAnyOk = false;
     let lastErrorStatus: string | null = null;
+    let consecutiveEmptyGeneral = 0;
 
     try {
-      for (const { url: endpoint, cap, internOnly } of endpoints) {
+      for (const { url: endpoint, cap, internOnly, isGeneral } of endpointConfigs) {
         if (collectedItems.length >= limit) {
           break;
         }
@@ -477,7 +501,7 @@ export const karirhubAdapter: JobScraperAdapter = {
         const response = await politeFetch(endpoint, {
           allowedHosts: this.allowedHosts,
           timeoutMs: options.timeoutMs,
-          delayMs: options.requestDelayMs,
+          delayMs: options.requestDelayMs ?? ([450, 850] as const),
           fetchImpl: options.fetchImpl,
           dnsLookup: options.dnsLookup,
           logger: options.logger,
@@ -493,7 +517,16 @@ export const karirhubAdapter: JobScraperAdapter = {
         const json: unknown = await response.json();
         const rawItems = extractKarirhubItems(json);
         if (rawItems.length === 0) {
+          if (isGeneral) {
+            consecutiveEmptyGeneral += 1;
+            if (consecutiveEmptyGeneral >= 2) {
+              break;
+            }
+          }
           continue;
+        }
+        if (isGeneral) {
+          consecutiveEmptyGeneral = 0;
         }
 
         for (const rawEntry of rawItems) {

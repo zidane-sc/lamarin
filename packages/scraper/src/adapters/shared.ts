@@ -72,13 +72,13 @@ export function normalizeSkillEntries(
   return result;
 }
 
-export const MAX_PER_COMPANY_PER_PORTAL = 10;
+export const MAX_PER_COMPANY_PER_PORTAL = 12;
 
 export function clampAdapterLimit(limit: number): number {
   if (!Number.isFinite(limit) || limit <= 0) {
     return 100;
   }
-  return Math.min(Math.floor(limit), 1200);
+  return Math.min(Math.floor(limit), 4000);
 }
 
 const INDONESIA_ELIGIBLE_REMOTE_LOCATION_REGEX =
