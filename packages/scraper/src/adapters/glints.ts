@@ -372,14 +372,25 @@ export const glintsAdapter: JobScraperAdapter = {
           continue;
         }
 
-        const response = await politeFetch(endpoint, {
-          allowedHosts: this.allowedHosts,
-          timeoutMs: options.timeoutMs,
-          delayMs: options.requestDelayMs,
-          fetchImpl: options.fetchImpl,
-          dnsLookup: options.dnsLookup,
-          logger: options.logger,
-        });
+        let response: Response;
+        try {
+          response = await politeFetch(endpoint, {
+            allowedHosts: this.allowedHosts,
+            timeoutMs: options.timeoutMs ?? 20_000,
+            delayMs: options.requestDelayMs,
+            fetchImpl: options.fetchImpl,
+            dnsLookup: options.dnsLookup,
+            logger: options.logger,
+          });
+        } catch (endpointErr) {
+          const msg =
+            endpointErr instanceof Error
+              ? redactScraperErrorMessage(endpointErr)
+              : "Unknown Glints request error";
+          lastErrorStatus = msg;
+          warnings.push(`Glints endpoint skipped: ${msg}`);
+          continue;
+        }
 
         const html = await response.text();
         if (isBotChallengePage(response.status, html)) {
