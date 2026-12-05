@@ -1,6 +1,7 @@
-import { getActiveCvProfileForUser } from "@lamarin/db";
+import { getActiveCvProfileForUser, listSavedApplicationsForUser } from "@lamarin/db";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import type { SavedBookmarkRef } from "@/components/catalog/JobBookmarkButton";
 import { CvReviewStudio } from "@/components/cv/CvReviewStudio";
 import { getAuthSessionContext } from "@/lib/auth";
 
@@ -23,11 +24,28 @@ export default async function VerifiedCvPage() {
     redirect(`/verify-email?email=${encodeURIComponent(session.email)}`);
   }
 
-  const cv = await getActiveCvProfileForUser(session.userId);
+  const [cv, savedApplicationsRes] = await Promise.all([
+    getActiveCvProfileForUser(session.userId),
+    listSavedApplicationsForUser({ userId: session.userId, limit: 100 }).catch(() => null),
+  ]);
+
+  const initialSavedJobMap: Record<string, SavedBookmarkRef> = {};
+  if (savedApplicationsRes) {
+    for (const item of savedApplicationsRes.items) {
+      initialSavedJobMap[item.jobId] = {
+        id: item.id,
+        status: item.status,
+      };
+    }
+  }
 
   return (
     <main className="min-h-[calc(100vh-144px)] bg-[#F5F7FA]">
-      <CvReviewStudio initialCv={cv} userEmail={session.email} />
+      <CvReviewStudio
+        initialCv={cv}
+        userEmail={session.email}
+        initialSavedJobMap={initialSavedJobMap}
+      />
     </main>
   );
 }

@@ -5,18 +5,22 @@ import type {
   CatalogSortOption,
   CategoryCluster,
   EmploymentType,
+  ExperienceLevel,
   WorkMode,
 } from "@lamarin/db";
 import {
   AlertTriangle,
+  CalendarClock,
   Loader2,
   MapPin,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Wallet,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
 import { JobCardSkeleton } from "@/components/ui/Skeleton";
@@ -29,13 +33,20 @@ import {
   countActiveCatalogFilters,
   DEFAULT_CATALOG_FILTER_QUERY,
   EMPLOYMENT_TYPE_LABELS,
+  EXPERIENCE_LEVEL_SHORT_LABELS,
   getPortalDisplayLabel,
   PORTAL_KEYS,
+  POSTED_WITHIN_OPTIONS,
   SORT_LABELS,
   WORK_MODE_LABELS,
   WORK_MODES,
 } from "@/lib/catalog/format";
-import { CatalogEmptyState } from "./CatalogEmptyState";
+import {
+  buildActiveCatalogChips,
+  CatalogEmptyState,
+  type CatalogFilterRemoval,
+} from "./CatalogEmptyState";
+import type { SavedBookmarkRef } from "./JobBookmarkButton";
 import { MonogramJobCard } from "./MonogramJobCard";
 import { type QuickSearchPreset, SearchCapsule } from "./SearchCapsule";
 
@@ -47,12 +58,21 @@ const ORDERED_EMPLOYMENT_TYPES: readonly EmploymentType[] = [
   "freelance",
 ];
 
+const ORDERED_EXPERIENCE_LEVELS: readonly ExperienceLevel[] = [
+  "intern",
+  "fresh_grad",
+  "junior",
+  "mid",
+  "senior",
+];
+
 interface ParsedJobsApiSuccess {
   ok: true;
   items: CatalogJobCardItem[];
   nextCursor: string | null;
   hasNextPage: boolean;
   personalized: boolean;
+  savedJobMap: Record<string, SavedBookmarkRef>;
 }
 
 interface ParsedJobsApiError {
@@ -66,6 +86,7 @@ interface JobsApiBody {
     nextCursor?: unknown;
     hasNextPage?: unknown;
     personalized?: unknown;
+    savedJobMap?: unknown;
   };
   error?: {
     message?: unknown;
@@ -95,12 +116,20 @@ function parseJobsApiResponse(
   }
 
   const meta = typeof body.meta === "object" && body.meta !== null ? body.meta : {};
+  const rawSavedMap =
+    typeof meta.savedJobMap === "object" &&
+    meta.savedJobMap !== null &&
+    !Array.isArray(meta.savedJobMap)
+      ? (meta.savedJobMap as Record<string, SavedBookmarkRef>)
+      : {};
+
   return {
     ok: true,
     items: body.data as CatalogJobCardItem[],
     nextCursor: typeof meta.nextCursor === "string" ? meta.nextCursor : null,
     hasNextPage: Boolean(meta.hasNextPage),
     personalized: Boolean(meta.personalized),
+    savedJobMap: rawSavedMap,
   };
 }
 
@@ -115,7 +144,9 @@ export interface CatalogExplorerProps {
   facets: CatalogFacetsDto;
   initialQuery: CatalogFilterQuery;
   isAuthenticated: boolean;
+  isVerifiedUser?: boolean;
   initialPersonalized?: boolean;
+  initialSavedJobMap?: Record<string, SavedBookmarkRef>;
   initialLoadError?: string | null;
   initialNowMs: number;
 }
@@ -127,7 +158,9 @@ export function CatalogExplorer({
   facets,
   initialQuery,
   isAuthenticated,
+  isVerifiedUser = false,
   initialPersonalized = false,
+  initialSavedJobMap = {},
   initialLoadError = null,
   initialNowMs,
 }: CatalogExplorerProps) {
@@ -136,6 +169,8 @@ export function CatalogExplorer({
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [hasNextPage, setHasNextPage] = useState<boolean>(initialHasNextPage);
   const [personalized, setPersonalized] = useState<boolean>(initialPersonalized);
+  const [savedJobMap, setSavedJobMap] =
+    useState<Record<string, SavedBookmarkRef>>(initialSavedJobMap);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(initialLoadError);
@@ -179,6 +214,8 @@ export function CatalogExplorer({
   }, [isMobileDrawerOpen]);
 
   const activeFilterCount = useMemo(() => countActiveCatalogFilters(query), [query]);
+  const activeChips = useMemo(() => buildActiveCatalogChips(query), [query]);
+  const hasAnyActiveFilterOrSearch = activeChips.length > 0;
 
   function syncBrowserUrl(nextQuery: CatalogFilterQuery) {
     if (typeof window === "undefined") {
@@ -233,6 +270,7 @@ export function CatalogExplorer({
       setNextCursor(parsed.nextCursor);
       setHasNextPage(parsed.hasNextPage);
       setPersonalized(parsed.personalized);
+      setSavedJobMap((prev) => ({ ...prev, ...parsed.savedJobMap }));
       setNowMs(Date.now());
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -303,6 +341,7 @@ export function CatalogExplorer({
       setNextCursor(parsed.nextCursor);
       setHasNextPage(parsed.hasNextPage);
       setPersonalized(parsed.personalized);
+      setSavedJobMap((prev) => ({ ...prev, ...parsed.savedJobMap }));
       setNowMs(Date.now());
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
@@ -317,6 +356,18 @@ export function CatalogExplorer({
         setIsLoadingMore(false);
       }
     }
+  }
+
+  function handleSavedChange(jobId: string, next: SavedBookmarkRef | null) {
+    setSavedJobMap((prev) => {
+      const copy = { ...prev };
+      if (next) {
+        copy[jobId] = next;
+      } else {
+        delete copy[jobId];
+      }
+      return copy;
+    });
   }
 
   function handleSearchChange(q: string) {
@@ -365,6 +416,13 @@ export function CatalogExplorer({
     });
   }
 
+  function handleToggleExperienceLevel(level: ExperienceLevel) {
+    void runCatalogFetch({
+      ...query,
+      experienceLevels: toggleArrayItem(query.experienceLevels, level),
+    });
+  }
+
   function handleToggleWorkMode(mode: WorkMode) {
     void runCatalogFetch({
       ...query,
@@ -388,7 +446,7 @@ export function CatalogExplorer({
     });
   }
 
-  function handleCityFormSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleCityFormSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = cityInput.trim();
     if (trimmed === query.city.trim()) {
@@ -407,14 +465,81 @@ export function CatalogExplorer({
     });
   }
 
+  function handleToggleHasSalary() {
+    void runCatalogFetch({
+      ...query,
+      hasSalaryOnly: !query.hasSalaryOnly,
+    });
+  }
+
+  function handleSelectPostedDays(days: 7 | 30 | null) {
+    const nextDays = query.postedWithinDays === days ? null : days;
+    void runCatalogFetch({
+      ...query,
+      postedWithinDays: nextDays,
+    });
+  }
+
+  function handleRemoveFilter(removal: CatalogFilterRemoval) {
+    switch (removal.kind) {
+      case "q":
+        void runCatalogFetch({ ...query, q: "" });
+        break;
+      case "cluster":
+        void runCatalogFetch({ ...query, cluster: "all" });
+        break;
+      case "city":
+        setCityInput("");
+        void runCatalogFetch({ ...query, city: "" });
+        break;
+      case "featuredOnly":
+        void runCatalogFetch({ ...query, featuredOnly: false });
+        break;
+      case "hasSalaryOnly":
+        void runCatalogFetch({ ...query, hasSalaryOnly: false });
+        break;
+      case "postedWithinDays":
+        void runCatalogFetch({ ...query, postedWithinDays: null });
+        break;
+      case "employmentType":
+        void runCatalogFetch({
+          ...query,
+          employmentTypes: query.employmentTypes.filter((item) => item !== removal.value),
+        });
+        break;
+      case "experienceLevel":
+        void runCatalogFetch({
+          ...query,
+          experienceLevels: query.experienceLevels.filter((item) => item !== removal.value),
+        });
+        break;
+      case "workMode":
+        void runCatalogFetch({
+          ...query,
+          workModes: query.workModes.filter((item) => item !== removal.value),
+        });
+        break;
+      case "sourcePortal":
+        void runCatalogFetch({
+          ...query,
+          sourcePortals: query.sourcePortals.filter((item) => item !== removal.value),
+        });
+        break;
+    }
+  }
+
   function handleClearSidebarFilters() {
+    setCityInput("");
     void runCatalogFetch({
       ...query,
       employmentTypes: [],
+      experienceLevels: [],
       workModes: [],
       sourcePortals: [],
       city: "",
       featuredOnly: false,
+      hasSalaryOnly: false,
+      postedWithinDays: null,
     });
   }
 
@@ -426,6 +551,55 @@ export function CatalogExplorer({
   }
 
   const showMatchSortOption = personalized || query.sort === "match_desc";
+
+  const knownFilteredTotal: number | null = (() => {
+    if (!hasAnyActiveFilterOrSearch) {
+      return facets.totalActive;
+    }
+    if (
+      query.q.trim().length > 0 ||
+      query.city.trim().length > 0 ||
+      query.featuredOnly ||
+      query.postedWithinDays !== null
+    ) {
+      return null;
+    }
+
+    const activeDimCount =
+      (query.cluster !== "all" ? 1 : 0) +
+      (query.employmentTypes.length > 0 ? 1 : 0) +
+      (query.experienceLevels.length > 0 ? 1 : 0) +
+      (query.workModes.length > 0 ? 1 : 0) +
+      (query.sourcePortals.length > 0 ? 1 : 0) +
+      (query.hasSalaryOnly ? 1 : 0);
+
+    if (activeDimCount !== 1) {
+      return null;
+    }
+    if (query.cluster !== "all") {
+      return facets.clusters[query.cluster] ?? null;
+    }
+    const firstType = query.employmentTypes[0];
+    if (query.employmentTypes.length === 1 && firstType) {
+      return facets.employmentTypes[firstType] ?? null;
+    }
+    const firstLevel = query.experienceLevels[0];
+    if (query.experienceLevels.length === 1 && firstLevel) {
+      return facets.experienceLevels?.[firstLevel] ?? null;
+    }
+    const firstMode = query.workModes[0];
+    if (query.workModes.length === 1 && firstMode) {
+      return facets.workModes[firstMode] ?? null;
+    }
+    const firstPortal = query.sourcePortals[0];
+    if (query.sourcePortals.length === 1 && firstPortal) {
+      return facets.sourcePortals[firstPortal] ?? null;
+    }
+    if (query.hasSalaryOnly) {
+      return facets.withSalaryCount ?? null;
+    }
+    return null;
+  })();
 
   function renderFilterPanelContent(idPrefix: string) {
     return (
@@ -491,6 +665,45 @@ export function CatalogExplorer({
           </div>
         </div>
 
+        {/* Level Pengalaman */}
+        <div className="border-t border-[#F1F5F9] pt-4">
+          <h3 className="text-xs font-bold tracking-wide text-[#334155] uppercase">
+            Level Pengalaman
+          </h3>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {ORDERED_EXPERIENCE_LEVELS.map((level) => {
+              const active = query.experienceLevels.includes(level);
+              const count = facets.experienceLevels?.[level];
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleToggleExperienceLevel(level)}
+                  className={cn(
+                    "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[34px]",
+                    active
+                      ? "border-[#0F766E] bg-[#0F766E] text-white"
+                      : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E]",
+                  )}
+                >
+                  <span>{EXPERIENCE_LEVEL_SHORT_LABELS[level] ?? level}</span>
+                  {typeof count === "number" ? (
+                    <span
+                      className={cn(
+                        "tnum-strict text-[11px]",
+                        active ? "text-white/85" : "text-[#5B6779]",
+                      )}
+                    >
+                      {count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Sistem Kerja */}
         <div className="border-t border-[#F1F5F9] pt-4">
           <h3 className="text-xs font-bold tracking-wide text-[#334155] uppercase">Sistem Kerja</h3>
@@ -526,6 +739,48 @@ export function CatalogExplorer({
           </div>
         </div>
 
+        {/* Waktu Tayang */}
+        <div className="border-t border-[#F1F5F9] pt-4">
+          <h3 className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-[#334155] uppercase">
+            <CalendarClock className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+            <span>Waktu Tayang</span>
+          </h3>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <button
+              type="button"
+              aria-pressed={query.postedWithinDays === null}
+              onClick={() => handleSelectPostedDays(null)}
+              className={cn(
+                "inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3 text-xs font-semibold transition-colors lg:min-h-[34px]",
+                query.postedWithinDays === null
+                  ? "border-[#0F766E] bg-[#0F766E] text-white"
+                  : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
+              )}
+            >
+              Semua
+            </button>
+            {POSTED_WITHIN_OPTIONS.map((days) => {
+              const active = query.postedWithinDays === days;
+              return (
+                <button
+                  key={days}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleSelectPostedDays(days)}
+                  className={cn(
+                    "inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3 text-xs font-semibold transition-colors lg:min-h-[34px]",
+                    active
+                      ? "border-[#0F766E] bg-[#0F766E] text-white"
+                      : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
+                  )}
+                >
+                  <span className="tnum-strict">{days}</span>&nbsp;Hari
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Kota */}
         <div className="border-t border-[#F1F5F9] pt-4">
           <h3 className="text-xs font-bold tracking-wide text-[#334155] uppercase">Kota</h3>
@@ -541,51 +796,47 @@ export function CatalogExplorer({
                 value={cityInput}
                 onChange={(event) => setCityInput(event.target.value)}
                 maxLength={80}
-                aria-label="Filter nama kota"
-                placeholder="Cari kota (mis. Jakarta)"
-                className="h-11 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-[#F9FAFB] pl-8 pr-2.5 text-xs text-[#111827] placeholder:text-[#5B6779] focus:border-[#0F766E] focus:bg-white focus:outline-none lg:h-9 lg:min-h-[36px]"
+                placeholder="Cari nama kota..."
+                aria-label="Filter berdasarkan kota"
+                className="h-10 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-[#F9FAFB] pr-2 pl-8 text-xs text-[#111827] placeholder:text-[#5B6779] focus:border-[#0F766E] focus:bg-white focus:outline-none lg:h-9 lg:min-h-[36px]"
               />
             </div>
             <Button
               type="submit"
               variant="secondary"
               size="sm"
-              className="min-h-[44px] shrink-0 px-2.5 lg:min-h-[36px]"
+              className="min-h-[44px] shrink-0 lg:min-h-[36px]"
             >
-              Cari
+              Terapkan
             </Button>
           </form>
-
-          {query.city.trim().length > 0 ? (
-            <button
-              type="button"
-              onClick={() => handleSelectCity("")}
-              className="mt-2 inline-flex min-h-[44px] cursor-pointer items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline lg:min-h-[28px]"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Hapus kota: {query.city.trim()}</span>
-            </button>
-          ) : null}
 
           {facets.topCities.length > 0 ? (
             <div className="mt-2.5 flex flex-wrap gap-1.5">
               {facets.topCities.slice(0, 6).map((item) => {
-                const isSelected = query.city.trim().toLowerCase() === item.city.toLowerCase();
+                const active = query.city.trim().toLowerCase() === item.city.toLowerCase();
                 return (
                   <button
                     key={item.city}
                     type="button"
-                    aria-pressed={isSelected}
+                    aria-pressed={active}
                     onClick={() => handleSelectCity(item.city)}
                     className={cn(
-                      "inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition-colors lg:min-h-[30px]",
-                      isSelected
-                        ? "border-[#0F766E] bg-[#F0FDFA] font-semibold text-[#0F766E]"
-                        : "border-[#E5E7EB] bg-white text-[#334155] hover:border-[#99F6E4]",
+                      "inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border px-3 text-[11.5px] font-medium transition-colors lg:min-h-[36px] lg:px-2.5",
+                      active
+                        ? "border-[#0F766E] bg-[#0F766E] text-white"
+                        : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
                     )}
                   >
                     <span>{item.city}</span>
-                    <span className="tnum-strict text-[11px] text-[#5B6779]">{item.count}</span>
+                    <span
+                      className={cn(
+                        "tnum-strict text-[10.5px]",
+                        active ? "text-white/85" : "text-[#5B6779]",
+                      )}
+                    >
+                      {item.count}
+                    </span>
                   </button>
                 );
               })}
@@ -631,8 +882,35 @@ export function CatalogExplorer({
           </div>
         </div>
 
-        {/* Unggulan Toggle */}
-        <div className="border-t border-[#F1F5F9] pt-4">
+        {/* Transparansi Gaji & Unggulan Toggles */}
+        <div className="space-y-1.5 border-t border-[#F1F5F9] pt-4">
+          <label
+            htmlFor={`${idPrefix}-has-salary-only`}
+            className={cn(
+              "flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm transition-colors lg:min-h-[36px]",
+              query.hasSalaryOnly
+                ? "bg-[#F0FDFA] font-semibold text-[#0F766E]"
+                : "text-[#334155] hover:bg-[#F9FAFB]",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <input
+                id={`${idPrefix}-has-salary-only`}
+                type="checkbox"
+                checked={query.hasSalaryOnly}
+                onChange={handleToggleHasSalary}
+                className="h-4 w-4 rounded border-[#CBD5E1] accent-[#0F766E]"
+              />
+              <span className="truncate">Gaji Ditampilkan</span>
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[#5B6779]">
+              {typeof facets.withSalaryCount === "number" ? (
+                <span className="tnum-strict">{facets.withSalaryCount}</span>
+              ) : null}
+              <Wallet className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+            </span>
+          </label>
+
           <label
             htmlFor={`${idPrefix}-featured-only`}
             className={cn(
@@ -670,70 +948,112 @@ export function CatalogExplorer({
         isLoading={isRefreshing}
       />
 
-      {/* Horizontal Cluster Tabs + Sort + Mobile Filter Trigger */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div
-          role="tablist"
-          aria-label="Filter bidang karier"
-          className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-1"
+      {/* Full-Width Cluster Tabs (No clipping at 1440px!) */}
+      <div
+        role="tablist"
+        aria-label="Filter bidang karier"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={query.cluster === "all"}
+          onClick={() => handleClusterSelect("all")}
+          className={cn(
+            "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[38px]",
+            query.cluster === "all"
+              ? "border-[#0F766E] bg-[#0F766E] text-white"
+              : "border-[#E5E7EB] bg-white text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
+          )}
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={query.cluster === "all"}
-            onClick={() => handleClusterSelect("all")}
+          <span>Semua</span>
+          <span
             className={cn(
-              "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[38px]",
-              query.cluster === "all"
-                ? "border-[#0F766E] bg-[#0F766E] text-white"
-                : "border-[#E5E7EB] bg-white text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
+              "tnum-strict rounded-full px-1.5 py-0.5 text-[11px]",
+              query.cluster === "all" ? "bg-white/20 text-white" : "bg-[#EEF2F6] text-[#5B6779]",
             )}
           >
-            <span>Semua</span>
-            <span
+            {facets.totalActive}
+          </span>
+        </button>
+
+        {CATEGORY_CLUSTERS.map((cluster) => {
+          const active = query.cluster === cluster;
+          const count = facets.clusters[cluster] ?? 0;
+
+          return (
+            <button
+              key={cluster}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => handleClusterSelect(cluster)}
               className={cn(
-                "tnum-strict rounded-full px-1.5 py-0.5 text-[11px]",
-                query.cluster === "all" ? "bg-white/20 text-white" : "bg-[#EEF2F6] text-[#5B6779]",
+                "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[38px]",
+                active
+                  ? "border-[#0F766E] bg-[#0F766E] text-white"
+                  : "border-[#E5E7EB] bg-white text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
               )}
             >
-              {facets.totalActive}
-            </span>
-          </button>
-
-          {CATEGORY_CLUSTERS.map((cluster) => {
-            const active = query.cluster === cluster;
-            const count = facets.clusters[cluster] ?? 0;
-
-            return (
-              <button
-                key={cluster}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleClusterSelect(cluster)}
+              <span>{CLUSTER_META[cluster].label}</span>
+              <span
                 className={cn(
-                  "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[38px]",
-                  active
-                    ? "border-[#0F766E] bg-[#0F766E] text-white"
-                    : "border-[#E5E7EB] bg-white text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
+                  "tnum-strict rounded-full px-1.5 py-0.5 text-[11px]",
+                  active ? "bg-white/20 text-white" : "bg-[#EEF2F6] text-[#5B6779]",
                 )}
               >
-                <span>{CLUSTER_META[cluster].label}</span>
-                <span
-                  className={cn(
-                    "tnum-strict rounded-full px-1.5 py-0.5 text-[11px]",
-                    active ? "bg-white/20 text-white" : "bg-[#EEF2F6] text-[#5B6779]",
-                  )}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Results Toolbar + Active Filter Chips + Sort + Mobile Filter Trigger */}
+      <div className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <p className="text-xs font-medium text-[#5B6779]">
+            {knownFilteredTotal !== null ? (
+              <>
+                Menampilkan{" "}
+                <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span> dari{" "}
+                <span className="tnum-strict font-bold text-[#111827]">{knownFilteredTotal}</span>{" "}
+                lowongan aktif
+              </>
+            ) : (
+              <>
+                Menampilkan{" "}
+                <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>
+                {hasNextPage ? "+" : ""} lowongan sesuai filter
+              </>
+            )}
+          </p>
+
+          {activeChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => handleRemoveFilter(chip.removal)}
+              aria-label={`Hapus filter ${chip.label}`}
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-3 text-[11.5px] font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] lg:min-h-[32px] lg:px-2.5"
+            >
+              <span>{chip.label}</span>
+              <X className="h-3 w-3 shrink-0" aria-hidden="true" />
+            </button>
+          ))}
+
+          {activeChips.length > 1 ? (
+            <button
+              type="button"
+              onClick={handleResetAll}
+              className="inline-flex min-h-[44px] cursor-pointer items-center px-2 text-xs font-semibold text-[#5B6779] underline-offset-2 hover:text-[#111827] hover:underline lg:min-h-[32px] lg:px-1.5"
+            >
+              Reset
+            </button>
+          ) : null}
         </div>
 
-        {/* Mobile Filter Trigger + Sort Dropdown */}
-        <div className="flex shrink-0 items-center justify-between gap-2.5">
+        <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
           <button
             type="button"
             onClick={() => setIsMobileDrawerOpen(true)}
@@ -759,7 +1079,7 @@ export function CatalogExplorer({
               id="catalog-sort-select"
               value={query.sort}
               onChange={(event) => handleSortChange(event.target.value as CatalogSortOption)}
-              className="h-11 min-h-[44px] cursor-pointer rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60 lg:h-10 lg:min-h-[38px]"
+              className="h-11 min-h-[44px] cursor-pointer rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60 lg:h-9 lg:min-h-[36px]"
             >
               <option value="featured_recent">{SORT_LABELS.featured_recent}</option>
               <option value="salary_desc">{SORT_LABELS.salary_desc}</option>
@@ -770,6 +1090,25 @@ export function CatalogExplorer({
           </div>
         </div>
       </div>
+
+      {/* Helpful prompt for verified users without CV yet */}
+      {isVerifiedUser && !personalized ? (
+        <div className="flex flex-col justify-between gap-2 rounded-[12px] border border-[#99F6E4] bg-[#F0FDFA] px-4 py-3 text-xs sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2 text-[#115E59]">
+            <Sparkles className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+            <span>
+              Ingin melihat persentase kecocokan AI di setiap kartu lowongan? Unggah PDF atau coba
+              contoh CV di studio analisis.
+            </span>
+          </div>
+          <Link
+            href="/cv"
+            className="inline-flex min-h-[44px] shrink-0 items-center font-bold text-[#0F766E] hover:underline lg:min-h-[36px]"
+          >
+            Buka AI CV Review →
+          </Link>
+        </div>
+      ) : null}
 
       {/* Main Catalog Workspace: Desktop Sidebar + Results Grid */}
       <div className="flex items-start gap-6">
@@ -814,6 +1153,7 @@ export function CatalogExplorer({
             <CatalogEmptyState
               query={query}
               onClearCity={() => handleSelectCity("")}
+              onRemoveFilter={handleRemoveFilter}
               onResetAll={handleResetAll}
             />
           ) : jobs.length > 0 ? (
@@ -826,16 +1166,40 @@ export function CatalogExplorer({
                 )}
               >
                 {jobs.map((job) => (
-                  <MonogramJobCard key={job.id} job={job} nowMs={nowMs} />
+                  <MonogramJobCard
+                    key={job.id}
+                    job={job}
+                    nowMs={nowMs}
+                    savedApplication={savedJobMap[job.id] ?? null}
+                    canBookmark={isVerifiedUser}
+                    bookmarkLoginHref={
+                      !isAuthenticated ? `/login?next=/jobs/${job.id}` : "/verify-email"
+                    }
+                    onSavedChange={handleSavedChange}
+                  />
                 ))}
               </div>
 
               {/* Keyset Pagination Footer */}
               <div className="flex flex-col items-center justify-between gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-4 shadow-card sm:flex-row">
                 <p className="text-xs font-medium text-[#5B6779]">
-                  Menampilkan{" "}
-                  <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>{" "}
-                  lowongan
+                  {knownFilteredTotal !== null ? (
+                    <>
+                      Menampilkan{" "}
+                      <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>{" "}
+                      dari{" "}
+                      <span className="tnum-strict font-bold text-[#111827]">
+                        {knownFilteredTotal}
+                      </span>{" "}
+                      lowongan
+                    </>
+                  ) : (
+                    <>
+                      Menampilkan{" "}
+                      <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>{" "}
+                      lowongan
+                    </>
+                  )}
                   {!hasNextPage ? " · Semua hasil yang cocok sudah ditampilkan" : ""}
                 </p>
 
@@ -916,7 +1280,7 @@ export function CatalogExplorer({
                 onClick={() => setIsMobileDrawerOpen(false)}
                 className="min-h-[44px] flex-1"
               >
-                Lihat Hasil ({jobs.length})
+                Lihat Hasil (<span className="tnum-strict">{jobs.length}</span>)
               </Button>
             </div>
           </div>

@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
   ExternalLink,
   FileText,
   LayoutGrid,
@@ -161,6 +162,125 @@ export function TrackerWorkspace({
   const noteTimersRef = useRef<Record<string, number>>({});
   const noteSeqRef = useRef<Record<string, number>>({});
   const toastTimerRef = useRef<number | undefined>(undefined);
+
+  const [coverLetterModal, setCoverLetterModal] = useState<{
+    jobId: string;
+    jobTitle: string;
+    companyName: string;
+    loading: boolean;
+    error: string | null;
+    draft: {
+      content: string;
+      language: string;
+      tone: string;
+    } | null;
+    copied: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!coverLetterModal) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCoverLetterModal(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [coverLetterModal]);
+
+  async function handleOpenCoverLetterModal(item: TrackerApplicationItem) {
+    setCoverLetterModal({
+      jobId: item.jobId,
+      jobTitle: item.jobTitle,
+      companyName: item.companyName,
+      loading: true,
+      error: null,
+      draft: null,
+      copied: false,
+    });
+
+    try {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(item.jobId)}`, {
+        method: "GET",
+        cache: "no-store",
+      });
+      const json = (await response.json().catch(() => null)) as {
+        data?: {
+          userContext?: {
+            latestCoverLetter?: {
+              content?: string;
+              language?: string;
+              tone?: string;
+            } | null;
+          } | null;
+        };
+        error?: { message?: string };
+      } | null;
+
+      const latest = json?.data?.userContext?.latestCoverLetter;
+      if (!response.ok || !latest?.content) {
+        setCoverLetterModal((prev) =>
+          prev && prev.jobId === item.jobId
+            ? {
+                ...prev,
+                loading: false,
+                error:
+                  json?.error?.message ??
+                  "Draf surat lamaran tidak ditemukan. Buat atau sunting langsung di halaman detail lowongan.",
+              }
+            : prev,
+        );
+        return;
+      }
+
+      setCoverLetterModal((prev) =>
+        prev && prev.jobId === item.jobId
+          ? {
+              ...prev,
+              loading: false,
+              draft: {
+                content: latest.content ?? "",
+                language: latest.language ?? "id",
+                tone: latest.tone ?? "profesional",
+              },
+            }
+          : prev,
+      );
+    } catch {
+      setCoverLetterModal((prev) =>
+        prev && prev.jobId === item.jobId
+          ? {
+              ...prev,
+              loading: false,
+              error: "Koneksi terputus saat mengambil draf surat lamaran.",
+            }
+          : prev,
+      );
+    }
+  }
+
+  async function handleCopyCoverLetterModalDraft() {
+    if (!coverLetterModal?.draft?.content) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(coverLetterModal.draft.content);
+      setCoverLetterModal((prev) => (prev ? { ...prev, copied: true } : prev));
+    } catch {
+      setCoverLetterModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              error: "Izin clipboard ditolak browser. Salin teks langsung dari kotak di atas.",
+            }
+          : prev,
+      );
+    }
+  }
 
   function showToastError(message: string) {
     if (!isMountedRef.current) {
@@ -774,7 +894,16 @@ export function TrackerWorkspace({
                   </Chip>
                 ) : null}
 
-                {item.hasCoverLetter ? <Chip variant="teal">Draf Surat</Chip> : null}
+                {item.hasCoverLetter ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenCoverLetterModal(item)}
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-3 py-0.5 text-[11px] font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[30px] sm:px-2.5"
+                  >
+                    <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>Lihat Draf Surat</span>
+                  </button>
+                ) : null}
               </div>
 
               <h3 className="mt-1.5 text-sm font-bold leading-snug text-[#111827] sm:text-[15px]">
@@ -1330,13 +1459,13 @@ export function TrackerWorkspace({
                   </div>
                 ) : null}
 
-                {/* Kanban Columns (single active stage on <768px when statusFilter === "all"; multi-column on md+) */}
+                {/* Kanban Columns (single active stage on <768px when statusFilter === "all"; scrollable columns on lg+) */}
                 <div
                   className={cn(
-                    "grid gap-4",
+                    "gap-4",
                     visibleColumns.length === 1
-                      ? "grid-cols-1"
-                      : "grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5",
+                      ? "grid grid-cols-1"
+                      : "grid grid-cols-1 md:grid-cols-2 lg:flex lg:items-start lg:overflow-x-auto lg:pb-3",
                   )}
                 >
                   {visibleColumns.map((column) => {
@@ -1349,6 +1478,7 @@ export function TrackerWorkspace({
                         aria-label={`Kolom ${column.label}`}
                         className={cn(
                           "flex min-w-0 flex-col rounded-[14px] border border-[#E5E7EB] bg-[#F8FAFC] p-3",
+                          visibleColumns.length > 1 && "lg:w-[292px] lg:min-w-[292px] lg:shrink-0",
                           hideOnMobile && "hidden md:flex",
                         )}
                       >
@@ -1418,6 +1548,114 @@ export function TrackerWorkspace({
           </>
         )}
       </section>
+
+      {coverLetterModal ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Tutup dialog pratinjau surat lamaran"
+            onClick={() => setCoverLetterModal(null)}
+            className="fixed inset-0 bg-[#0F172A]/50"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tracker-cover-letter-title"
+            className="relative z-10 flex max-h-[88vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[#E5E7EB] bg-white shadow-2xl sm:max-w-[640px] sm:rounded-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-[#0F766E]">
+                  Pratinjau Surat Lamaran
+                </p>
+                <h2
+                  id="tracker-cover-letter-title"
+                  className="mt-0.5 truncate text-base font-bold text-[#111827]"
+                >
+                  {coverLetterModal.jobTitle}
+                </h2>
+                <p className="truncate text-xs text-[#5B6779]">{coverLetterModal.companyName}</p>
+              </div>
+
+              <button
+                type="button"
+                aria-label="Tutup pratinjau surat lamaran"
+                onClick={() => setCoverLetterModal(null)}
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:bg-[#F1F5F9]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              {coverLetterModal.loading ? (
+                <div className="flex items-center justify-center gap-2 py-12 text-sm text-[#5B6779]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" aria-hidden="true" />
+                  <span>Memuat draf surat lamaran...</span>
+                </div>
+              ) : coverLetterModal.error ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-4 text-xs font-medium text-[#BE123C]"
+                >
+                  {coverLetterModal.error}
+                </div>
+              ) : coverLetterModal.draft ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Chip variant="teal">
+                      <span>
+                        {coverLetterModal.draft.language === "en" ? "Inggris" : "Indonesia"}
+                      </span>
+                    </Chip>
+                    <Chip variant="neutral">
+                      <span className="capitalize">{coverLetterModal.draft.tone}</span>
+                    </Chip>
+                  </div>
+                  <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
+                    <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-[#111827] sm:text-[13px]">
+                      {coverLetterModal.draft.content}
+                    </pre>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] bg-[#F9FAFB] px-5 py-3.5">
+              {coverLetterModal.draft ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  onClick={() => void handleCopyCoverLetterModalDraft()}
+                  className="min-h-[44px]"
+                >
+                  {coverLetterModal.copied ? (
+                    <Check className="h-4 w-4 text-[#15803D]" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>{coverLetterModal.copied ? "Teks Tersalin" : "Salin Draf"}</span>
+                </Button>
+              ) : (
+                <span />
+              )}
+
+              <Link
+                href={`/jobs/${coverLetterModal.jobId}#cover-letter`}
+                className={buttonVariants({
+                  variant: "primary",
+                  size: "md",
+                  className: "min-h-[44px]",
+                })}
+              >
+                <span>Sunting di Halaman Lowongan →</span>
+              </Link>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

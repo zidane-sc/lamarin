@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, type SQL, sql } from "drizzle-orm";
 import { checkDbHealth, db } from "../client";
 import { JOB_CARD_COLUMNS } from "../projections/index";
 import {
@@ -75,7 +75,7 @@ export interface FindTopVectorJobCandidatesResult {
     targetRole: string | null;
     targetRoleSource: TargetRoleSource;
     parsedProfile: CvParsedProfile;
-    shareUnlockedAt: Date;
+    shareUnlockedAt: Date | null;
   } | null;
   candidates: VectorJobCandidateDto[];
   usedVectorSearch: boolean;
@@ -348,28 +348,12 @@ export async function findTopVectorJobCandidatesForCv(
     };
   }
 
-  if (!cvRow.shareUnlockedAt) {
-    return {
-      locked: true,
-      cvFound: true,
-      cv: null,
-      candidates: [],
-      usedVectorSearch: false,
-    };
-  }
-
   const embeddingRows = await db
     .select({
       embedding: cvProfiles.embedding,
     })
     .from(cvProfiles)
-    .where(
-      and(
-        eq(cvProfiles.id, trimmedCvId),
-        eq(cvProfiles.userId, trimmedUserId),
-        isNotNull(cvProfiles.shareUnlockedAt),
-      ),
-    )
+    .where(and(eq(cvProfiles.id, trimmedCvId), eq(cvProfiles.userId, trimmedUserId)))
     .limit(1);
 
   const cvEmbedding = embeddingRows[0]?.embedding;
@@ -604,11 +588,7 @@ export async function listSavedMatchesForCv(
     .from(jobMatchReviews)
     .innerJoin(
       cvProfiles,
-      and(
-        eq(cvProfiles.id, jobMatchReviews.cvProfileId),
-        eq(cvProfiles.userId, trimmedUserId),
-        isNotNull(cvProfiles.shareUnlockedAt),
-      ),
+      and(eq(cvProfiles.id, jobMatchReviews.cvProfileId), eq(cvProfiles.userId, trimmedUserId)),
     )
     .innerJoin(jobs, eq(jobs.id, jobMatchReviews.jobId))
     .where(and(...conditions))
@@ -667,11 +647,7 @@ export async function getJobMatchReviewForUser(
     .from(jobMatchReviews)
     .innerJoin(
       cvProfiles,
-      and(
-        eq(cvProfiles.id, jobMatchReviews.cvProfileId),
-        eq(cvProfiles.userId, trimmedUserId),
-        isNotNull(cvProfiles.shareUnlockedAt),
-      ),
+      and(eq(cvProfiles.id, jobMatchReviews.cvProfileId), eq(cvProfiles.userId, trimmedUserId)),
     )
     .where(
       and(
@@ -714,13 +690,7 @@ export async function getJobVectorSimilarityForCv(
     })
     .from(cvProfiles)
     .innerJoin(jobs, eq(jobs.id, trimmedJobId))
-    .where(
-      and(
-        eq(cvProfiles.id, trimmedCvId),
-        eq(cvProfiles.userId, trimmedUserId),
-        isNotNull(cvProfiles.shareUnlockedAt),
-      ),
-    )
+    .where(and(eq(cvProfiles.id, trimmedCvId), eq(cvProfiles.userId, trimmedUserId)))
     .limit(1);
 
   const rawSimilarity = rows[0]?.similarity;
@@ -754,13 +724,7 @@ export async function saveDeepMatchAdvice(
       const ownedCv = await tx
         .select({ id: cvProfiles.id })
         .from(cvProfiles)
-        .where(
-          and(
-            eq(cvProfiles.id, trimmedCvId),
-            eq(cvProfiles.userId, trimmedUserId),
-            isNotNull(cvProfiles.shareUnlockedAt),
-          ),
-        )
+        .where(and(eq(cvProfiles.id, trimmedCvId), eq(cvProfiles.userId, trimmedUserId)))
         .limit(1);
 
       if (!ownedCv[0]) {
@@ -808,7 +772,6 @@ export async function saveDeepMatchAdvice(
           FROM public.cv_profiles cp
           WHERE cp.id = ${trimmedCvId}::uuid
             AND cp.user_id = ${trimmedUserId}::uuid
-            AND cp.share_unlocked_at IS NOT NULL
         )`,
       ),
     )

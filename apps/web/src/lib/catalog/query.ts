@@ -3,6 +3,7 @@ import type {
   CatalogSortOption,
   CategoryCluster,
   EmploymentType,
+  ExperienceLevel,
   PublicPortalStatusSummaryDto,
   WorkMode,
 } from "@lamarin/db";
@@ -15,10 +16,13 @@ import {
   EMPLOYMENT_TYPE_LABELS,
   EMPLOYMENT_TYPES,
   EXPERIENCE_LEVEL_LABELS,
+  EXPERIENCE_LEVEL_SHORT_LABELS,
+  EXPERIENCE_LEVELS,
   formatRelativeAgeId,
   formatSalaryRangeText,
   PORTAL_KEYS,
   PORTAL_LABELS,
+  POSTED_WITHIN_OPTIONS,
   SORT_OPTIONS,
   WORK_MODE_LABELS,
   WORK_MODES,
@@ -30,10 +34,13 @@ export {
   EMPLOYMENT_TYPE_LABELS,
   EMPLOYMENT_TYPES,
   EXPERIENCE_LEVEL_LABELS,
+  EXPERIENCE_LEVEL_SHORT_LABELS,
+  EXPERIENCE_LEVELS,
   formatRelativeAgeId,
   formatSalaryRangeText,
   PORTAL_KEYS,
   PORTAL_LABELS,
+  POSTED_WITHIN_OPTIONS,
   SORT_OPTIONS,
   WORK_MODE_LABELS,
   WORK_MODES,
@@ -41,6 +48,7 @@ export {
 
 const clusterParamSchema = z.enum(["all", ...CATEGORY_CLUSTERS]);
 const employmentTypeSchema = z.enum(EMPLOYMENT_TYPES);
+const experienceLevelSchema = z.enum(EXPERIENCE_LEVELS);
 const workModeSchema = z.enum(WORK_MODES);
 const portalKeySchema = z.enum(PORTAL_KEYS);
 const sortSchema = z.enum(SORT_OPTIONS);
@@ -49,10 +57,13 @@ export interface ParsedCatalogQuery {
   q: string;
   cluster: CategoryCluster | "all";
   employmentTypes: EmploymentType[];
+  experienceLevels: ExperienceLevel[];
   workModes: WorkMode[];
   sourcePortals: string[];
   city: string;
   featuredOnly: boolean;
+  hasSalaryOnly: boolean;
+  postedWithinDays: 7 | 30 | null;
   sort: CatalogSortOption;
   cursor: string | null;
   limit: number;
@@ -88,12 +99,16 @@ const ALLOWED_JOB_QUERY_PARAMS: Readonly<Record<string, true>> = {
   cluster: true,
   type: true,
   types: true,
+  level: true,
+  levels: true,
   mode: true,
   modes: true,
   source: true,
   sources: true,
   city: true,
   featured: true,
+  has_salary: true,
+  posted_days: true,
   sort: true,
   cursor: true,
   limit: true,
@@ -146,6 +161,21 @@ export function parseCatalogSearchParams(
     employmentTypes.push(parsed.data);
   }
 
+  const rawLevels = splitMultiValues(params, ["level", "levels"]);
+  const experienceLevels: ExperienceLevel[] = [];
+  for (const token of rawLevels) {
+    const parsed = experienceLevelSchema.safeParse(token);
+    if (!parsed.success) {
+      if (options.strict) {
+        throw new InvalidCatalogQueryError(`Level pengalaman "${token}" tidak valid.`, {
+          field: "level",
+        });
+      }
+      continue;
+    }
+    experienceLevels.push(parsed.data);
+  }
+
   const rawModes = splitMultiValues(params, ["mode", "modes"]);
   const workModes: WorkMode[] = [];
   for (const token of rawModes) {
@@ -186,6 +216,23 @@ export function parseCatalogSearchParams(
   const rawFeatured = (params.get("featured") ?? "").trim().toLowerCase();
   const featuredOnly = rawFeatured === "true" || rawFeatured === "1";
 
+  const rawHasSalary = (params.get("has_salary") ?? "").trim().toLowerCase();
+  const hasSalaryOnly = rawHasSalary === "true" || rawHasSalary === "1";
+
+  let postedWithinDays: 7 | 30 | null = null;
+  const rawPostedDays = (params.get("posted_days") ?? "").trim();
+  if (rawPostedDays.length > 0) {
+    if (rawPostedDays === "7") {
+      postedWithinDays = 7;
+    } else if (rawPostedDays === "30") {
+      postedWithinDays = 30;
+    } else if (options.strict) {
+      throw new InvalidCatalogQueryError("Rentang waktu tayang harus 7 atau 30 hari.", {
+        field: "posted_days",
+      });
+    }
+  }
+
   const rawSort = (params.get("sort") ?? "featured_recent").trim().toLowerCase();
   const parsedSort = sortSchema.safeParse(rawSort || "featured_recent");
   if (!parsedSort.success && options.strict) {
@@ -216,10 +263,13 @@ export function parseCatalogSearchParams(
     q: rawQ,
     cluster,
     employmentTypes,
+    experienceLevels,
     workModes,
     sourcePortals,
     city: rawCity,
     featuredOnly,
+    hasSalaryOnly,
+    postedWithinDays,
     sort,
     cursor: rawCursor,
     limit,
@@ -244,7 +294,7 @@ export function searchParamsRecordToUrlParams(
 
 export const getCachedCatalogFacets: () => Promise<CatalogFacetsDto> = unstable_cache(
   async () => getCatalogFacets(),
-  ["lamarin-catalog-facets-v1"],
+  ["lamarin-catalog-facets-v2"],
   {
     tags: ["jobs-catalog"],
     revalidate: 300,

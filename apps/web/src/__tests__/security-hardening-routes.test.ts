@@ -46,6 +46,7 @@ vi.mock("@lamarin/db", () => ({
   listActiveJobs: listActiveJobsMock,
   getJobDetailById: getJobDetailByIdMock,
   getActiveCvRefForUser: vi.fn().mockResolvedValue(null),
+  getSavedApplicationsByJobIds: vi.fn().mockResolvedValue({}),
   isValidUuid: (val: string) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val),
   InvalidCursorError: class InvalidCursorError extends Error {},

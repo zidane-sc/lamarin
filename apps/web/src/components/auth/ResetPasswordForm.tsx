@@ -3,7 +3,7 @@
 import { AlertTriangle, ArrowLeft, Eye, EyeOff, LoaderCircle, Lock } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type SyntheticEvent, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { MIN_PASSWORD_LENGTH } from "@/lib/validation/auth";
@@ -68,7 +68,7 @@ export function ResetPasswordForm({ hasActiveSession = false }: ResetPasswordFor
     );
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting) {
       return;

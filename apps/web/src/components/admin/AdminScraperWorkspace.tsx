@@ -25,7 +25,7 @@ import {
   Star,
 } from "lucide-react";
 import Link from "next/link";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type SyntheticEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip, type ChipVariant } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
@@ -689,7 +689,7 @@ export function AdminScraperWorkspace({
     }
   }
 
-  function handleJobSearchFormSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleJobSearchFormSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     void handleJobsFilterSubmit(
       jobSearchInput,

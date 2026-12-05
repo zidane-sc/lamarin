@@ -98,10 +98,83 @@ export function cleanGlintsCompanyName(rawCompanyName: string, locationRaw: stri
   return company;
 }
 
+const GLINTS_NOISE_TAG_REGEX =
+  /^(?:\+\d+|perusahaan\s+premium|lamar\s+cepat|aktif\s+direkrut|diperbarui.*|baru|populer|simpan|gaji\s+tidak\s+ditampilkan|butuh\s+cepat|lowongan\s+unggulan)$/i;
+
+const GLINTS_EMPLOYMENT_TAG_REGEX =
+  /^(?:penuh\s+waktu|paruh\s+waktu|kontrak|magang|internship|freelance|harian|full[- ]?time|part[- ]?time|contract)$/i;
+
+const GLINTS_WORKMODE_TAG_REGEX = /^(?:remote|hybrid|hibrida|di\s+kantor|on[- ]?site|wfo|wfh)$/i;
+
+const GLINTS_EXPERIENCE_TAG_REGEX =
+  /^(?:kurang\s+dari\s+\d+\s+tahun|<\s*1\s+tahun|\d+\s*[-–]\s*\d+\s+tahun|\d+\+?\s+tahun|fresh\s*grad(?:uate)?|tanpa\s+pengalaman)$/i;
+
+const GLINTS_EDUCATION_TAG_REGEX =
+  /^(?:minimal\s+.+|min\.?\s+(?:sma|smk|d1|d2|d3|d4|s1|s2|diploma|sarjana).*|sma\/smk|diploma|sarjana)$/i;
+
+const MAX_GLINTS_PER_COMPANY = 3;
+
+function parseGlintsMetaAndSkills(rawTags: readonly string[]): {
+  employmentBadges: string[];
+  workModeBadges: string[];
+  experienceBadges: string[];
+  educationBadges: string[];
+  skills: string[];
+} {
+  const seen = new Set<string>();
+  const employmentBadges: string[] = [];
+  const workModeBadges: string[] = [];
+  const experienceBadges: string[] = [];
+  const educationBadges: string[] = [];
+  const skills: string[] = [];
+
+  for (const rawTag of rawTags) {
+    const clean = collapseWhitespace(rawTag);
+    if (!clean || clean.length > 60) {
+      continue;
+    }
+    const key = clean.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+
+    if (GLINTS_NOISE_TAG_REGEX.test(key)) {
+      continue;
+    }
+    if (GLINTS_EMPLOYMENT_TAG_REGEX.test(key)) {
+      employmentBadges.push(clean);
+      continue;
+    }
+    if (GLINTS_WORKMODE_TAG_REGEX.test(key)) {
+      workModeBadges.push(clean);
+      continue;
+    }
+    if (GLINTS_EXPERIENCE_TAG_REGEX.test(key)) {
+      experienceBadges.push(clean);
+      continue;
+    }
+    if (GLINTS_EDUCATION_TAG_REGEX.test(key)) {
+      educationBadges.push(clean);
+      continue;
+    }
+    skills.push(clean);
+  }
+
+  return {
+    employmentBadges,
+    workModeBadges,
+    experienceBadges,
+    educationBadges,
+    skills,
+  };
+}
+
 export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
   const $ = cheerio.load(html);
   const jobs: RawScrapedJob[] = [];
   const seenExternalIds = new Set<string>();
+  const companyCounts = new Map<string, number>();
 
   const cardSelectors = [
     '[class*="CompactJobCard"]',
@@ -151,8 +224,6 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
       return undefined;
     }
 
-    seenExternalIds.add(parsedUrl.externalId);
-
     const locationRaw =
       collapseWhitespace(card.find('[data-cy="location_job_card"]').first().text()) ||
       collapseWhitespace(card.find('[class*="Location"]').first().text()) ||
@@ -176,24 +247,60 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
       companyName = "Perusahaan Mitra Glints";
     }
 
-    const salaryText =
-      card.find('[class*="Salary"], [data-cy*="salary"]').first().text().trim() || null;
+    const companyKey = companyName.toLowerCase();
+    const currentCompanyCount = companyCounts.get(companyKey) ?? 0;
+    if (limit > MAX_GLINTS_PER_COMPANY && currentCompanyCount >= MAX_GLINTS_PER_COMPANY) {
+      return undefined;
+    }
 
-    const tags: string[] = [];
+    seenExternalIds.add(parsedUrl.externalId);
+    companyCounts.set(companyKey, currentCompanyCount + 1);
+
+    const salaryText =
+      collapseWhitespace(card.find('[class*="Salary"], [data-cy*="salary"]').first().text()) ||
+      null;
+
+    const rawTags: string[] = [];
     card.find('[class*="Tag"], [class*="Skill"], [class*="Chip"]').each((_i, tagEl) => {
-      const text = $(tagEl).text().trim();
-      if (text && text.length <= 40) {
-        tags.push(text);
+      const text = collapseWhitespace($(tagEl).text());
+      if (text && text.length <= 60) {
+        rawTags.push(text);
       }
     });
 
-    const cardSnippet = card.text().replace(/\s+/g, " ").trim();
-    const descriptionRaw =
-      `Lowongan ${title} di ${companyName} (${locationRaw}).` +
-      (tags.length > 0 ? ` Keahlian dan kategori: ${tags.join(", ")}.` : "") +
-      (cardSnippet.length > title.length + 10
-        ? ` Ringkasan kartu: ${cardSnippet.slice(0, 400)}`
-        : "");
+    const parsedMeta = parseGlintsMetaAndSkills(rawTags);
+    const metaBullets: string[] = [];
+    if (parsedMeta.employmentBadges.length > 0) {
+      metaBullets.push(`- Tipe Pekerjaan: ${parsedMeta.employmentBadges.join(", ")}`);
+    }
+    if (parsedMeta.workModeBadges.length > 0) {
+      metaBullets.push(`- Sistem Kerja: ${parsedMeta.workModeBadges.join(", ")}`);
+    }
+    if (parsedMeta.experienceBadges.length > 0) {
+      metaBullets.push(`- Pengalaman: ${parsedMeta.experienceBadges.join(", ")}`);
+    }
+    if (parsedMeta.educationBadges.length > 0) {
+      metaBullets.push(`- Pendidikan Minimal: ${parsedMeta.educationBadges.join(", ")}`);
+    }
+    if (salaryText && !/gaji\s+tidak\s+ditampilkan/i.test(salaryText)) {
+      metaBullets.push(`- Estimasi Gaji: ${salaryText}`);
+    }
+    if (parsedMeta.skills.length > 0) {
+      metaBullets.push(`- Keahlian & Kategori: ${parsedMeta.skills.join(", ")}`);
+    }
+
+    const descriptionRaw = [
+      `Lowongan ${title} di ${companyName}, penempatan ${locationRaw}.`,
+      ...metaBullets,
+      "Informasi rincian tugas dan kualifikasi lengkap tersedia di halaman resmi Glints.",
+    ].join("\n");
+
+    const allHints = [
+      ...parsedMeta.employmentBadges,
+      ...parsedMeta.workModeBadges,
+      ...parsedMeta.experienceBadges,
+      ...parsedMeta.skills,
+    ].join(" ");
 
     jobs.push({
       sourcePortal: "glints",
@@ -203,10 +310,10 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
       companyName,
       locationRaw,
       descriptionRaw,
-      rawSkills: tags,
+      rawSkills: parsedMeta.skills,
       salaryText,
-      workModeHint: `${title} ${locationRaw} ${tags.join(" ")}`,
-      employmentTypeHint: `${title} ${tags.join(" ")}`,
+      workModeHint: `${title} ${locationRaw} ${allHints}`,
+      employmentTypeHint: `${title} ${allHints}`,
     });
 
     return undefined;
@@ -215,6 +322,14 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
   return jobs;
 }
 
+const GLINTS_LIVE_ENDPOINTS = [
+  "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP,FULL_TIME",
+  "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Software+Developer",
+  "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Analyst",
+  "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UI+UX+Designer",
+  "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Digital+Marketing",
+] as const;
+
 export const glintsAdapter: JobScraperAdapter = {
   portal: "glints",
   displayName: "Glints",
@@ -222,52 +337,98 @@ export const glintsAdapter: JobScraperAdapter = {
 
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
-    const endpoint = "https://glints.com/id/opportunities/jobs/explore?country=ID";
+    const defaultEndpoint = "https://glints.com/id/opportunities/jobs/explore?country=ID";
+    const endpointsToTry = options.fetchImpl ? [defaultEndpoint] : [...GLINTS_LIVE_ENDPOINTS];
+    const collectedJobs: RawScrapedJob[] = [];
+    const seenIds = new Set<string>();
+    const companyTotals = new Map<string, number>();
+    const warnings: string[] = [];
+    let lastErrorStatus: string | null = null;
+    let sawChallenge = false;
+    let sawAnyOk = false;
 
     try {
-      const response = await politeFetch(endpoint, {
-        allowedHosts: this.allowedHosts,
-        timeoutMs: options.timeoutMs,
-        delayMs: options.requestDelayMs,
-        fetchImpl: options.fetchImpl,
-        dnsLookup: options.dnsLookup,
-        logger: options.logger,
-      });
+      for (const endpoint of endpointsToTry) {
+        if (collectedJobs.length >= limit) {
+          break;
+        }
 
-      const html = await response.text();
-      if (isBotChallengePage(response.status, html)) {
-        return {
-          jobs: [],
-          warnings: [
+        const response = await politeFetch(endpoint, {
+          allowedHosts: this.allowedHosts,
+          timeoutMs: options.timeoutMs,
+          delayMs: options.requestDelayMs,
+          fetchImpl: options.fetchImpl,
+          dnsLookup: options.dnsLookup,
+          logger: options.logger,
+        });
+
+        const html = await response.text();
+        if (isBotChallengePage(response.status, html)) {
+          sawChallenge = true;
+          lastErrorStatus = `JS challenge / HTTP ${response.status}`;
+          warnings.push(
             `Glints protected by bot challenge (HTTP ${response.status}) — skipped politely`,
-          ],
+          );
+          break;
+        }
+
+        if (!response.ok) {
+          lastErrorStatus = `HTTP ${response.status}`;
+          warnings.push(`Glints returned HTTP ${response.status}`);
+          continue;
+        }
+
+        sawAnyOk = true;
+        const parsed = parseGlintsHtml(html, limit);
+        for (const job of parsed) {
+          if (collectedJobs.length >= limit) {
+            break;
+          }
+          if (seenIds.has(job.externalId)) {
+            continue;
+          }
+          const compKey = job.companyName.toLowerCase();
+          const count = companyTotals.get(compKey) ?? 0;
+          if (limit > MAX_GLINTS_PER_COMPANY && count >= MAX_GLINTS_PER_COMPANY) {
+            continue;
+          }
+          seenIds.add(job.externalId);
+          companyTotals.set(compKey, count + 1);
+          collectedJobs.push(job);
+        }
+      }
+
+      if (sawChallenge && collectedJobs.length === 0) {
+        return {
+          jobs: [],
+          warnings,
           status: "partial",
-          errorSummary: `JS challenge / HTTP ${response.status}`,
+          errorSummary: lastErrorStatus ?? "JS challenge",
         };
       }
 
-      if (!response.ok) {
+      if (!sawAnyOk && collectedJobs.length === 0) {
         return {
           jobs: [],
-          warnings: [`Glints returned HTTP ${response.status}`],
+          warnings,
           status: "failed",
-          errorSummary: `HTTP ${response.status}`,
+          errorSummary: lastErrorStatus ?? "HTTP failure",
         };
       }
 
-      const jobs = parseGlintsHtml(html, limit);
-      if (jobs.length === 0) {
+      if (collectedJobs.length === 0) {
         return {
           jobs: [],
-          warnings: ["Glints HTML loaded with 0 extractable job cards"],
+          warnings:
+            warnings.length > 0 ? warnings : ["Glints HTML loaded with 0 extractable job cards"],
           status: "partial",
           errorSummary: "No extractable Glints job cards",
         };
       }
 
       return {
-        jobs,
-        warnings: [],
+        jobs: collectedJobs,
+        warnings,
         status: "success",
       };
     } catch (error) {

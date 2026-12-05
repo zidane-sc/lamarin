@@ -2,7 +2,7 @@
 
 import { AlertCircle, ArrowRight, CheckCircle2, LoaderCircle, RotateCcw, Star } from "lucide-react";
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
+import { type SyntheticEvent, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
@@ -162,7 +162,7 @@ export function FeedbackForm() {
     setSubmitted(null);
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting) {
       return;

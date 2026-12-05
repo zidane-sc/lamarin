@@ -504,7 +504,7 @@ describe("GET & POST /api/search/ai", () => {
       );
     });
 
-    it("ignores locked active CV so activeUnlockedCvId is null", async () => {
+    it("includes active CV for match scoring even before social share when shareUnlockedAt is null", async () => {
       getActiveCvRefForUserMock.mockResolvedValue({
         id: TEST_CV_ID,
         shareUnlockedAt: null,
@@ -515,7 +515,7 @@ describe("GET & POST /api/search/ai", () => {
       expect(res.status).toBe(200);
       expect(hybridSearchJobsMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          activeUnlockedCvId: null,
+          activeUnlockedCvId: TEST_CV_ID,
         }),
       );
     });

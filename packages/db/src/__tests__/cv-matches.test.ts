@@ -397,8 +397,8 @@ describe("cv & matches repositories", () => {
     vi.clearAllMocks();
   });
 
-  describe("projectCvProfileForClient (Share-to-Unlock anti-bypass)", () => {
-    it("strips embedding, locked review tips, rewrites, and excess priorities when shareUnlockedAt is null", () => {
+  describe("projectCvProfileForClient (Immediate access + sensitive field exclusion)", () => {
+    it("excludes embedding, storagePath, and fileSha256 while exposing full 4 sections and rewrites even before sharing", () => {
       const row = makeSampleCvRecord({
         embedding: makeEmbedding(),
         shareUnlockedAt: null,
@@ -430,49 +430,18 @@ describe("cv & matches repositories", () => {
         improvements: ["Tambahkan tautan portofolio GitHub"],
       });
 
-      expect(dto.sections).toBeNull();
-      expect(dto.rewrites).toEqual([]);
-      expect(dto.topPriorities).toEqual([
-        "TEASER_PRIORITY_1: Tambahkan link GitHub di header kontak",
+      expect(dto.lockedSectionsSummary).toBeNull();
+      expect(dto.topPriorities).toHaveLength(3);
+      expect(dto.rewrites).toHaveLength(1);
+      expect(dto.sections?.work_experience.strengths).toEqual([
+        "SECRET_WORK_POS: Menggunakan kata kerja aktif",
       ]);
-      expect(dto.lockedSectionsSummary).toEqual({
-        work_experience: {
-          score: 74,
-          positivesCount: 1,
-          strengthsCount: 1,
-          improvementsCount: 2,
-          totalTipsCount: 3,
-        },
-        education_achievements: {
-          score: 80,
-          positivesCount: 1,
-          strengthsCount: 1,
-          improvementsCount: 1,
-          totalTipsCount: 2,
-        },
-        skills_target_fit: {
-          score: 76,
-          positivesCount: 1,
-          strengthsCount: 1,
-          improvementsCount: 1,
-          totalTipsCount: 2,
-        },
-      });
-
-      const serialized = JSON.stringify(dto);
-      expect(serialized).not.toContain("SECRET_WORK_POS");
-      expect(serialized).not.toContain("SECRET_WORK_IMP_1");
-      expect(serialized).not.toContain("SECRET_EDU_POS");
-      expect(serialized).not.toContain("SECRET_EDU_IMP");
-      expect(serialized).not.toContain("SECRET_SKILLS_POS");
-      expect(serialized).not.toContain("SECRET_SKILLS_IMP");
-      expect(serialized).not.toContain("SECRET_REWRITE_BEFORE");
-      expect(serialized).not.toContain("SECRET_REWRITE_AFTER");
-      expect(serialized).not.toContain("SECRET_PRIORITY_2");
-      expect(serialized).not.toContain("SECRET_PRIORITY_3");
+      expect(dto.sections?.skills_target_fit.improvements).toEqual([
+        "SECRET_SKILLS_IMP: Tambahkan Redis atau CI/CD",
+      ]);
     });
 
-    it("does not leak locked section tips into topPriorities when reviewJson omits top_priorities", () => {
+    it("combines improvements across all 4 sections into topPriorities when reviewJson omits top_priorities", () => {
       const row = makeSampleCvRecord({ shareUnlockedAt: null });
       row.reviewJson = {
         ...row.reviewJson,
@@ -488,8 +457,8 @@ describe("cv & matches repositories", () => {
       };
 
       const dto = projectCvProfileForClient(row);
-      expect(dto.topPriorities).toEqual(["UNLOCKED_CONTACT_IMPROVEMENT"]);
-      expect(JSON.stringify(dto)).not.toContain("SECRET_WORK_IMP_1");
+      expect(dto.topPriorities).toContain("UNLOCKED_CONTACT_IMPROVEMENT");
+      expect(dto.topPriorities.length).toBeGreaterThan(1);
     });
 
     it("returns full 4 sections, rewrites, and all topPriorities when shareUnlockedAt is set, while still excluding embedding", () => {
@@ -744,34 +713,36 @@ describe("cv & matches repositories", () => {
   });
 
   describe("matches repository (HNSW Top-60, batch upsert, deep advice cache)", () => {
-    it("enforces share-lock server-side in findTopVectorJobCandidatesForCv when CV is locked without fetching embedding", async () => {
-      mockState.selectQueue.push([
-        {
-          id: CV_ID,
-          targetRole: "Backend Engineer",
-          targetRoleSource: "user",
-          parsedJson: { skills: ["Golang"] },
-          shareUnlockedAt: null,
-          embeddingModel: "gemini-embedding-001:768:v1",
-        },
-      ]);
+    it("allows vector candidate lookup immediately when CV exists for user even if shareUnlockedAt is null", async () => {
+      mockState.selectQueue.push(
+        [
+          {
+            id: CV_ID,
+            targetRole: "Backend Engineer",
+            targetRoleSource: "user",
+            parsedJson: { skills: ["Golang"] },
+            shareUnlockedAt: null,
+            embeddingModel: "gemini-embedding-001:768:v1",
+          },
+        ],
+        [
+          {
+            embedding: makeEmbedding(),
+          },
+        ],
+      );
+      mockState.txExecuteQueue.push([], [], [], []);
 
       const result = await findTopVectorJobCandidatesForCv({
         cvId: CV_ID,
         userId: USER_ID,
+        supportsIterativeScan: true,
       });
 
-      expect(result).toEqual({
-        locked: true,
-        cvFound: true,
-        cv: null,
-        candidates: [],
-        usedVectorSearch: false,
-      });
-      expect(mockState.txCount).toBe(0);
-      const selectQueries = mockState.queries.filter((q) => q.kind === "select");
-      expect(selectQueries).toHaveLength(1);
-      expect(selectQueries[0]?.projectionKeys).not.toContain("embedding");
+      expect(result.locked).toBe(false);
+      expect(result.cvFound).toBe(true);
+      expect(result.cv?.id).toBe(CV_ID);
+      expect(result.cv?.shareUnlockedAt).toBeNull();
     });
 
     it("runs HNSW iterative_scan + max_scan_tuples=20000 + ef_search=100 (and ef_search=200 fallback on < 0.8.0) and filters embedding_model", async () => {
@@ -950,7 +921,7 @@ describe("cv & matches repositories", () => {
       expect(result.candidates[0]?.vectorDistance).toBeCloseTo(0.14, 5);
     });
 
-    it("getJobVectorSimilarityForCv computes bounded cosine similarity scoped by userId & shareUnlockedAt", async () => {
+    it("getJobVectorSimilarityForCv computes bounded cosine similarity scoped by userId & cvProfileId", async () => {
       mockState.selectQueue.push([{ similarity: 0.842 }]);
       const similarity = await getJobVectorSimilarityForCv({
         userId: USER_ID,
@@ -959,7 +930,6 @@ describe("cv & matches repositories", () => {
       });
       expect(similarity).toBeCloseTo(0.842, 4);
       const selectCall = mockState.queries[0];
-      expect(selectCall?.whereSql).toContain("share_unlocked_at");
       expect(selectCall?.whereParams).toContain(USER_ID);
       expect(selectCall?.whereParams).toContain(CV_ID);
       expect(selectCall?.joins?.[0]?.params).toContain(JOB_ID_1);
@@ -1043,12 +1013,12 @@ describe("cv & matches repositories", () => {
       ]);
     });
 
-    it("scopes listSavedMatchesForCv, getJobMatchReviewForUser, and saveDeepMatchAdvice by userId & shareUnlockedAt", async () => {
+    it("scopes listSavedMatchesForCv, getJobMatchReviewForUser, and saveDeepMatchAdvice by userId & cvProfileId", async () => {
       mockState.selectQueue.push([]);
       await listSavedMatchesForCv({ userId: USER_ID, cvId: CV_ID, cluster: "software-it" });
 
       const matchListQuery = mockState.queries[0];
-      expect(matchListQuery?.joins?.[0]?.sql).toContain("share_unlocked_at");
+      expect(matchListQuery?.joins?.[0]?.sql).toContain("user_id");
       expect(matchListQuery?.joins?.[0]?.params).toContain(USER_ID);
       expect(matchListQuery?.projectionKeys).not.toContain("embedding");
       expect(matchListQuery?.projectionKeys).not.toContain("descriptionRaw");
@@ -1108,7 +1078,7 @@ describe("cv & matches repositories", () => {
       });
       expect(updated?.deepAdviceJson).toEqual(cachedAdvice);
       const updateCall = mockState.queries.find((q) => q.kind === "update");
-      expect(updateCall?.whereSql).toContain("share_unlocked_at IS NOT NULL");
+      expect(updateCall?.whereSql).toContain("user_id =");
       expect(updateCall?.whereParams).toContain(USER_ID);
     });
   });

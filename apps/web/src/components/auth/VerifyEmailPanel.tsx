@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
+import { isGoogleOAuthEnabled } from "@/lib/auth/client-config";
 import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { isValidEmail } from "@/lib/validation/auth";
 import { GoogleOAuthButton } from "./GoogleOAuthButton";
@@ -263,20 +264,22 @@ export function VerifyEmailPanel({ email, sent = false }: VerifyEmailPanelProps)
         </div>
       </div>
 
-      <div className="mt-6 border-t border-[#E5E7EB] pt-5">
-        <p className="text-sm font-semibold text-[#111827]">Butuh masuk lebih cepat?</p>
-        <p className="mt-1 text-xs leading-relaxed text-[#5B6779]">
-          Masuk dengan akun Google otomatis memverifikasi email tanpa perlu menunggu inbox.
-        </p>
-        <GoogleOAuthButton
-          nextPath="/cv"
-          disabled={isResending || isNavigatingOut}
-          className="mt-3"
-          onBeforeRedirect={() => setFeedback(null)}
-          onLoadingChange={setIsGoogleLoading}
-          onError={(message) => setFeedback({ type: "error", message })}
-        />
-      </div>
+      {isGoogleOAuthEnabled() ? (
+        <div className="mt-6 border-t border-[#E5E7EB] pt-5">
+          <p className="text-sm font-semibold text-[#111827]">Butuh masuk lebih cepat?</p>
+          <p className="mt-1 text-xs leading-relaxed text-[#5B6779]">
+            Masuk dengan akun Google otomatis memverifikasi email tanpa perlu menunggu inbox.
+          </p>
+          <GoogleOAuthButton
+            nextPath="/cv"
+            disabled={isResending || isNavigatingOut}
+            className="mt-3"
+            onBeforeRedirect={() => setFeedback(null)}
+            onLoadingChange={setIsGoogleLoading}
+            onError={(message) => setFeedback({ type: "error", message })}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -30,6 +30,7 @@ import { BRAND_MARK_ARROW_PATH, BRAND_MARK_L_PATH } from "@/components/ui/BrandL
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
+import { resolvePublicAppOrigin } from "@/lib/auth/client-config";
 
 export interface ShareScoreStudioProps {
   cv: CvProfileClientDto;
@@ -137,6 +138,7 @@ function renderShareCardCanvas(
   cv: CvProfileClientDto,
   format: CardFormat,
   hideIdentity: boolean,
+  appHost = "lamarin-drab.vercel.app",
 ) {
   const width = 1080;
   const height = format === "square" ? 1080 : 1920;
@@ -439,10 +441,11 @@ function renderShareCardCanvas(
   ctx.lineTo(width - padX, footerY - 38);
   ctx.stroke();
 
+  const footerHost = appHost.trim() || "lamarin-drab.vercel.app";
   ctx.textAlign = "left";
   ctx.font = `700 22px ${fontStack}`;
   ctx.fillStyle = "#2DD4BF";
-  ctx.fillText("lamarin.id", padX, footerY);
+  ctx.fillText(footerHost, padX, footerY);
 
   ctx.textAlign = "right";
   ctx.font = `500 20px ${fontStack}`;
@@ -450,7 +453,11 @@ function renderShareCardCanvas(
   ctx.fillText("Cek Skor CV & Rekomendasi Loker Gratis", width - padX, footerY);
 }
 
-function buildShareSummaryText(cv: CvProfileClientDto, hideIdentity: boolean): string {
+function buildShareSummaryText(
+  cv: CvProfileClientDto,
+  hideIdentity: boolean,
+  appOrigin: string,
+): string {
   const score = Math.round(cv.overallScore);
   const target = cv.targetRole?.trim() || "karier impianku";
   const candidate =
@@ -467,7 +474,7 @@ function buildShareSummaryText(cv: CvProfileClientDto, hideIdentity: boolean): s
     `• Pendidikan & Prestasi: ${Math.round(cv.sectionScores.education_achievements)}%`,
     `• Skill & Kesesuaian Target: ${Math.round(cv.sectionScores.skills_target_fit)}%`,
     topHighlight ? `Catatan utama: ${topHighlight}` : null,
-    "Cek skor CV & rekomendasi loker gratis di https://lamarin.id",
+    `Cek skor CV & rekomendasi loker gratis di ${appOrigin}`,
   ]
     .filter((line): line is string => Boolean(line))
     .join("\n");
@@ -514,22 +521,36 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showTransparencyDrawer, setShowTransparencyDrawer] = useState(false);
   const [transparencyTab, setTransparencyTab] = useState<"raw" | "structured">("raw");
+  const [appOrigin, setAppOrigin] = useState<string>(() => resolvePublicAppOrigin());
+  const [canNativeShare, setCanNativeShare] = useState(false);
 
-  const summaryText = useMemo(() => buildShareSummaryText(cv, hideIdentity), [cv, hideIdentity]);
+  const appHost = useMemo(
+    () => appOrigin.replace(/^https?:\/\//, "").replace(/\/+$/, ""),
+    [appOrigin],
+  );
+  const summaryText = useMemo(
+    () => buildShareSummaryText(cv, hideIdentity, appOrigin),
+    [appOrigin, cv, hideIdentity],
+  );
+
+  useEffect(() => {
+    setAppOrigin(resolvePublicAppOrigin());
+    setCanNativeShare(typeof navigator !== "undefined" && typeof navigator.share === "function");
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
     }
-    renderShareCardCanvas(canvas, cv, format, hideIdentity);
+    renderShareCardCanvas(canvas, cv, format, hideIdentity, appHost);
 
     let cancelled = false;
     if (typeof document !== "undefined" && document.fonts?.ready) {
       void document.fonts.ready
         .then(() => {
           if (!cancelled && canvasRef.current) {
-            renderShareCardCanvas(canvasRef.current, cv, format, hideIdentity);
+            renderShareCardCanvas(canvasRef.current, cv, format, hideIdentity, appHost);
           }
         })
         .catch(() => undefined);
@@ -538,7 +559,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
     return () => {
       cancelled = true;
     };
-  }, [cv, format, hideIdentity]);
+  }, [appHost, cv, format, hideIdentity]);
 
   const recordUnlock = useCallback(
     async (channel: ShareChannel) => {
@@ -587,7 +608,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
     if (typeof document !== "undefined" && document.fonts?.ready) {
       await document.fonts.ready.catch(() => undefined);
     }
-    renderShareCardCanvas(canvas, cv, format, hideIdentity);
+    renderShareCardCanvas(canvas, cv, format, hideIdentity, appHost);
     const dataUrl = canvas.toDataURL("image/png");
     const link = document.createElement("a");
     link.download = `lamarin-skor-cv-${format === "square" ? "1x1" : "9x16"}.png`;
@@ -598,13 +619,72 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
 
     const ok = await recordUnlock("png_download");
     if (ok) {
-      setStatusMessage("Kartu PNG berhasil diunduh dan seluruh review lengkap kini terbuka.");
+      setStatusMessage("Kartu skor PNG berhasil diunduh dan siap kamu bagikan.");
+    }
+  };
+
+  const handleNativeShare = async () => {
+    if (typeof navigator === "undefined" || typeof navigator.share !== "function") {
+      setErrorMessage("Perangkat ini belum mendukung fitur bagikan langsung.");
+      return;
+    }
+
+    setSubmittingChannel("copy_text");
+    setErrorMessage(null);
+
+    try {
+      const canvas = canvasRef.current;
+      let shareFiles: File[] | undefined;
+
+      if (canvas) {
+        if (typeof document !== "undefined" && document.fonts?.ready) {
+          await document.fonts.ready.catch(() => undefined);
+        }
+        renderShareCardCanvas(canvas, cv, format, hideIdentity, appHost);
+        const pngBlob = await new Promise<Blob | null>((resolve) => {
+          canvas.toBlob((blob) => resolve(blob), "image/png");
+        });
+        if (pngBlob) {
+          const candidateFile = new File(
+            [pngBlob],
+            `lamarin-skor-cv-${format === "square" ? "1x1" : "9x16"}.png`,
+            { type: "image/png" },
+          );
+          if (
+            typeof navigator.canShare === "function" &&
+            navigator.canShare({ files: [candidateFile] })
+          ) {
+            shareFiles = [candidateFile];
+          }
+        }
+      }
+
+      await navigator.share({
+        title: `Skor AI CV Review: ${Math.round(cv.overallScore)}/100`,
+        text: summaryText,
+        url: appOrigin,
+        ...(shareFiles ? { files: shareFiles } : {}),
+      });
+
+      const ok = await recordUnlock("copy_text");
+      if (ok) {
+        setStatusMessage("Kartu skor berhasil dibagikan ke aplikasi pilihanmu.");
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") {
+        setSubmittingChannel(null);
+        return;
+      }
+      setErrorMessage(
+        "Belum bisa membuka lembar bagikan perangkat. Kamu tetap dapat mengunduh PNG atau menyalin ringkasan.",
+      );
+      setSubmittingChannel(null);
     }
   };
 
   const handleShareLinkedIn = async () => {
     const shareUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(
-      "https://lamarin.id",
+      appOrigin,
     )}`;
     window.open(shareUrl, "_blank", "noopener,noreferrer");
     const copied = await copyTextToClipboard(summaryText);
@@ -612,8 +692,8 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
     if (ok) {
       setStatusMessage(
         copied
-          ? "Tab LinkedIn terbuka, teks ringkasan disalin, dan review lengkap kini aktif."
-          : "Tab LinkedIn terbuka dan review lengkap kini aktif.",
+          ? "Tab LinkedIn terbuka dan teks ringkasan berhasil disalin ke clipboard."
+          : "Tab LinkedIn terbuka dan progres bagikan tercatat.",
       );
     }
   };
@@ -621,14 +701,12 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
   const handleShareX = async () => {
     const shortTweet = `Skor AI CV Review saya di LamarIn: ${Math.round(
       cv.overallScore,
-    )}/100 (${cv.readinessLabel})! Cek skor CV & rekomendasi loker gratis di https://lamarin.id`;
+    )}/100 (${cv.readinessLabel})! Cek skor CV & rekomendasi loker gratis di ${appOrigin}`;
     const intentUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shortTweet)}`;
     window.open(intentUrl, "_blank", "noopener,noreferrer");
     const ok = await recordUnlock("x");
     if (ok) {
-      setStatusMessage(
-        "Tab X terbuka dan seluruh review lengkap serta rekomendasi loker kini aktif.",
-      );
+      setStatusMessage("Tab X terbuka dan status bagikan tercatat.");
     }
   };
 
@@ -642,7 +720,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
     }
     const ok = await recordUnlock("copy_text");
     if (ok) {
-      setStatusMessage("Teks ringkasan berhasil disalin ke clipboard dan akses lengkap terbuka.");
+      setStatusMessage("Teks ringkasan berhasil disalin ke clipboard.");
     }
   };
 
@@ -664,20 +742,20 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
             Bagikan Kartu Skor CV
           </h1>
           <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
-            Pilih format kartu untuk LinkedIn atau Story, atur privasi nama, lalu pilih salah satu
-            cara bagikan untuk langsung membuka seluruh ulasan &amp; rekomendasi loker.
+            Pilih format kartu untuk LinkedIn atau Story, atur privasi nama, lalu unduh PNG atau
+            bagikan progres belajarmu kapan saja.
           </p>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
           <Chip variant={isUnlocked ? "match" : "teal"}>
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isUnlocked ? "Review Lengkap Terbuka" : "Siap Dibagikan"}</span>
+            <span>{isUnlocked ? "Pernah Dibagikan" : "Siap Dibagikan"}</span>
           </Chip>
         </div>
       </div>
 
-      {/* Unlocked Banner */}
+      {/* Shared Status Banner */}
       {isUnlocked ? (
         <div className="mt-6 flex flex-col gap-4 rounded-2xl border border-[#86EFAC] bg-[#DCFCE7] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
@@ -686,13 +764,13 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
             </div>
             <div>
               <p className="text-sm font-bold text-[#14532D]">
-                Selamat! Review Lengkap &amp; 30 Rekomendasi Loker Cocok Sudah Terbuka
+                Kartu Skor CV Siap &amp; Pernah Dibagikan
               </p>
               <p className="mt-0.5 text-xs text-[#166534]">
                 {statusMessage ??
-                  `Akses penuh telah aktif${
+                  `Tercatat dibagikan${
                     unlockedChannel ? ` melalui kanal ${unlockedChannel.replace("_", " ")}` : ""
-                  }. Semua saran revisi kalimat dan skor kecocokan loker siap kamu lihat.`}
+                  }. Semua review 4 bagian, revisi kalimat, dan rekomendasi loker sudah tersedia di Studio CV.`}
               </p>
             </div>
           </div>
@@ -704,7 +782,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
               className: "min-h-[44px] shrink-0 bg-[#15803D] hover:bg-[#166534]",
             })}
           >
-            <span>Buka Review Lengkap &amp; 30 Loker Cocok</span>
+            <span>Kembali ke Review &amp; Loker</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
@@ -842,24 +920,37 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
             </div>
           </div>
 
-          {/* 4 Share-to-Unlock Actions */}
+          {/* Optional Social Share & PNG Export Actions */}
           <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[#111827]">
-                  2. Pilih Aksi untuk Buka Review Lengkap
+                  2. Unduh PNG atau Bagikan ke Sosmed
                 </h2>
                 <p className="mt-1 text-xs text-[#5B6779]">
-                  Cukup lakukan satu aksi di bawah ini, akses penuh langsung aktif otomatis di
-                  akunmu.
+                  Opsional — unduh kartu PNG beresolusi tinggi atau bagikan progres kesiapan CV-mu
+                  kapan saja.
                 </p>
               </div>
               <Share2 className="h-5 w-5 shrink-0 text-[#0F766E]" aria-hidden="true" />
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {canNativeShare ? (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  disabled={submittingChannel !== null}
+                  onClick={handleNativeShare}
+                  className="min-h-[44px] w-full justify-start sm:col-span-2"
+                >
+                  <Share2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Bagikan Lewat Aplikasi Lain (WhatsApp, IG, dll.)</span>
+                </Button>
+              ) : null}
+
               <Button
-                variant="primary"
+                variant={canNativeShare ? "soft" : "primary"}
                 size="lg"
                 disabled={submittingChannel !== null}
                 onClick={handleDownloadPng}
@@ -970,7 +1061,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
                   aria-selected={transparencyTab === "raw"}
                   onClick={() => setTransparencyTab("raw")}
                   className={cn(
-                    "min-h-[38px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-colors",
+                    "min-h-[44px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[38px]",
                     transparencyTab === "raw"
                       ? "bg-white text-[#111827] shadow-xs"
                       : "text-[#5B6779] hover:text-[#111827]",
@@ -984,7 +1075,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
                   aria-selected={transparencyTab === "structured"}
                   onClick={() => setTransparencyTab("structured")}
                   className={cn(
-                    "min-h-[38px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-colors",
+                    "min-h-[44px] cursor-pointer rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[38px]",
                     transparencyTab === "structured"
                       ? "bg-white text-[#111827] shadow-xs"
                       : "text-[#5B6779] hover:text-[#111827]",

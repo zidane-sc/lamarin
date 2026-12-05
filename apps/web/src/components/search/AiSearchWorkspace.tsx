@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type SyntheticEvent, useCallback, useEffect, useRef, useState } from "react";
 import { MonogramJobCard } from "@/components/catalog/MonogramJobCard";
 import { AiSearchCardSkeleton } from "@/components/search/AiSearchSkeletons";
 import { Button, buttonVariants } from "@/components/ui/Button";
@@ -310,7 +310,7 @@ export function AiSearchWorkspace({
     };
   }, []);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isLoading) {
       return;

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, getPgClient } from "../client";
 import {
   decodeCursorOrThrow,
@@ -36,13 +36,17 @@ export interface ListActiveJobsInput {
   q?: string | null;
   cluster?: CategoryCluster | "all" | null;
   employmentTypes?: readonly EmploymentType[];
+  experienceLevels?: readonly ExperienceLevel[];
   workModes?: readonly WorkMode[];
   sourcePortals?: readonly string[];
   city?: string | null;
   featuredOnly?: boolean;
+  hasSalaryOnly?: boolean;
+  postedWithinDays?: 7 | 30 | null;
   sort?: CatalogSortOption;
   cursor?: string | null;
   limit?: number;
+  diversifyCompanies?: boolean;
   activeCvId?: string | null;
   activeCvUserId?: string | null;
 }
@@ -89,8 +93,10 @@ export interface CatalogFacetsDto {
   totalActive: number;
   clusters: Record<CategoryCluster, number>;
   employmentTypes: Record<EmploymentType, number>;
+  experienceLevels?: Record<ExperienceLevel, number>;
   workModes: Record<WorkMode, number>;
   sourcePortals: Record<string, number>;
+  withSalaryCount?: number;
   topCities: Array<{ city: string; count: number }>;
 }
 
@@ -600,6 +606,80 @@ function pickBaseJobDetailFields(
   };
 }
 
+const CATALOG_SCOPE_OUT_REGEX_PG =
+  "\\m(?:cleaning\\s+service|office\\s+boy|office\\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\\s+guard|housekeeping|maid|field\\s+collection|field\\s+collector|desk\\s+collection|tele\\s*collection|penagihan\\s+lapangan|debt\\s+collector|tukang|kuli|juru\\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|room\\s+boy|helper\\s+gudang|barback|bartender|cook|chef|kasir|cashier|kepala\\s+shift|call\\s+center|community\\s+officer|gold\\s+officer|customer\\s+service|greeter|crew\\s+outlet|bcrew|fitness\\s+consultant|sales\\s+motoris|canvasser|sales\\s+generalis|sales\\s+mikro|sales\\s+fmcg|sales\\s+mala|sales\\s+pla|sales\\s+area|sales\\s+supervisor|credit\\s+marketing\\s+officer|field\\s+sales|direct\\s+sales|telesales|telemarketing|bar\\s+captain|spg|spb|promotor|tentor|guru\\s+(?:bimbel|les|bahasa|mandarin|english|inggris|matematika)|chief\\s+financial\\s+officer|chief\\s+executive\\s+officer|chief\\s+operating\\s+officer|cfo|ceo|coo)\\M";
+const CATALOG_SCOPE_IN_REGEX_PG =
+  "\\m(?:software|developer|engineer|programmer|analyst|data|ui\\s*/?\\s*ux|design(?:er)?|marketing|seo|sem|content|product|project|finance|accounting|akuntansi|audit|tax|pajak|hr|human\\s+resources)\\M";
+const CATALOG_SCOPE_HARD_OUT_REGEX_PG =
+  "\\m(?:field\\s+collect(?:or|ion)|debt\\s+collect(?:or)?|credit\\s+marketing\\s+officer|penagihan\\s+lapangan)\\M";
+
+interface DiversifiedRawRow {
+  id: string;
+  sourcePortal: string;
+  sourceUrl: string;
+  title: string;
+  companyName: string;
+  companyLogoUrl: string | null;
+  locationRaw: string | null;
+  city: string | null;
+  workMode: WorkMode;
+  employmentType: EmploymentType;
+  categoryCluster: CategoryCluster;
+  experienceLevel: ExperienceLevel;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string;
+  summaryShort: string | null;
+  requiredSkills: string[] | null;
+  preferredSkills: string[] | null;
+  isFeatured: boolean;
+  status: JobStatus;
+  postedAt: Date | string | null;
+  lastSeenAt: Date | string;
+  lastSeenAtExact: string;
+  scopeTier: number;
+  companyRank: number;
+  matchOverallScore?: number | null;
+  matchMatchedSkills?: string[] | null;
+  matchMissingSkills?: string[] | null;
+}
+
+function extractExecutedJobRows<T>(result: unknown): T[] {
+  if (Array.isArray(result)) {
+    return result as T[];
+  }
+  if (result && typeof result === "object" && "rows" in result && Array.isArray(result.rows)) {
+    return result.rows as T[];
+  }
+  return [];
+}
+
+function coerceDateOrNull(value: Date | string | null | undefined): Date | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  const ms = Date.parse(String(value));
+  return Number.isNaN(ms) ? null : new Date(ms);
+}
+
+function coerceStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === "string");
+  }
+  return [];
+}
+
+function coerceNullableNumber(value: unknown): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 export async function listActiveJobs(
   input: ListActiveJobsInput = {},
 ): Promise<ListActiveJobsResult> {
@@ -634,6 +714,10 @@ export async function listActiveJobs(
     conditions.push(inArray(jobs.employmentType, [...input.employmentTypes]));
   }
 
+  if (input.experienceLevels && input.experienceLevels.length > 0) {
+    conditions.push(inArray(jobs.experienceLevel, [...input.experienceLevels]));
+  }
+
   if (input.workModes && input.workModes.length > 0) {
     conditions.push(inArray(jobs.workMode, [...input.workModes]));
   }
@@ -644,6 +728,19 @@ export async function listActiveJobs(
 
   if (input.featuredOnly) {
     conditions.push(eq(jobs.isFeatured, true));
+  }
+
+  if (input.hasSalaryOnly) {
+    conditions.push(
+      sql`((${jobs.salaryMin} IS NOT NULL OR ${jobs.salaryMax} IS NOT NULL) AND NOT (${jobs.sourcePortal} = 'kalibrr' AND upper(${jobs.salaryCurrency}) = 'PHP') AND NOT (upper(${jobs.salaryCurrency}) = 'IDR' AND COALESCE(${jobs.salaryMax}, ${jobs.salaryMin}, 0) < 100000))`,
+    );
+  }
+
+  if (input.postedWithinDays === 7 || input.postedWithinDays === 30) {
+    const days = input.postedWithinDays;
+    conditions.push(
+      sql`COALESCE(${jobs.postedAt}, ${jobs.lastSeenAt}) >= now() - make_interval(days => ${days})`,
+    );
   }
 
   const normalizedCity = input.city?.trim();
@@ -668,6 +765,161 @@ export async function listActiveJobs(
     } else {
       conditions.push(titleCompanyCondition);
     }
+  }
+
+  if (input.diversifyCompanies && effectiveSort === "featured_recent") {
+    const scopeTierExpr = sql`CASE
+      WHEN ${jobs.title} ~* ${CATALOG_SCOPE_OUT_REGEX_PG}
+        AND (${jobs.title} !~* ${CATALOG_SCOPE_IN_REGEX_PG} OR ${jobs.title} ~* ${CATALOG_SCOPE_HARD_OUT_REGEX_PG})
+      THEN 1
+      ELSE 0
+    END`;
+
+    const cursorConditionSql =
+      decodedCursor && decodedCursor.sort === "featured_recent"
+        ? (() => {
+            const cursorScopeTier = decodedCursor.scopeTier ?? 0;
+            const cursorCompanyRank = decodedCursor.companyRank ?? 1;
+            return sql`WHERE (
+              r."scopeTier" > ${cursorScopeTier}
+              OR (
+                r."scopeTier" = ${cursorScopeTier}
+                AND (
+                  r."companyRank" > ${cursorCompanyRank}
+                  OR (
+                    r."companyRank" = ${cursorCompanyRank}
+                    AND (r."isFeatured", r."lastSeenAt", r."id") < (${decodedCursor.isFeatured}, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)
+                  )
+                )
+              )
+            )`;
+          })()
+        : sql``;
+
+    const matchSelectSql = normalizedActiveCvId
+      ? sql`,
+          jmr."overall_score" AS "matchOverallScore",
+          jmr."matched_skills" AS "matchMatchedSkills",
+          jmr."missing_skills" AS "matchMissingSkills"`
+      : sql``;
+
+    const matchJoinSql = normalizedActiveCvId
+      ? sql`
+          LEFT JOIN "cv_profiles" cp
+            ON cp."id" = ${normalizedActiveCvId}::uuid
+            ${normalizedActiveCvUserId !== null ? sql`AND cp."user_id" = ${normalizedActiveCvUserId}::uuid` : sql``}
+          LEFT JOIN "job_match_reviews" jmr
+            ON jmr."job_id" = r."id"
+            AND jmr."cv_profile_id" = cp."id"`
+      : sql``;
+
+    const diversifiedQuery = sql`
+      WITH ranked AS (
+        SELECT
+          ${jobs.id} AS "id",
+          ${jobs.sourcePortal} AS "sourcePortal",
+          ${jobs.sourceUrl} AS "sourceUrl",
+          ${jobs.title} AS "title",
+          ${jobs.companyName} AS "companyName",
+          ${jobs.companyLogoUrl} AS "companyLogoUrl",
+          ${jobs.locationRaw} AS "locationRaw",
+          ${jobs.city} AS "city",
+          ${jobs.workMode} AS "workMode",
+          ${jobs.employmentType} AS "employmentType",
+          ${jobs.categoryCluster} AS "categoryCluster",
+          ${jobs.experienceLevel} AS "experienceLevel",
+          ${jobs.salaryMin} AS "salaryMin",
+          ${jobs.salaryMax} AS "salaryMax",
+          ${jobs.salaryCurrency} AS "salaryCurrency",
+          ${jobs.summaryShort} AS "summaryShort",
+          ${jobs.requiredSkills} AS "requiredSkills",
+          ${jobs.preferredSkills} AS "preferredSkills",
+          ${jobs.isFeatured} AS "isFeatured",
+          ${jobs.status} AS "status",
+          ${jobs.postedAt} AS "postedAt",
+          ${jobs.lastSeenAt} AS "lastSeenAt",
+          to_char(${jobs.lastSeenAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "lastSeenAtExact",
+          (${scopeTierExpr})::int AS "scopeTier",
+          ROW_NUMBER() OVER (
+            PARTITION BY lower(trim(${jobs.companyName}))
+            ORDER BY
+              ${scopeTierExpr} ASC,
+              ${jobs.isFeatured} DESC,
+              ${jobs.lastSeenAt} DESC,
+              ${jobs.id} DESC
+          )::int AS "companyRank"
+        FROM ${jobs}
+        WHERE ${and(...conditions)}
+      )
+      SELECT
+        r.*${matchSelectSql}
+      FROM ranked r
+      ${matchJoinSql}
+      ${cursorConditionSql}
+      ORDER BY r."scopeTier" ASC, r."companyRank" ASC, r."isFeatured" DESC, r."lastSeenAt" DESC, r."id" DESC
+      LIMIT ${pageSize + 1}
+    `;
+
+    const executed = await db.execute(diversifiedQuery);
+    const rawRows = extractExecutedJobRows<DiversifiedRawRow>(executed);
+    const hasNextPage = rawRows.length > pageSize;
+    const sliced = hasNextPage ? rawRows.slice(0, pageSize) : rawRows;
+
+    const items: JobCardDto[] = sliced.map((row) => {
+      const matchOverall = coerceNullableNumber(row.matchOverallScore);
+      return {
+        id: row.id,
+        sourcePortal: row.sourcePortal,
+        sourceUrl: row.sourceUrl,
+        title: row.title,
+        companyName: row.companyName,
+        companyLogoUrl: row.companyLogoUrl ?? null,
+        locationRaw: row.locationRaw ?? null,
+        city: row.city ?? null,
+        workMode: row.workMode,
+        employmentType: row.employmentType,
+        categoryCluster: row.categoryCluster,
+        experienceLevel: row.experienceLevel,
+        salaryMin: coerceNullableNumber(row.salaryMin),
+        salaryMax: coerceNullableNumber(row.salaryMax),
+        salaryCurrency: row.salaryCurrency,
+        summaryShort: row.summaryShort ?? null,
+        requiredSkills: coerceStringArray(row.requiredSkills),
+        preferredSkills: coerceStringArray(row.preferredSkills),
+        isFeatured: Boolean(row.isFeatured),
+        status: row.status,
+        postedAt: coerceDateOrNull(row.postedAt),
+        lastSeenAt: coerceDateOrNull(row.lastSeenAt) ?? new Date(0),
+        matchSummary:
+          normalizedActiveCvId && matchOverall !== null
+            ? {
+                overallScore: matchOverall,
+                matchedSkills: coerceStringArray(row.matchMatchedSkills),
+                missingSkills: coerceStringArray(row.matchMissingSkills),
+              }
+            : null,
+      };
+    });
+
+    const lastRow = sliced[sliced.length - 1];
+    const lastItem = items[items.length - 1];
+
+    return {
+      items,
+      hasNextPage,
+      nextCursor: buildNextJobsCursor(
+        lastItem,
+        lastRow?.lastSeenAtExact,
+        hasNextPage,
+        effectiveSort,
+        lastRow
+          ? {
+              scopeTier: Number(lastRow.scopeTier ?? 0),
+              companyRank: Number(lastRow.companyRank ?? 1),
+            }
+          : undefined,
+      ),
+    };
   }
 
   if (decodedCursor) {
@@ -703,7 +955,6 @@ export async function listActiveJobs(
       ...(normalizedActiveCvUserId !== null
         ? [eq(cvProfiles.userId, normalizedActiveCvUserId)]
         : []),
-      isNotNull(cvProfiles.shareUnlockedAt),
     ];
 
     const rows = await db
@@ -785,6 +1036,7 @@ function buildNextJobsCursor(
   lastSeenAtExact: string | undefined,
   hasNextPage: boolean,
   sort: CatalogSortOption,
+  diversityCursor?: { scopeTier: number; companyRank: number },
 ): string | null {
   if (!hasNextPage || !lastItem) {
     return null;
@@ -822,6 +1074,12 @@ function buildNextJobsCursor(
   return encodeCursor(
     {
       sort: "featured_recent",
+      ...(diversityCursor
+        ? {
+            scopeTier: diversityCursor.scopeTier,
+            companyRank: diversityCursor.companyRank,
+          }
+        : {}),
       isFeatured: lastItem.isFeatured,
       lastSeenAt: cursorLastSeenAt,
       id: lastItem.id,
@@ -843,6 +1101,11 @@ interface RawFacetRow {
   partTime: number;
   contract: number;
   freelance: number;
+  expIntern?: number;
+  expFreshGrad?: number;
+  expJunior?: number;
+  expMid?: number;
+  expSenior?: number;
   remote: number;
   hybrid: number;
   onsite: number;
@@ -852,6 +1115,7 @@ interface RawFacetRow {
   kalibrr: number;
   dealls: number;
   remotive: number;
+  withSalaryCount?: number;
   topCitiesJson: Array<{ city: string; count: number }> | string;
 }
 
@@ -872,6 +1136,11 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         count(*) FILTER (WHERE employment_type = 'part_time')::int AS "partTime",
         count(*) FILTER (WHERE employment_type = 'contract')::int AS "contract",
         count(*) FILTER (WHERE employment_type = 'freelance')::int AS "freelance",
+        count(*) FILTER (WHERE experience_level = 'intern')::int AS "expIntern",
+        count(*) FILTER (WHERE experience_level = 'fresh_grad')::int AS "expFreshGrad",
+        count(*) FILTER (WHERE experience_level = 'junior')::int AS "expJunior",
+        count(*) FILTER (WHERE experience_level = 'mid')::int AS "expMid",
+        count(*) FILTER (WHERE experience_level = 'senior')::int AS "expSenior",
         count(*) FILTER (WHERE work_mode = 'remote')::int AS "remote",
         count(*) FILTER (WHERE work_mode = 'hybrid')::int AS "hybrid",
         count(*) FILTER (WHERE work_mode = 'onsite')::int AS "onsite",
@@ -880,7 +1149,8 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         count(*) FILTER (WHERE source_portal = 'techinasia')::int AS "techinasia",
         count(*) FILTER (WHERE source_portal = 'kalibrr')::int AS "kalibrr",
         count(*) FILTER (WHERE source_portal = 'dealls')::int AS "dealls",
-        count(*) FILTER (WHERE source_portal = 'remotive')::int AS "remotive"
+        count(*) FILTER (WHERE source_portal = 'remotive')::int AS "remotive",
+        count(*) FILTER (WHERE (salary_min IS NOT NULL OR salary_max IS NOT NULL) AND NOT (source_portal = 'kalibrr' AND upper(salary_currency) = 'PHP') AND NOT (upper(salary_currency) = 'IDR' AND COALESCE(salary_max, salary_min, 0) < 100000))::int AS "withSalaryCount"
       FROM public.jobs
       WHERE status = 'active'
     ),
@@ -892,7 +1162,10 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
       FROM (
         SELECT city, count(*)::int AS cnt
         FROM public.jobs
-        WHERE status = 'active' AND city IS NOT NULL AND length(trim(city)) > 0
+        WHERE status = 'active'
+          AND city IS NOT NULL
+          AND length(trim(city)) > 0
+          AND lower(trim(city)) NOT IN ('indonesia', 'usa', 'united states', 'worldwide', 'anywhere', 'anywhere in the world', 'global', 'remote', 'remote global', 'americas', 'latam', 'europe', 'asia', 'apac')
         GROUP BY city
         ORDER BY cnt DESC, city ASC
         LIMIT 8
@@ -921,6 +1194,13 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         contract: 0,
         freelance: 0,
       },
+      experienceLevels: {
+        intern: 0,
+        fresh_grad: 0,
+        junior: 0,
+        mid: 0,
+        senior: 0,
+      },
       workModes: {
         remote: 0,
         hybrid: 0,
@@ -934,6 +1214,7 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         dealls: 0,
         remotive: 0,
       },
+      withSalaryCount: 0,
       topCities: [],
     };
   }
@@ -969,6 +1250,13 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
       contract: row.contract,
       freelance: row.freelance,
     },
+    experienceLevels: {
+      intern: row.expIntern ?? 0,
+      fresh_grad: row.expFreshGrad ?? 0,
+      junior: row.expJunior ?? 0,
+      mid: row.expMid ?? 0,
+      senior: row.expSenior ?? 0,
+    },
     workModes: {
       remote: row.remote,
       hybrid: row.hybrid,
@@ -982,6 +1270,7 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
       dealls: row.dealls,
       remotive: row.remotive,
     },
+    withSalaryCount: row.withSalaryCount ?? 0,
     topCities,
   };
 }
@@ -1014,8 +1303,7 @@ export async function getJobDetailById(
   }
 
   const userId = userCtx.userId.trim();
-  const unlockedCvId =
-    userCtx.isCvShareUnlocked && isValidUuid(userCtx.activeCvId) ? userCtx.activeCvId.trim() : null;
+  const activeCvId = isValidUuid(userCtx.activeCvId) ? userCtx.activeCvId.trim() : null;
 
   const latestCoverLetter = db
     .select({
@@ -1046,7 +1334,7 @@ export async function getJobDetailById(
     coverUpdatedAt: latestCoverLetter.updatedAt,
   };
 
-  if (unlockedCvId) {
+  if (activeCvId) {
     const rows = await db
       .select({
         ...baseDetailSelect,
@@ -1064,14 +1352,7 @@ export async function getJobDetailById(
         and(eq(savedApplications.jobId, jobs.id), eq(savedApplications.userId, userId)),
       )
       .leftJoin(latestCoverLetter, eq(latestCoverLetter.jobId, jobs.id))
-      .leftJoin(
-        cvProfiles,
-        and(
-          eq(cvProfiles.id, unlockedCvId),
-          eq(cvProfiles.userId, userId),
-          isNotNull(cvProfiles.shareUnlockedAt),
-        ),
-      )
+      .leftJoin(cvProfiles, and(eq(cvProfiles.id, activeCvId), eq(cvProfiles.userId, userId)))
       .leftJoin(
         jobMatchReviews,
         and(eq(jobMatchReviews.jobId, jobs.id), eq(jobMatchReviews.cvProfileId, cvProfiles.id)),
@@ -1180,4 +1461,72 @@ function buildVerifiedJobDetailDto(row: VerifiedJobDetailRow): JobDetailDto {
           : null,
     },
   };
+}
+
+export interface ListSimilarJobsInput {
+  jobId: string;
+  categoryCluster: CategoryCluster;
+  companyName?: string | null;
+  limit?: number;
+}
+
+export async function listSimilarJobs(input: ListSimilarJobsInput): Promise<JobCardDto[]> {
+  if (!isValidUuid(input.jobId)) {
+    return [];
+  }
+
+  const trimmedJobId = input.jobId.trim();
+  const limit = Math.max(1, Math.min(6, Math.trunc(input.limit ?? 4)));
+  const normalizedCompany = input.companyName?.trim().toLowerCase() ?? "";
+
+  const scopeTierClause = sql`CASE WHEN ${jobs.title} ~* ${CATALOG_SCOPE_OUT_REGEX_PG} AND (${jobs.title} !~* ${CATALOG_SCOPE_IN_REGEX_PG} OR ${jobs.title} ~* ${CATALOG_SCOPE_HARD_OUT_REGEX_PG}) THEN 1 ELSE 0 END ASC`;
+  const orderByClauses = normalizedCompany
+    ? [
+        scopeTierClause,
+        sql`CASE WHEN lower(${jobs.companyName}) = ${normalizedCompany} THEN 1 ELSE 0 END ASC`,
+        desc(jobs.isFeatured),
+        desc(jobs.lastSeenAt),
+        desc(jobs.id),
+      ]
+    : [scopeTierClause, desc(jobs.isFeatured), desc(jobs.lastSeenAt), desc(jobs.id)];
+
+  const rows = await db
+    .select(JOB_CARD_COLUMNS)
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.status, "active"),
+        eq(jobs.categoryCluster, input.categoryCluster),
+        ne(jobs.id, trimmedJobId),
+      ),
+    )
+    .orderBy(...orderByClauses)
+    .limit(Math.min(24, limit * 4));
+
+  const distinctPicks: typeof rows = [];
+  const seenCompanies = new Set<string>();
+  const fallbackPicks: typeof rows = [];
+
+  for (const row of rows) {
+    const companyKey = row.companyName.trim().toLowerCase();
+    if (!seenCompanies.has(companyKey)) {
+      seenCompanies.add(companyKey);
+      distinctPicks.push(row);
+      if (distinctPicks.length >= limit) {
+        break;
+      }
+    } else {
+      fallbackPicks.push(row);
+    }
+  }
+
+  const selected =
+    distinctPicks.length >= limit
+      ? distinctPicks
+      : [...distinctPicks, ...fallbackPicks].slice(0, limit);
+
+  return selected.map((row) => ({
+    ...pickBaseJobCardFields(row),
+    matchSummary: null,
+  }));
 }

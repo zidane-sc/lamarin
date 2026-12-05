@@ -25,7 +25,7 @@ export function Masthead({ session }: MastheadProps) {
       <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-3 px-4 sm:px-6 lg:gap-4 lg:px-[52px]">
         <Link
           href="/"
-          className="flex min-w-0 shrink-0 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+          className="flex min-h-[44px] min-w-0 shrink-0 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
         >
           <BrandLogo
             markSize={36}

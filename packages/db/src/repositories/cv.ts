@@ -258,22 +258,6 @@ function normalizeSection(section: CvReviewSectionInput | null | undefined): CvR
   };
 }
 
-function summarizeLockedSection(
-  section: CvReviewSectionInput | null | undefined,
-): CvLockedSectionSummaryDto {
-  const normalized = normalizeSection(section);
-  const strengthsCount = normalized.strengths.length;
-  const improvementsCount = normalized.improvements.length;
-
-  return {
-    score: normalized.score,
-    positivesCount: strengthsCount,
-    strengthsCount,
-    improvementsCount,
-    totalTipsCount: strengthsCount + improvementsCount,
-  };
-}
-
 function normalizeReadinessLabel(value: unknown): CvReviewResult["readiness_label"] {
   if (value === "Siap Melamar" || value === "Perlu Poles" || value === "Butuh Perbaikan") {
     return value;
@@ -407,17 +391,10 @@ function buildTopPriorities(
   reviewJson: CvReviewResultInput | null | undefined,
   profileContactSection: CvReviewSectionDto,
   generalReview: readonly string[],
-  isShareUnlocked: boolean,
 ): string[] {
   const explicitPriorities = toStringArray(reviewJson?.top_priorities);
   if (explicitPriorities.length > 0) {
-    return isShareUnlocked ? explicitPriorities : explicitPriorities.slice(0, 1);
-  }
-
-  if (!isShareUnlocked) {
-    // Only pull teaser from unlocked sections so zero locked-section tip text leaks.
-    const firstUnlockedTip = profileContactSection.improvements[0] ?? generalReview[0];
-    return firstUnlockedTip ? [firstUnlockedTip] : [];
+    return explicitPriorities.slice(0, 6);
   }
 
   const workImprovements = toStringArray(reviewJson?.sections?.work_experience?.improvements);
@@ -439,9 +416,10 @@ function buildTopPriorities(
 }
 
 /**
- * Server-side Share-to-Unlock DTO projection.
- * Strictly omits `embedding`, internal storage fields, and all locked review sections/rewrites
- * until `shareUnlockedAt` is populated.
+ * Safe client DTO projection for `cv_profiles`.
+ * Strictly omits `embedding`, internal `storagePath`, and `fileSha256`.
+ * Exposes full 4 sections, rewrites, and priorities immediately while keeping
+ * `isShareUnlocked`/`shareUnlockedAt`/`shareChannel` as optional social share tracking.
  */
 export function projectCvProfileForClient(row: CvProfileRecord): CvProfileClientDto {
   const isShareUnlocked = Boolean(row.shareUnlockedAt);
@@ -458,33 +436,16 @@ export function projectCvProfileForClient(row: CvProfileRecord): CvProfileClient
     skills_target_fit: clampScore(rawSections?.skills_target_fit?.score),
   };
 
-  const topPriorities = buildTopPriorities(
-    review,
-    profileContactSection,
-    generalReview,
-    isShareUnlocked,
-  );
+  const topPriorities = buildTopPriorities(review, profileContactSection, generalReview);
 
-  const sections: CvReviewSectionsDto | null = isShareUnlocked
-    ? {
-        profile_contact: profileContactSection,
-        work_experience: normalizeSection(rawSections?.work_experience),
-        education_achievements: normalizeSection(rawSections?.education_achievements),
-        skills_target_fit: normalizeSection(rawSections?.skills_target_fit),
-      }
-    : null;
+  const sections: CvReviewSectionsDto = {
+    profile_contact: profileContactSection,
+    work_experience: normalizeSection(rawSections?.work_experience),
+    education_achievements: normalizeSection(rawSections?.education_achievements),
+    skills_target_fit: normalizeSection(rawSections?.skills_target_fit),
+  };
 
-  const rewrites: CvReviewRewriteSuggestion[] = isShareUnlocked
-    ? normalizeRewrites(review?.rewrite_suggestions)
-    : [];
-
-  const lockedSectionsSummary: CvLockedSectionsSummaryMapDto | null = isShareUnlocked
-    ? null
-    : {
-        work_experience: summarizeLockedSection(rawSections?.work_experience),
-        education_achievements: summarizeLockedSection(rawSections?.education_achievements),
-        skills_target_fit: summarizeLockedSection(rawSections?.skills_target_fit),
-      };
+  const rewrites: CvReviewRewriteSuggestion[] = normalizeRewrites(review?.rewrite_suggestions);
 
   return {
     id: row.id,
@@ -508,7 +469,7 @@ export function projectCvProfileForClient(row: CvProfileRecord): CvProfileClient
     topPriorities,
     sections,
     rewrites,
-    lockedSectionsSummary,
+    lockedSectionsSummary: null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { checkDbHealth, getDb } from "../client";
 import { JOB_CARD_COLUMNS } from "../projections/index";
 import {
@@ -1559,7 +1559,6 @@ async function runVectorSearchPass(
     FROM top_results tr
     LEFT JOIN public.cv_profiles cp
       ON cp.id = ${unlockedCvId}::uuid${cvUserJoinClauseSql}
-      AND cp.share_unlocked_at IS NOT NULL
     LEFT JOIN public.job_match_reviews jmr
       ON jmr.job_id = tr."id"
       AND jmr.cv_profile_id = cp.id
@@ -1860,7 +1859,6 @@ async function runDeterministicSearchPass(
     const cvJoinConditions = [
       eq(cvProfiles.id, unlockedCvId),
       ...(unlockedCvUserId !== null ? [eq(cvProfiles.userId, unlockedCvUserId)] : []),
-      isNotNull(cvProfiles.shareUnlockedAt),
     ];
 
     const rows = await getDb()

@@ -250,7 +250,7 @@ export async function POST(req: Request) {
       timing.measure("db_cap", () => resolveIterativeScanSupport()),
     ]);
 
-    const activeUnlockedCvId = activeCvRef?.shareUnlockedAt ? activeCvRef.id : null;
+    const activeUnlockedCvId = activeCvRef?.id ?? null;
     const quotaCharged = embedRes.usedVectorSearch && !embedRes.cacheHit;
 
     // Step 10: Hybrid search in PostgreSQL (pgvector + trigram/FTS + progressive relaxation)

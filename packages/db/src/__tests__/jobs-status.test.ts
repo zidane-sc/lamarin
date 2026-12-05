@@ -24,6 +24,8 @@ const mockState = vi.hoisted(() => ({
   selectProjectionKeys: [] as string[],
   selectRows: [] as Array<Record<string, unknown>>,
   selectCalls: [] as CapturedSelectCall[],
+  executeCalls: [] as SQL[],
+  executeRows: [] as Array<Record<string, unknown>>,
   limitRequested: 0,
   pgCalls: 0,
   pgQueries: [] as Array<{ sql: string; values: unknown[] }>,
@@ -87,6 +89,10 @@ vi.mock("../client", () => {
       mockState.selectProjectionKeys = projectionKeys;
       return makeSelectChain(projectionKeys);
     }),
+    execute: vi.fn(async (query: SQL) => {
+      mockState.executeCalls.push(query);
+      return mockState.executeRows;
+    }),
   };
 
   const pgClient = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -112,6 +118,7 @@ import {
   getJobDetailById,
   isValidUuid,
   listActiveJobs,
+  listSimilarJobs,
 } from "../repositories/jobs";
 import {
   CANONICAL_PORTALS,
@@ -158,6 +165,8 @@ describe("jobs & status repositories", () => {
     mockState.selectProjectionKeys = [];
     mockState.selectRows = [];
     mockState.selectCalls = [];
+    mockState.executeCalls = [];
+    mockState.executeRows = [];
     mockState.limitRequested = 0;
     mockState.pgCalls = 0;
     mockState.pgQueries = [];
@@ -301,7 +310,7 @@ describe("jobs & status repositories", () => {
     }
   });
 
-  it("enforces shareUnlockedAt IS NOT NULL and optional activeCvUserId ownership on cv_profiles join in listActiveJobs", async () => {
+  it("enforces activeCvId and optional activeCvUserId ownership on cv_profiles join in listActiveJobs", async () => {
     const cvId = "44444444-4444-4444-8444-444444444444";
     const userId = "55555555-5555-4555-8555-555555555555";
     await listActiveJobs({ activeCvId: cvId, activeCvUserId: userId, sort: "match_desc" });
@@ -309,9 +318,7 @@ describe("jobs & status repositories", () => {
     const call = mockState.selectCalls[0];
     expect(call?.leftJoins).toHaveLength(2);
     const cvJoinSql = call?.leftJoins[0]?.on ? dialect.sqlToQuery(call.leftJoins[0].on) : null;
-    expect(cvJoinSql?.sql).toContain("share_unlocked_at");
     expect(cvJoinSql?.sql).toContain("user_id");
-    expect(cvJoinSql?.sql.toLowerCase()).toContain("is not null");
     expect(cvJoinSql?.params).toEqual([cvId, userId]);
 
     mockState.selectCalls = [];
@@ -329,6 +336,28 @@ describe("jobs & status repositories", () => {
       sort: "match_desc",
     });
     expect(mockState.selectCalls[0]?.leftJoins).toHaveLength(0);
+  });
+
+  it("applies experienceLevels, hasSalaryOnly, and postedWithinDays filters in listActiveJobs", async () => {
+    mockState.selectRows = [];
+    await listActiveJobs({
+      experienceLevels: ["intern", "fresh_grad"],
+      hasSalaryOnly: true,
+      postedWithinDays: 7,
+    });
+
+    const whereExpr = mockState.selectCalls[0]?.whereExpr;
+    expect(whereExpr).toBeDefined();
+    if (whereExpr) {
+      const compiled = dialect.sqlToQuery(whereExpr);
+      expect(compiled.sql).toContain("experience_level");
+      expect(compiled.sql).toContain("salary_min");
+      expect(compiled.sql).toContain("salary_currency");
+      expect(compiled.sql).toContain("make_interval(days =>");
+      expect(compiled.params).toContain("intern");
+      expect(compiled.params).toContain("fresh_grad");
+      expect(compiled.params).toContain(7);
+    }
   });
 
   it("rejects mismatched cursor sort mode and falls back match_desc to featured_recent without activeCvId", async () => {
@@ -357,7 +386,7 @@ describe("jobs & status repositories", () => {
     expect(mockState.selectCalls).toHaveLength(0);
   });
 
-  it("collapses verified user detail fetch into a single SQL query with share_unlocked_at guard", async () => {
+  it("collapses verified user detail fetch into a single SQL query with user_id ownership guard", async () => {
     const now = new Date("2026-12-03T01:00:00.000Z");
     const jobId = "11111111-1111-4111-8111-111111111111";
     const userId = "22222222-2222-4222-8222-222222222222";
@@ -395,7 +424,7 @@ describe("jobs & status repositories", () => {
     const detail = await getJobDetailById(jobId, {
       userId,
       activeCvId: cvId,
-      isCvShareUnlocked: true,
+      isCvShareUnlocked: false,
     });
 
     expect(mockState.selectCalls).toHaveLength(1);
@@ -403,8 +432,7 @@ describe("jobs & status repositories", () => {
     const cvJoinOn = mockState.selectCalls[0]?.leftJoins[2]?.on;
     if (cvJoinOn) {
       const compiled = dialect.sqlToQuery(cvJoinOn);
-      expect(compiled.sql).toContain("share_unlocked_at");
-      expect(compiled.sql.toLowerCase()).toContain("is not null");
+      expect(compiled.sql).toContain("user_id");
       expect(compiled.params).toEqual([cvId, userId]);
     }
 
@@ -439,15 +467,15 @@ describe("jobs & status repositories", () => {
     );
 
     mockState.selectCalls = [];
-    const lockedDetail = await getJobDetailById(jobId, {
+    const noCvDetail = await getJobDetailById(jobId, {
       userId,
-      activeCvId: cvId,
+      activeCvId: null,
       isCvShareUnlocked: false,
     });
     expect(mockState.selectCalls).toHaveLength(1);
     expect(mockState.selectCalls[0]?.leftJoins).toHaveLength(2);
-    expect(lockedDetail?.userContext?.matchReview).toBeNull();
-    expect(lockedDetail?.userContext?.savedApplication?.id).toBe(
+    expect(noCvDetail?.userContext?.matchReview).toBeNull();
+    expect(noCvDetail?.userContext?.savedApplication?.id).toBe(
       "44444444-4444-4444-8444-444444444444",
     );
   });
@@ -487,6 +515,8 @@ describe("jobs & status repositories", () => {
     expect(facets.clusters["software-it"]).toBe(18);
     expect(facets.workModes.remote).toBe(14);
     expect(facets.topCities).toEqual([{ city: "Jakarta", count: 20 }]);
+    expect(mockState.pgQueries[0]?.sql).toContain("lower(trim(city)) NOT IN ('indonesia'");
+    expect(mockState.pgQueries[0]?.sql).toContain("'remote global'");
   });
 
   it("returns all 6 canonical portals in getPortalStatusSummary with a single scan of public.jobs", async () => {
@@ -731,5 +761,88 @@ describe("jobs & status repositories", () => {
     expect(JSON.stringify(sanitized)).not.toContain("gh-run-98765");
     expect(JSON.stringify(sanitized)).not.toContain("99999999-9999-4999-8999-999999999999");
     expect(JSON.stringify(sanitized)).not.toContain("HTTP 403 Internal Gateway Error");
+  });
+
+  it("encodes scopeTier and companyRank in cursor when diversifyCompanies is enabled", async () => {
+    const t1 = new Date("2026-12-04T09:00:00.000Z");
+    const t2 = new Date("2026-12-04T08:00:00.000Z");
+    mockState.executeRows = [
+      {
+        ...buildSampleJobRow({
+          id: "11111111-1111-4111-8111-111111111111",
+          companyName: "PT Alpha",
+          lastSeenAt: t1,
+        }),
+        scopeTier: 0,
+        companyRank: 1,
+      },
+      {
+        ...buildSampleJobRow({
+          id: "22222222-2222-4222-8222-222222222222",
+          companyName: "PT Beta",
+          lastSeenAt: t2,
+        }),
+        scopeTier: 0,
+        companyRank: 1,
+      },
+    ];
+
+    const page1 = await listActiveJobs({ limit: 1, diversifyCompanies: true });
+    expect(mockState.executeCalls).toHaveLength(1);
+    expect(page1.items).toHaveLength(1);
+    expect(page1.hasNextPage).toBe(true);
+    expect(page1.nextCursor).toBeTruthy();
+
+    if (!page1.nextCursor) {
+      throw new Error("Expected nextCursor on diversified page 1");
+    }
+    const decoded = decodeCursorOrThrow(page1.nextCursor, jobsKeysetCursorSchema);
+    expect(decoded.sort).toBe("featured_recent");
+    if (decoded.sort === "featured_recent") {
+      expect(decoded.scopeTier).toBe(0);
+      expect(decoded.companyRank).toBe(1);
+    }
+
+    const firstExecuteCall = mockState.executeCalls[0];
+    if (!firstExecuteCall) {
+      throw new Error("Expected captured execute SQL call");
+    }
+    const compiledSql = dialect.sqlToQuery(firstExecuteCall);
+    expect(compiledSql.sql).toContain("ROW_NUMBER() OVER");
+    expect(compiledSql.sql).toContain('r."scopeTier"');
+    expect(compiledSql.sql).toContain('r."companyRank"');
+  });
+
+  it("listSimilarJobs prioritizes distinct companies before repeating the same employer", async () => {
+    mockState.selectRows = [
+      buildSampleJobRow({
+        id: "11111111-1111-4111-8111-111111111111",
+        companyName: "PT Alpha",
+      }),
+      buildSampleJobRow({
+        id: "22222222-2222-4222-8222-222222222222",
+        companyName: "pt alpha",
+      }),
+      buildSampleJobRow({
+        id: "33333333-3333-4333-8333-333333333333",
+        companyName: "PT Beta",
+      }),
+      buildSampleJobRow({
+        id: "44444444-4444-4444-8444-444444444444",
+        companyName: "PT Gamma",
+      }),
+    ];
+
+    const similar = await listSimilarJobs({
+      jobId: "99999999-9999-4999-8999-999999999999",
+      categoryCluster: "software-it",
+      limit: 3,
+    });
+
+    expect(similar.map((item) => item.id)).toEqual([
+      "11111111-1111-4111-8111-111111111111",
+      "33333333-3333-4333-8333-333333333333",
+      "44444444-4444-4444-8444-444444444444",
+    ]);
   });
 });

@@ -93,23 +93,9 @@ export async function POST(req: Request, context: RouteContext) {
       return apiError({
         code: "NOT_FOUND",
         status: 404,
-        message: "Unggah CV PDF terlebih dahulu untuk membuka analisis mendalam lowongan ini.",
+        message: "Analisis CV terlebih dahulu untuk membuka saran taktis lowongan ini.",
         requestId,
         timing,
-      });
-    }
-
-    if (!cv.isShareUnlocked) {
-      return apiError({
-        code: "SHARE_LOCKED",
-        status: 403,
-        message:
-          "Bagikan ringkasan skor AI CV Review ke media sosial terlebih dahulu untuk membuka saran mendalam.",
-        requestId,
-        timing,
-        headers: {
-          "Cache-Control": "no-store",
-        },
       });
     }
 

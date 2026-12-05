@@ -2,6 +2,7 @@ import type {
   CatalogSortOption,
   CategoryCluster,
   EmploymentType,
+  ExperienceLevel,
   JobCardDto,
   WorkMode,
 } from "@lamarin/db";
@@ -24,6 +25,16 @@ export const EMPLOYMENT_TYPES = [
   "contract",
   "freelance",
 ] as const satisfies readonly EmploymentType[];
+
+export const EXPERIENCE_LEVELS = [
+  "intern",
+  "fresh_grad",
+  "junior",
+  "mid",
+  "senior",
+] as const satisfies readonly ExperienceLevel[];
+
+export const POSTED_WITHIN_OPTIONS = [7, 30] as const;
 
 export const PORTAL_KEYS = [
   "glints",
@@ -99,6 +110,14 @@ export const EXPERIENCE_LEVEL_LABELS: Readonly<Record<string, string>> = {
   senior: "Senior (5+ thn)",
 };
 
+export const EXPERIENCE_LEVEL_SHORT_LABELS: Readonly<Record<string, string>> = {
+  intern: "Magang",
+  fresh_grad: "Fresh Grad",
+  junior: "Junior 1–2 thn",
+  mid: "Menengah 3–5 thn",
+  senior: "Senior 5+ thn",
+};
+
 export const PORTAL_LABELS: Readonly<Record<string, string>> = {
   glints: "Glints",
   karirhub: "Karirhub",
@@ -123,10 +142,13 @@ export interface CatalogFilterQuery {
   q: string;
   cluster: CategoryCluster | "all";
   employmentTypes: EmploymentType[];
+  experienceLevels: ExperienceLevel[];
   workModes: WorkMode[];
   sourcePortals: string[];
   city: string;
   featuredOnly: boolean;
+  hasSalaryOnly: boolean;
+  postedWithinDays: 7 | 30 | null;
   sort: CatalogSortOption;
   cursor?: string | null;
   limit?: number;
@@ -136,10 +158,13 @@ export const DEFAULT_CATALOG_FILTER_QUERY: CatalogFilterQuery = {
   q: "",
   cluster: "all",
   employmentTypes: [],
+  experienceLevels: [],
   workModes: [],
   sourcePortals: [],
   city: "",
   featuredOnly: false,
+  hasSalaryOnly: false,
+  postedWithinDays: null,
   sort: "featured_recent",
   cursor: null,
   limit: 20,
@@ -149,6 +174,9 @@ export function countActiveCatalogFilters(query: CatalogFilterQuery): number {
   let count = 0;
   if (query.employmentTypes.length > 0) {
     count += query.employmentTypes.length;
+  }
+  if (query.experienceLevels.length > 0) {
+    count += query.experienceLevels.length;
   }
   if (query.workModes.length > 0) {
     count += query.workModes.length;
@@ -160,6 +188,12 @@ export function countActiveCatalogFilters(query: CatalogFilterQuery): number {
     count += 1;
   }
   if (query.featuredOnly) {
+    count += 1;
+  }
+  if (query.hasSalaryOnly) {
+    count += 1;
+  }
+  if (query.postedWithinDays !== null) {
     count += 1;
   }
   return count;
@@ -190,6 +224,10 @@ export function buildCatalogQueryString(
     params.set("type", query.employmentTypes.join(","));
   }
 
+  if (query.experienceLevels && query.experienceLevels.length > 0) {
+    params.set("level", query.experienceLevels.join(","));
+  }
+
   if (query.workModes && query.workModes.length > 0) {
     params.set("mode", query.workModes.join(","));
   }
@@ -207,6 +245,14 @@ export function buildCatalogQueryString(
     params.set("featured", "true");
   }
 
+  if (query.hasSalaryOnly) {
+    params.set("has_salary", "true");
+  }
+
+  if (query.postedWithinDays === 7 || query.postedWithinDays === 30) {
+    params.set("posted_days", String(query.postedWithinDays));
+  }
+
   if (query.sort && query.sort !== "featured_recent") {
     params.set("sort", query.sort);
   }
@@ -222,6 +268,54 @@ export function buildCatalogQueryString(
   return params.toString();
 }
 
+export function formatEmploymentExperienceText(
+  employmentType: EmploymentType,
+  experienceLevel: string,
+  mode: "short" | "full" = "short",
+): string {
+  if (
+    experienceLevel === "intern" &&
+    (employmentType === "internship" || employmentType === "full_time")
+  ) {
+    return mode === "short" ? "Magang / Intern" : "Magang / Mahasiswa";
+  }
+
+  const employmentLabel = EMPLOYMENT_TYPE_LABELS[employmentType] ?? employmentType;
+  const experienceMap = mode === "short" ? EXPERIENCE_LEVEL_SHORT_LABELS : EXPERIENCE_LEVEL_LABELS;
+  const experienceLabel = experienceMap[experienceLevel] ?? experienceLevel;
+  return `${employmentLabel} · ${experienceLabel}`;
+}
+
+export function formatCatalogSalaryDisplay(job: {
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string;
+  sourcePortal?: string | null;
+}): { text: string; hasExplicitSalary: boolean } {
+  const upperCurrency = (job.salaryCurrency || "IDR").toUpperCase();
+  const portalLower = (job.sourcePortal ?? "").toLowerCase();
+  const isUntrustedKalibrrPhp = portalLower === "kalibrr" && upperCurrency === "PHP";
+  const isImplausibleIdr =
+    upperCurrency === "IDR" &&
+    (job.salaryMin === null || job.salaryMin < 100_000) &&
+    (job.salaryMax === null || job.salaryMax < 100_000);
+  if (
+    isUntrustedKalibrrPhp ||
+    isImplausibleIdr ||
+    (job.salaryMin === null && job.salaryMax === null)
+  ) {
+    return {
+      text: "Gaji tidak ditampilkan",
+      hasExplicitSalary: false,
+    };
+  }
+
+  return {
+    text: formatSalaryRangeText(job.salaryMin, job.salaryMax, job.salaryCurrency),
+    hasExplicitSalary: true,
+  };
+}
+
 export function formatSalaryRangeText(
   salaryMin: number | null,
   salaryMax: number | null,
@@ -229,7 +323,7 @@ export function formatSalaryRangeText(
 ): string {
   const upperCurrency = (currency || "IDR").toUpperCase();
   if (salaryMin === null && salaryMax === null) {
-    return "Gaji kompetitif";
+    return "Gaji tidak ditampilkan";
   }
 
   const formatAmount = (amount: number): string => {
@@ -307,4 +401,427 @@ export function formatRelativeAgeId(
 
 export function getPortalDisplayLabel(sourcePortal: string): string {
   return PORTAL_LABELS[sourcePortal.toLowerCase()] ?? sourcePortal;
+}
+
+export function sanitizeSummaryShortDisplay(
+  summaryShort: string | null | undefined,
+  fallback: string,
+): string {
+  const trimmed = summaryShort?.trim() ?? "";
+  if (!trimmed) {
+    return fallback;
+  }
+
+  let cleaned = trimmed;
+  const lastOpenParen = cleaned.lastIndexOf("(");
+  const lastCloseParen = cleaned.lastIndexOf(")");
+  if (lastOpenParen > lastCloseParen) {
+    const beforeParen = cleaned.slice(0, lastOpenParen).replace(/[,.;:\s-]+$/, "");
+    if (beforeParen.length >= 24) {
+      cleaned = `${beforeParen}...`;
+    }
+  }
+
+  return cleaned;
+}
+
+const LEGACY_GLINTS_NOISE_TAGS: Record<string, true> = {
+  "perusahaan premium": true,
+  "lamar cepat": true,
+  "aktif direkrut": true,
+  baru: true,
+  populer: true,
+  simpan: true,
+  "gaji tidak ditampilkan": true,
+  "butuh cepat": true,
+  "lowongan unggulan": true,
+};
+
+const LEGACY_GLINTS_EMPLOYMENT_REGEX =
+  /^(?:penuh waktu|paruh waktu|kontrak|magang|internship|freelance|harian|full[- ]?time|part[- ]?time|contract)$/i;
+const LEGACY_GLINTS_WORKMODE_REGEX = /^(?:remote|hybrid|hibrida|di kantor|on[- ]?site|wfo|wfh)$/i;
+const LEGACY_GLINTS_EXP_REGEX =
+  /^(?:kurang dari \d+ tahun|<\s*1 tahun|\d+\s*[-–]\s*\d+ tahun|\d+\+? tahun|fresh\s*grad(?:uate)?|tanpa pengalaman)$/i;
+const LEGACY_GLINTS_EDU_REGEX =
+  /^(?:minimal .+|min\.?\s+(?:sma|smk|d1|d2|d3|d4|s1|s2|diploma|sarjana).*|sma\/smk|diploma|sarjana)$/i;
+
+export function formatJobDescriptionDisplay(descriptionRaw: string): string {
+  const normalized = descriptionRaw.replace(/\r\n/g, "\n").trim();
+  if (!normalized) {
+    return "";
+  }
+
+  const hasLegacyTags = normalized.includes("Keahlian dan kategori:");
+  const hasLegacyCardBlob = normalized.includes("Ringkasan kartu:");
+  if (!hasLegacyTags && !hasLegacyCardBlob) {
+    return normalized;
+  }
+
+  const withoutCardBlob = hasLegacyCardBlob
+    ? normalized.slice(0, normalized.indexOf("Ringkasan kartu:")).trim()
+    : normalized;
+
+  if (!hasLegacyTags) {
+    return withoutCardBlob;
+  }
+
+  const tagMarkerIdx = withoutCardBlob.indexOf("Keahlian dan kategori:");
+  const intro = withoutCardBlob.slice(0, tagMarkerIdx).trim();
+  const rawTagSection = withoutCardBlob
+    .slice(tagMarkerIdx + "Keahlian dan kategori:".length)
+    .replace(/\.+$/, "")
+    .trim();
+
+  const seen = new Set<string>();
+  const employment: string[] = [];
+  const workMode: string[] = [];
+  const experience: string[] = [];
+  const education: string[] = [];
+  const skills: string[] = [];
+
+  for (const part of rawTagSection.split(",")) {
+    const clean = part.replace(/\s+/g, " ").trim();
+    if (!clean) {
+      continue;
+    }
+    const lower = clean.toLowerCase();
+    if (
+      seen.has(lower) ||
+      Object.hasOwn(LEGACY_GLINTS_NOISE_TAGS, lower) ||
+      lower.startsWith("diperbarui") ||
+      /^\+\d+$/.test(lower)
+    ) {
+      continue;
+    }
+    seen.add(lower);
+
+    if (LEGACY_GLINTS_EMPLOYMENT_REGEX.test(lower)) {
+      employment.push(clean);
+    } else if (LEGACY_GLINTS_WORKMODE_REGEX.test(lower)) {
+      workMode.push(clean);
+    } else if (LEGACY_GLINTS_EXP_REGEX.test(lower)) {
+      experience.push(clean);
+    } else if (LEGACY_GLINTS_EDU_REGEX.test(lower)) {
+      education.push(clean);
+    } else {
+      skills.push(clean);
+    }
+  }
+
+  const lines: string[] = [];
+  if (intro) {
+    lines.push(intro);
+  }
+  if (employment.length > 0) {
+    lines.push(`- Tipe Pekerjaan: ${employment.join(", ")}`);
+  }
+  if (workMode.length > 0) {
+    lines.push(`- Sistem Kerja: ${workMode.join(", ")}`);
+  }
+  if (experience.length > 0) {
+    lines.push(`- Pengalaman: ${experience.join(", ")}`);
+  }
+  if (education.length > 0) {
+    lines.push(`- Pendidikan Minimal: ${education.join(", ")}`);
+  }
+  if (skills.length > 0) {
+    lines.push(`- Keahlian & Kategori: ${skills.join(", ")}`);
+  }
+  lines.push("Informasi rincian tugas dan kualifikasi lengkap tersedia di halaman portal resmi.");
+
+  return lines.join("\n");
+}
+
+export type JobDescriptionBlock =
+  | { id: string; type: "paragraph"; text: string }
+  | { id: string; type: "list"; items: Array<{ id: string; text: string }> };
+
+const BULLET_LINE_PATTERN = /^(?:[-*•▪◦]|\d+[.)])\s+/;
+
+export function parsePlainTextDescription(raw: string): JobDescriptionBlock[] {
+  const normalized = raw.replace(/\r\n/g, "\n").trim();
+  if (normalized.length === 0) {
+    return [];
+  }
+
+  const lines = normalized.split("\n");
+  const blocks: JobDescriptionBlock[] = [];
+  let paragraphLines: string[] = [];
+  let listItems: Array<{ id: string; text: string }> = [];
+  let blockSeq = 0;
+
+  function flushParagraph() {
+    if (paragraphLines.length > 0) {
+      blockSeq += 1;
+      blocks.push({ id: `p-${blockSeq}`, type: "paragraph", text: paragraphLines.join(" ") });
+      paragraphLines = [];
+    }
+  }
+
+  function flushList() {
+    if (listItems.length > 0) {
+      blockSeq += 1;
+      blocks.push({ id: `list-${blockSeq}`, type: "list", items: listItems });
+      listItems = [];
+    }
+  }
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line.length === 0) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    if (BULLET_LINE_PATTERN.test(line)) {
+      flushParagraph();
+      const cleaned = line.replace(BULLET_LINE_PATTERN, "").trim();
+      if (cleaned.length > 0) {
+        listItems.push({ id: `li-${blockSeq + 1}-${listItems.length + 1}`, text: cleaned });
+      }
+      continue;
+    }
+
+    flushList();
+    paragraphLines.push(line);
+  }
+
+  flushParagraph();
+  flushList();
+  return blocks;
+}
+
+const GENERIC_SUMMARY_HEADING_REGEX =
+  /^(?:job\s+summary|role\s+summary|job\s+description|deskripsi\s+pekerjaan|ringkasan\s+(?:pekerjaan|peran)|about\s+(?:the\s+)?role)\s*:?$/i;
+
+export function dedupeDescriptionBlocksWithSummary(
+  blocks: readonly JobDescriptionBlock[],
+  summaryDisplay: string,
+): JobDescriptionBlock[] {
+  const firstBlock = blocks[0];
+  if (!firstBlock) {
+    return [];
+  }
+
+  const summaryNorm = summaryDisplay.replace(/\s+/g, " ").trim().toLowerCase();
+  if (summaryNorm.length < 20) {
+    return [...blocks];
+  }
+
+  const summaryPrefix = summaryNorm.endsWith("...") ? summaryNorm.slice(0, -3).trim() : null;
+  const matchesSummary = (candidate: string): boolean => {
+    const norm = candidate.replace(/\s+/g, " ").trim().toLowerCase();
+    if (norm.length < 20) {
+      return false;
+    }
+    if (norm === summaryNorm || summaryNorm.includes(norm)) {
+      return true;
+    }
+    if (summaryPrefix && summaryPrefix.length >= 20) {
+      return norm.startsWith(summaryPrefix) || summaryPrefix.startsWith(norm);
+    }
+    return false;
+  };
+
+  let remaining = [...blocks];
+
+  if (
+    remaining.length > 2 &&
+    remaining[0]?.type === "paragraph" &&
+    GENERIC_SUMMARY_HEADING_REGEX.test(remaining[0].text.trim())
+  ) {
+    const second = remaining[1];
+    const secondMatches =
+      (second?.type === "paragraph" && matchesSummary(second.text)) ||
+      (second?.type === "list" &&
+        second.items[0] !== undefined &&
+        matchesSummary(second.items[0].text));
+    if (secondMatches) {
+      remaining = remaining.slice(1);
+    }
+  }
+
+  while (remaining.length > 0) {
+    const head = remaining[0];
+    if (!head) {
+      break;
+    }
+
+    if (head.type === "paragraph") {
+      if (remaining.length > 1 && matchesSummary(head.text)) {
+        remaining = remaining.slice(1);
+        continue;
+      }
+      break;
+    }
+
+    let stripCount = 0;
+    for (const item of head.items) {
+      if (matchesSummary(item.text)) {
+        stripCount += 1;
+      } else {
+        break;
+      }
+    }
+
+    if (stripCount === 0) {
+      break;
+    }
+
+    if (stripCount < head.items.length) {
+      remaining = [{ ...head, items: head.items.slice(stripCount) }, ...remaining.slice(1)];
+      break;
+    }
+
+    if (remaining.length > 1) {
+      remaining = remaining.slice(1);
+      continue;
+    }
+
+    break;
+  }
+
+  return remaining;
+}
+
+const LOW_PRIORITY_HOME_TITLE_REGEX =
+  /\b(?:cleaning\s+service|office\s+boy|office\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\s+guard|housekeeping|maid|field\s+collection|field\s+collector|desk\s+collection|tele\s*collection|penagihan\s+lapangan|debt\s+collector|tukang|kuli|juru\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|room\s+boy|helper\s+gudang|barback|bartender|cook|chef|kasir|cashier|kepala\s+shift|call\s+center|community\s+officer|gold\s+officer|customer\s+service|greeter|crew\s+outlet|bcrew|fitness\s+consultant|sales\s+motoris|canvasser|sales\s+generalis|sales\s+mikro|sales\s+fmcg|sales\s+mala|sales\s+pla|sales\s+area|sales\s+supervisor|credit\s+marketing\s+officer|field\s+sales|direct\s+sales|telesales|telemarketing|bar\s+captain|spg|spb|promotor|tentor|guru\s+(?:bimbel|les|bahasa|mandarin|english|inggris|matematika)|chief\s+financial\s+officer|chief\s+executive\s+officer|chief\s+operating\s+officer|cfo|ceo|coo)\b/i;
+
+function computeHomeCardRichnessScore<
+  T extends {
+    sourcePortal: string;
+    requiredSkills?: readonly string[];
+    salaryMin?: number | null;
+    salaryMax?: number | null;
+    salaryCurrency?: string;
+    isFeatured?: boolean;
+    experienceLevel?: string;
+  },
+>(job: T): number {
+  let score = 0;
+  if (job.requiredSkills && job.requiredSkills.length > 0) {
+    score += Math.min(3, job.requiredSkills.length);
+  }
+  const hasValidSalary =
+    (job.salaryMin !== null && job.salaryMin !== undefined) ||
+    (job.salaryMax !== null && job.salaryMax !== undefined);
+  const isUntrustedKalibrrPhp =
+    job.sourcePortal.toLowerCase() === "kalibrr" &&
+    (job.salaryCurrency ?? "IDR").toUpperCase() === "PHP";
+  if (hasValidSalary && !isUntrustedKalibrrPhp) {
+    score += 2;
+  }
+  if (job.isFeatured) {
+    score += 1;
+  }
+  if (job.experienceLevel === "intern" || job.experienceLevel === "fresh_grad") {
+    score += 2;
+  } else if (job.experienceLevel === "junior") {
+    score += 1;
+  } else if (job.experienceLevel === "senior") {
+    score -= 2;
+  }
+  return score;
+}
+
+export function selectDiverseHomeJobs<
+  T extends {
+    id: string;
+    title: string;
+    companyName: string;
+    sourcePortal: string;
+    categoryCluster: string;
+    requiredSkills?: readonly string[];
+    salaryMin?: number | null;
+    salaryMax?: number | null;
+    salaryCurrency?: string;
+    isFeatured?: boolean;
+    experienceLevel?: string;
+  },
+>(jobs: readonly T[], limit = 6): T[] {
+  if (jobs.length <= limit) {
+    return [...jobs];
+  }
+
+  const preferredPool = jobs.filter((job) => !LOW_PRIORITY_HOME_TITLE_REGEX.test(job.title));
+  const entryPreferredPool = preferredPool.filter((job) => job.experienceLevel !== "senior");
+  const candidates =
+    entryPreferredPool.length >= limit
+      ? entryPreferredPool
+      : preferredPool.length >= limit
+        ? preferredPool
+        : [...jobs];
+
+  const selected: T[] = [];
+  const usedIds = new Set<string>();
+  const usedCompanies = new Set<string>();
+  const portalGroups = new Map<string, T[]>();
+
+  for (const job of candidates) {
+    const portalKey = job.sourcePortal.toLowerCase();
+    const list = portalGroups.get(portalKey) ?? [];
+    list.push(job);
+    portalGroups.set(portalKey, list);
+  }
+
+  for (const [portalKey, list] of portalGroups.entries()) {
+    portalGroups.set(
+      portalKey,
+      [...list].sort((a, b) => computeHomeCardRichnessScore(b) - computeHomeCardRichnessScore(a)),
+    );
+  }
+
+  const portalKeys = Array.from(portalGroups.keys()).sort((a, b) => {
+    const topA = portalGroups.get(a)?.[0];
+    const topB = portalGroups.get(b)?.[0];
+    return (
+      (topB ? computeHomeCardRichnessScore(topB) : -99) -
+      (topA ? computeHomeCardRichnessScore(topA) : -99)
+    );
+  });
+  const usedClusters = new Set<string>();
+
+  let madeProgress = true;
+  while (selected.length < limit && madeProgress) {
+    madeProgress = false;
+    for (const portalKey of portalKeys) {
+      if (selected.length >= limit) {
+        break;
+      }
+      const group = portalGroups.get(portalKey) ?? [];
+      const pick =
+        group.find(
+          (job) =>
+            !usedIds.has(job.id) &&
+            !usedCompanies.has(job.companyName.trim().toLowerCase()) &&
+            !usedClusters.has(job.categoryCluster),
+        ) ??
+        group.find(
+          (job) => !usedIds.has(job.id) && !usedCompanies.has(job.companyName.trim().toLowerCase()),
+        );
+
+      if (pick) {
+        selected.push(pick);
+        usedIds.add(pick.id);
+        usedCompanies.add(pick.companyName.trim().toLowerCase());
+        usedClusters.add(pick.categoryCluster);
+        madeProgress = true;
+      }
+    }
+  }
+
+  if (selected.length < limit) {
+    for (const job of jobs) {
+      if (selected.length >= limit) {
+        break;
+      }
+      if (!usedIds.has(job.id)) {
+        selected.push(job);
+        usedIds.add(job.id);
+      }
+    }
+  }
+
+  return selected;
 }

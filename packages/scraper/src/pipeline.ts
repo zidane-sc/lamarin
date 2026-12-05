@@ -14,7 +14,7 @@ import {
 } from "@lamarin/db";
 import { ADAPTERS } from "./adapters/index";
 import { trimChar, trimTrailingChar } from "./adapters/shared";
-import { normalizeJob } from "./normalizer/index";
+import { isOutOfScopeJobListing, normalizeJob } from "./normalizer/index";
 import { isPrivateOrReservedIp, redactScraperErrorMessage } from "./polite-http";
 import {
   type DnsLookupFn,
@@ -1009,7 +1009,33 @@ export async function runScraperPipeline(
         jobsFound = fetchResult.jobs.length;
 
         const normalized: NormalizedJobRecord[] = [];
+        const companyCountsInBatch = new Map<string, number>();
+        const MAX_PER_COMPANY_IN_BATCH = 4;
+
         for (const rawJob of fetchResult.jobs) {
+          if (isOutOfScopeJobListing(rawJob)) {
+            deduplicatedCount += 1;
+            logs.push(
+              createLogEntry(
+                "info",
+                `Skipped out-of-scope listing ${rawJob.externalId}: ${rawJob.title}`,
+                { portal, externalId: rawJob.externalId },
+                now,
+              ),
+            );
+            continue;
+          }
+
+          const companyKey = (rawJob.companyName ?? "").trim().toLowerCase();
+          if (companyKey.length > 0) {
+            const seenCount = companyCountsInBatch.get(companyKey) ?? 0;
+            if (seenCount >= MAX_PER_COMPANY_IN_BATCH) {
+              deduplicatedCount += 1;
+              continue;
+            }
+            companyCountsInBatch.set(companyKey, seenCount + 1);
+          }
+
           try {
             normalized.push(normalizeJob(rawJob));
           } catch (normErr) {
@@ -1026,7 +1052,7 @@ export async function runScraperPipeline(
           }
         }
 
-        if (fetchResult.jobs.length > 0 && normalized.length === 0) {
+        if (fetchResult.jobs.length > 0 && normalized.length === 0 && deduplicatedCount === 0) {
           status = "failed";
           errorSummary =
             errorSummary ?? `All ${fetchResult.jobs.length} fetched items failed normalization`;

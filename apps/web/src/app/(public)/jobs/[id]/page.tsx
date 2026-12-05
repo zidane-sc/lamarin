@@ -1,11 +1,18 @@
-import { getJobDetailById, isValidUuid } from "@lamarin/db";
+import {
+  getJobDetailById,
+  getSavedApplicationsByJobIds,
+  isValidUuid,
+  listSimilarJobs,
+} from "@lamarin/db";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Bookmark,
   Briefcase,
   ExternalLink,
   MapPin,
+  ShieldAlert,
   Wallet,
 } from "lucide-react";
 import type { Metadata } from "next";
@@ -13,17 +20,25 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache, Suspense } from "react";
 import { JobCopilotSidebarSkeleton } from "@/components/catalog/CatalogSkeletons";
+import { CopyJobLinkButton } from "@/components/catalog/CopyJobLinkButton";
+import type { SavedBookmarkRef } from "@/components/catalog/JobBookmarkButton";
 import { JobCopilotSidebar } from "@/components/catalog/JobCopilotSidebar";
+import { MonogramJobCard } from "@/components/catalog/MonogramJobCard";
 import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Monogram } from "@/components/ui/Monogram";
+import { getAuthSessionContext } from "@/lib/auth";
 import {
   CLUSTER_META,
+  dedupeDescriptionBlocksWithSummary,
   EMPLOYMENT_TYPE_LABELS,
-  EXPERIENCE_LEVEL_LABELS,
+  formatCatalogSalaryDisplay,
+  formatEmploymentExperienceText,
+  formatJobDescriptionDisplay,
   formatRelativeAgeId,
-  formatSalaryRangeText,
   getPortalDisplayLabel,
+  parsePlainTextDescription,
+  sanitizeSummaryShortDisplay,
   WORK_MODE_LABELS,
 } from "@/lib/catalog/format";
 import { safeExternalUrl } from "@/lib/security/url";
@@ -31,66 +46,6 @@ import { safeExternalUrl } from "@/lib/security/url";
 export const dynamic = "force-dynamic";
 
 const getPublicJobDetail = cache((jobId: string) => getJobDetailById(jobId, null));
-
-type DescriptionBlock =
-  | { id: string; type: "paragraph"; text: string }
-  | { id: string; type: "list"; items: Array<{ id: string; text: string }> };
-
-const BULLET_LINE_PATTERN = /^(?:[-*•▪◦]|\d+[.)])\s+/;
-
-function parsePlainTextDescription(raw: string): DescriptionBlock[] {
-  const normalized = raw.replace(/\r\n/g, "\n").trim();
-  if (normalized.length === 0) {
-    return [];
-  }
-
-  const lines = normalized.split("\n");
-  const blocks: DescriptionBlock[] = [];
-  let paragraphLines: string[] = [];
-  let listItems: Array<{ id: string; text: string }> = [];
-  let blockSeq = 0;
-
-  function flushParagraph() {
-    if (paragraphLines.length > 0) {
-      blockSeq += 1;
-      blocks.push({ id: `p-${blockSeq}`, type: "paragraph", text: paragraphLines.join(" ") });
-      paragraphLines = [];
-    }
-  }
-
-  function flushList() {
-    if (listItems.length > 0) {
-      blockSeq += 1;
-      blocks.push({ id: `list-${blockSeq}`, type: "list", items: listItems });
-      listItems = [];
-    }
-  }
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (line.length === 0) {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-
-    if (BULLET_LINE_PATTERN.test(line)) {
-      flushParagraph();
-      const cleaned = line.replace(BULLET_LINE_PATTERN, "").trim();
-      if (cleaned.length > 0) {
-        listItems.push({ id: `li-${blockSeq + 1}-${listItems.length + 1}`, text: cleaned });
-      }
-      continue;
-    }
-
-    flushList();
-    paragraphLines.push(line);
-  }
-
-  flushParagraph();
-  flushList();
-  return blocks;
-}
 
 export interface JobDetailPageProps {
   params: Promise<{ id: string }>;
@@ -108,11 +63,10 @@ export async function generateMetadata({ params }: JobDetailPageProps): Promise<
   }
 
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
+  const metaFallback = `Lowongan ${job.title} di ${job.companyName} dari ${portalLabel}. Cek ringkasan peran, kualifikasi, dan kecocokan CV di LamarIn.`;
   return {
     title: `${job.title} — ${job.companyName} | LamarIn`,
-    description:
-      job.summaryShort?.trim() ||
-      `Lowongan ${job.title} di ${job.companyName} dari ${portalLabel}. Cek ringkasan peran, kualifikasi, dan kecocokan CV di LamarIn.`,
+    description: sanitizeSummaryShortDisplay(job.summaryShort, metaFallback),
   };
 }
 
@@ -127,22 +81,55 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
     notFound();
   }
 
+  const [session, similarJobs] = await Promise.all([
+    getAuthSessionContext().catch(() => null),
+    listSimilarJobs({
+      jobId: job.id,
+      categoryCluster: job.categoryCluster,
+      companyName: job.companyName,
+      limit: 4,
+    }).catch(() => []),
+  ]);
+
+  const emptySimilarSavedMap: Record<string, SavedBookmarkRef> = {};
+  const similarSavedMap: Record<string, SavedBookmarkRef> =
+    session?.isVerified && similarJobs.length > 0
+      ? await getSavedApplicationsByJobIds(
+          session.userId,
+          similarJobs.map((item) => item.id),
+        ).catch(() => emptySimilarSavedMap)
+      : emptySimilarSavedMap;
+
   const nowMs = Date.now();
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
   const clusterMeta = CLUSTER_META[job.categoryCluster];
   const workModeLabel = WORK_MODE_LABELS[job.workMode] ?? job.workMode;
   const employmentLabel = EMPLOYMENT_TYPE_LABELS[job.employmentType] ?? job.employmentType;
-  const experienceLabel = EXPERIENCE_LEVEL_LABELS[job.experienceLevel] ?? job.experienceLevel;
-  const salaryText = formatSalaryRangeText(job.salaryMin, job.salaryMax, job.salaryCurrency);
+  const employmentExperienceText = formatEmploymentExperienceText(
+    job.employmentType,
+    job.experienceLevel,
+    "full",
+  );
+  const { text: salaryText, hasExplicitSalary } = formatCatalogSalaryDisplay(job);
   const updatedAge = formatRelativeAgeId(job.lastSeenAt, nowMs);
   const postedAge = job.postedAt ? formatRelativeAgeId(job.postedAt, nowMs) : null;
   const locationDisplay = job.city?.trim() || job.locationRaw?.trim() || "Indonesia";
   const safeApplyUrl = safeExternalUrl(job.sourceUrl);
-  const descriptionBlocks = parsePlainTextDescription(job.descriptionRaw);
+  const summaryDisplay = sanitizeSummaryShortDisplay(
+    job.summaryShort,
+    `Posisi ${job.title} di ${job.companyName} dengan sistem kerja ${workModeLabel.toLowerCase()} (${employmentLabel}) pada bidang ${clusterMeta?.label ?? job.categoryCluster}. Tautan lamaran resmi mengarah langsung ke ${portalLabel}.`,
+  );
+  const rawDescriptionBlocks = parsePlainTextDescription(
+    formatJobDescriptionDisplay(job.descriptionRaw),
+  );
+  const descriptionBlocks = dedupeDescriptionBlocksWithSummary(
+    rawDescriptionBlocks,
+    summaryDisplay,
+  );
 
   return (
     <div className="bg-[#F5F7FA]">
-      <section className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:px-[52px]">
+      <section className="mx-auto max-w-[1200px] px-4 pt-7 pb-24 sm:px-6 lg:px-[52px] lg:pb-10">
         {/* Top Breadcrumb & Portal Metadata */}
         <div className="flex flex-col justify-between gap-2 pb-5 sm:flex-row sm:items-center">
           <Link
@@ -216,7 +203,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                   <span>Tipe &amp; Level</span>
                 </div>
                 <p className="mt-1.5 text-sm font-bold text-[#111827]">
-                  {employmentLabel} · {experienceLabel}
+                  {employmentExperienceText}
                 </p>
               </div>
 
@@ -225,7 +212,15 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                   <Wallet className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
                   <span>Estimasi Gaji</span>
                 </div>
-                <p className="mt-1.5 text-sm font-bold text-[#0F766E]">{salaryText}</p>
+                <p
+                  className={
+                    hasExplicitSalary
+                      ? "mt-1.5 text-sm font-bold text-[#0F766E]"
+                      : "mt-1.5 text-sm font-semibold text-[#5B6779]"
+                  }
+                >
+                  {salaryText}
+                </p>
               </div>
             </div>
 
@@ -251,26 +246,13 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                 </span>
               )}
 
-              <a
-                href="#copilot-actions"
-                className={buttonVariants({
-                  variant: "secondary",
-                  size: "lg",
-                  className: "min-h-[44px] w-full sm:w-auto",
-                })}
-              >
-                <Bookmark className="h-4 w-4" aria-hidden="true" />
-                <span>Simpan &amp; Copilot Lamaran</span>
-              </a>
+              <CopyJobLinkButton jobTitle={job.title} companyName={job.companyName} />
             </div>
 
             {/* Role Summary */}
             <section className="mt-8 border-t border-[#E5E7EB] pt-6">
               <h2 className="text-base font-bold text-[#111827]">Ringkasan Peran</h2>
-              <p className="mt-2.5 text-sm leading-relaxed text-[#334155]">
-                {job.summaryShort?.trim() ||
-                  `Posisi ${job.title} di ${job.companyName} dengan sistem kerja ${workModeLabel.toLowerCase()} (${employmentLabel}) pada bidang ${clusterMeta?.label ?? job.categoryCluster}. Tautan lamaran resmi mengarah langsung ke ${portalLabel}.`}
-              </p>
+              <p className="mt-2.5 text-sm leading-relaxed text-[#334155]">{summaryDisplay}</p>
             </section>
 
             {/* Skills */}
@@ -338,6 +320,21 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                 </p>
               )}
             </section>
+
+            {/* Anti-Scam Safety Notice */}
+            <aside
+              aria-label="Peringatan keamanan pelamar"
+              className="mt-8 flex items-start gap-3 rounded-[12px] border border-[#FDE68A] bg-[#FFFBEB] p-4 text-xs leading-relaxed text-[#92400E]"
+            >
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" aria-hidden="true" />
+              <div>
+                <p className="font-bold text-[#92400E]">Waspada Penipuan Rekrutmen</p>
+                <p className="mt-0.5">
+                  LamarIn dan perusahaan resmi tidak pernah memungut biaya pendaftaran, akomodasi,
+                  transportasi, atau transfer uang selama proses seleksi kerja.
+                </p>
+              </div>
+            </aside>
           </article>
 
           {/* Right Streaming Copilot Sidebar */}
@@ -347,7 +344,86 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
             </Suspense>
           </aside>
         </div>
+
+        {/* Similar Jobs Section */}
+        {similarJobs.length > 0 ? (
+          <section className="mt-10 border-t border-[#E5E7EB] pt-8">
+            <div className="mb-5 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+              <div>
+                <h2 className="text-xl font-bold tracking-tight text-[#111827]">
+                  Loker Serupa di {clusterMeta?.label ?? job.categoryCluster}
+                </h2>
+                <p className="mt-0.5 text-sm text-[#5B6779]">
+                  Peluang aktif lain dalam bidang yang sama untuk membandingkan kualifikasi.
+                </p>
+              </div>
+              <Link
+                href={`/jobs?cluster=${job.categoryCluster}`}
+                className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-[#0F766E] hover:text-[#115E59] sm:min-h-[36px]"
+              >
+                <span>Lihat Semua Loker {clusterMeta?.label ?? "Terkait"}</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {similarJobs.map((simJob) => (
+                <MonogramJobCard
+                  key={simJob.id}
+                  job={simJob}
+                  nowMs={nowMs}
+                  savedApplication={similarSavedMap[simJob.id] ?? null}
+                  canBookmark={Boolean(session?.isVerified)}
+                  bookmarkLoginHref={!session ? `/login?next=/jobs/${simJob.id}` : "/verify-email"}
+                />
+              ))}
+            </div>
+          </section>
+        ) : null}
       </section>
+
+      {/* Mobile Sticky Bottom Apply & Copilot Bar */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E5E7EB] bg-white/95 px-4 py-2.5 backdrop-blur-xs lg:hidden">
+        <div className="mx-auto flex max-w-[640px] items-center gap-2.5">
+          <a
+            href="#copilot-actions"
+            className={buttonVariants({
+              variant: "secondary",
+              size: "md",
+              className: "min-h-[44px] shrink-0",
+            })}
+          >
+            <Bookmark className="h-4 w-4" aria-hidden="true" />
+            <span>Simpan &amp; AI</span>
+          </a>
+          {safeApplyUrl ? (
+            <a
+              href={safeApplyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonVariants({
+                variant: "primary",
+                size: "md",
+                className: "min-h-[44px] flex-1",
+              })}
+            >
+              <span>Lamar di {portalLabel}</span>
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            </a>
+          ) : (
+            <Link
+              href="/jobs"
+              className={buttonVariants({
+                variant: "primary",
+                size: "md",
+                className: "min-h-[44px] flex-1",
+              })}
+            >
+              <span>Lihat Loker Serupa</span>
+            </Link>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

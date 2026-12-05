@@ -228,9 +228,17 @@ export const kalibrrAdapter: JobScraperAdapter = {
         const descriptionRaw = firstNonEmpty(item.description) ?? `${title} at ${companyName}.`;
         const qualificationsText = firstNonEmpty(item.qualifications);
 
-        const salaryMin = firstFiniteNumber(item.base_salary, item.salary_min);
-        const salaryMax = firstFiniteNumber(item.maximum_salary, item.salary_max);
-        const salaryCurrency = firstNonEmpty(item.salary_currency) ?? "IDR";
+        const extractedLocation = extractKalibrrLocation(item);
+        const locationRaw = extractedLocation ?? "Indonesia";
+        const rawSalaryMin = firstFiniteNumber(item.base_salary, item.salary_min);
+        const rawSalaryMax = firstFiniteNumber(item.maximum_salary, item.salary_max);
+        const rawCurrency = (firstNonEmpty(item.salary_currency) ?? "IDR").toUpperCase();
+        const isIndonesiaLocation =
+          extractedLocation !== null && /\bindonesia\b/i.test(extractedLocation);
+        const hasUntrustedPhpSalary = rawCurrency === "PHP" && isIndonesiaLocation;
+        const salaryMin = hasUntrustedPhpSalary ? null : rawSalaryMin;
+        const salaryMax = hasUntrustedPhpSalary ? null : rawSalaryMax;
+        const salaryCurrency = hasUntrustedPhpSalary ? "IDR" : rawCurrency;
 
         const rawSkills = normalizeSkillEntries(item.skills);
         const functionHint = firstNonEmpty(item.function, item.job_function, item.category);
@@ -242,7 +250,7 @@ export const kalibrrAdapter: JobScraperAdapter = {
           title,
           companyName,
           companyLogoUrl,
-          locationRaw: extractKalibrrLocation(item) ?? "Indonesia",
+          locationRaw,
           descriptionRaw,
           qualificationsText,
           rawSkills,

@@ -154,20 +154,6 @@ export async function GET(req: Request) {
       );
     }
 
-    if (!cv.isShareUnlocked) {
-      return apiError({
-        code: "SHARE_LOCKED",
-        status: 403,
-        message:
-          "Bagikan ringkasan skor AI CV Review ke media sosial terlebih dahulu untuk membuka 30 rekomendasi lowongan paling cocok.",
-        requestId,
-        timing,
-        headers: {
-          "Cache-Control": "no-store",
-        },
-      });
-    }
-
     const hasNarrowingFilter = Boolean(cluster || workMode || employmentType || city);
 
     let items = await timing.measure("db.matches.list", () =>

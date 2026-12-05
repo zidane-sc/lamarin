@@ -1,10 +1,13 @@
 import { ArrowRight, Briefcase, CheckCircle2, FileSearch, Sparkles } from "lucide-react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import { CatalogSectionServer } from "@/components/catalog/CatalogSectionServer";
 import { CatalogSectionSkeleton } from "@/components/catalog/CatalogSkeletons";
+import { HomeFeaturedCatalogSection } from "@/components/catalog/HomeFeaturedCatalogSection";
+import { HomeHeroSearch } from "@/components/catalog/HomeHeroSearch";
 import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
+import { searchParamsRecordToUrlParams } from "@/lib/catalog/query";
 
 export const dynamic = "force-dynamic";
 
@@ -38,23 +41,23 @@ const SCORE_BREAKDOWN = [
 const HOW_IT_WORKS_STEPS = [
   {
     step: "01",
-    title: "PDF → Teks Mentah",
+    title: "Unggah PDF, Tempel Teks, atau Pilih Contoh",
     description:
-      "Unggah berkas CV PDF kamu. Sistem mengekstrak teks bersih secara cepat di server tanpa menyimpan dokumen berlebih.",
+      "Mulai dalam 15 detik dari HP maupun laptop—mendukung unggah PDF, tempel teks CV, atau coba langsung dengan contoh CV mahasiswa.",
     icon: FileSearch,
   },
   {
     step: "02",
-    title: "Ekstraksi Profil Opsional",
+    title: "Ekstraksi Profil Terstruktur",
     description:
-      "Pendidikan, pengalaman magang, proyek, dan daftar skill dirangkum rapi agar mudah kamu cek atau sunting sebelum melamar.",
+      "Pendidikan, pengalaman magang, proyek, dan daftar skill dirangkum rapi agar mudah kamu tinjau atau sunting sebelum melamar.",
     icon: Briefcase,
   },
   {
     step: "03",
-    title: "Skor & Review AI",
+    title: "Skor Kesiapan & Loker Cocok",
     description:
-      "Skor total 4 bagian CV beserta poin perbaikan dan rekomendasi loker yang relevan.",
+      "Skor total 4 bagian CV lengkap dengan saran perbaikan kalimat dan rekomendasi lowongan paling relevan.",
     icon: CheckCircle2,
   },
 ] as const;
@@ -63,29 +66,57 @@ export interface PublicLandingPageProps {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }
 
-export default function PublicLandingPage({ searchParams }: PublicLandingPageProps) {
+export default async function PublicLandingPage({ searchParams }: PublicLandingPageProps) {
+  const resolvedParams = searchParams ? await searchParams : {};
+  const urlParams = searchParamsRecordToUrlParams(resolvedParams);
+  const queryKeys = Array.from(urlParams.keys()).filter((k) =>
+    [
+      "q",
+      "cluster",
+      "type",
+      "level",
+      "mode",
+      "source",
+      "city",
+      "featured",
+      "has_salary",
+      "posted_days",
+      "sort",
+      "cursor",
+    ].includes(k),
+  );
+  if (queryKeys.length > 0) {
+    redirect(`/jobs?${urlParams.toString()}`);
+  }
+
   return (
     <div className="bg-[#F5F7FA]">
       {/* Hero Section */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto grid max-w-[1200px] items-center gap-10 px-4 py-10 sm:px-6 sm:py-14 lg:grid-cols-12 lg:gap-12 lg:px-[52px]">
+        <div className="mx-auto grid max-w-[1200px] items-center gap-10 px-4 py-8 sm:px-6 sm:py-12 lg:grid-cols-12 lg:gap-12 lg:px-[52px]">
           <div className="min-w-0 lg:col-span-6">
-            <Chip variant="teal" className="max-w-full whitespace-normal py-1 leading-snug">
-              6 Portal Indonesia · Glints · Karirhub · Tech in Asia · Kalibrr · Dealls · Remotive
+            <Chip variant="teal" className="max-w-full py-1 leading-snug">
+              <span className="sm:hidden">6 Portal Karier Indonesia</span>
+              <span className="hidden sm:inline">
+                6 Portal Indonesia · Glints · Karirhub · Tech in Asia · Kalibrr · Dealls · Remotive
+              </span>
             </Chip>
 
-            <h1 className="mt-4 text-3xl font-extrabold leading-[1.15] tracking-tight text-[#111827] sm:text-4xl lg:text-[42px]">
+            <h1 className="mt-3.5 text-3xl font-extrabold leading-[1.15] tracking-tight text-[#111827] sm:text-4xl lg:text-[42px]">
               Cari Loker Lebih Cerdas. Mulai dari{" "}
               <span className="text-[#0F766E]">AI CV Review.</span>
             </h1>
 
-            <p className="mt-4 max-w-xl text-base leading-relaxed text-[#334155] sm:text-[17px]">
+            <p className="mt-3.5 max-w-xl text-sm leading-relaxed text-[#334155] sm:text-[16.5px]">
               Gabungkan lowongan magang dan kerja pemula terkurasi dari 6 portal karier Indonesia
-              dalam satu tempat. Evaluasi kesiapan CV PDF kamu dengan skor objektif dan temukan
-              peluang yang paling pas dengan keahlianmu.
+              dalam satu tempat. Evaluasi kesiapan CV kamu secara transparan dan temukan peluang
+              paling pas.
             </p>
 
-            <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-center">
+            {/* First-fold Quick Job Search (Mobile + Desktop) */}
+            <HomeHeroSearch />
+
+            <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <Link
                 href="/cv"
                 className={buttonVariants({
@@ -97,20 +128,20 @@ export default function PublicLandingPage({ searchParams }: PublicLandingPagePro
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
                 <span>Mulai AI CV Review</span>
               </Link>
-              <a
-                href="#katalog-lowongan"
+              <Link
+                href="/jobs"
                 className={buttonVariants({
                   variant: "secondary",
                   size: "lg",
                   className: "min-h-[44px] w-full sm:w-auto",
                 })}
               >
-                <span>Jelajahi Katalog</span>
+                <span>Jelajahi Katalog Lengkap</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </a>
+              </Link>
             </div>
 
-            <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-[#E5E7EB] pt-5 text-xs font-medium text-[#5B6779]">
+            <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-[#E5E7EB] pt-4 text-xs font-medium text-[#5B6779]">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-[#22C55E]" />
                 Bebas iklan &amp; tanpa biaya langganan
@@ -127,30 +158,28 @@ export default function PublicLandingPage({ searchParams }: PublicLandingPagePro
             <div className="bg-midnight-petrol shadow-proof rounded-2xl border border-[#134E4A] p-6 text-white sm:p-7">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/15 pb-5">
                 <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/30 bg-[#2DD4BF]/10 px-2.5 py-0.5 text-xs font-semibold text-[#2DD4BF]">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/35 bg-[#2DD4BF]/10 px-2.5 py-0.5 text-xs font-semibold text-[#2DD4BF]">
                     <Sparkles className="h-3 w-3" aria-hidden="true" />
-                    Pratinjau Hasil Analisis CV
+                    Contoh Evaluasi AI CV Review
                   </span>
-                  <h2 className="mt-2.5 text-base font-bold text-white sm:text-lg">
-                    Kandidat Magang Frontend &amp; Product
-                  </h2>
-                  <p className="mt-0.5 text-xs text-white/70">
-                    Evaluasi otomatis struktur CV dan kecocokan peran target
+                  <p className="mt-2.5 text-lg font-bold text-white">
+                    Target: Frontend Engineer Intern
+                  </p>
+                  <p className="mt-0.5 text-xs text-white/75">
+                    Penilaian 4 bagian CV beserta rekomendasi loker cocok
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-right backdrop-blur-xs">
+                <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-right">
                   <div className="flex items-baseline justify-end gap-1">
-                    <span className="tnum-strict text-3xl font-extrabold tracking-tight text-[#2DD4BF]">
-                      84
-                    </span>
-                    <span className="text-xs font-medium text-white/70">/ 100</span>
+                    <span className="tnum-strict text-3xl font-extrabold text-[#4ADE80]">84</span>
+                    <span className="text-xs font-semibold text-white/75">/ 100</span>
                   </div>
-                  <p className="mt-0.5 text-[11px] font-semibold text-[#4ADE80]">Siap Melamar</p>
+                  <p className="mt-0.5 text-[11px] font-bold text-[#4ADE80]">Siap Melamar</p>
                 </div>
               </div>
 
-              <div className="mt-5 space-y-4">
+              <div className="mt-5 space-y-3.5">
                 {SCORE_BREAKDOWN.map((item) => (
                   <div key={item.label}>
                     <div className="mb-1.5 flex items-center justify-between gap-3 text-xs">
@@ -192,32 +221,32 @@ export default function PublicLandingPage({ searchParams }: PublicLandingPagePro
         </div>
       </section>
 
-      {/* Live Streaming Job Catalog */}
+      {/* Curated Live Catalog Preview (Distinct from /jobs Full Explorer) */}
       <section
         id="katalog-lowongan"
         className="mx-auto max-w-[1200px] px-4 py-10 sm:px-6 lg:px-[52px]"
       >
         <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
           <div>
-            <Chip variant="neutral">Katalog Lowongan Aktif</Chip>
+            <Chip variant="neutral">Lowongan Terbaru Pilihan</Chip>
             <h2 className="mt-2.5 text-2xl font-bold tracking-tight text-[#111827]">
-              Temukan Peluang Magang &amp; Kerja Pemula
+              Peluang Magang &amp; Kerja Pemula Terkurasi
             </h2>
             <p className="mt-1 text-sm text-[#5B6779]">
-              Filter cepat berdasarkan bidang, sistem kerja, kota, atau portal karier resmi.
+              Pilih bidang karier atau telusuri seluruh filter lengkap di halaman katalog.
             </p>
           </div>
           <Link
             href="/jobs"
             className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-[#0F766E] hover:text-[#115E59] sm:min-h-[36px]"
           >
-            <span>Buka Halaman Katalog</span>
+            <span>Buka Semua Filter di Katalog</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </div>
 
         <Suspense fallback={<CatalogSectionSkeleton />}>
-          <CatalogSectionServer searchParamsPromise={searchParams} />
+          <HomeFeaturedCatalogSection />
         </Suspense>
       </section>
 

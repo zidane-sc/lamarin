@@ -15,6 +15,8 @@ const isoDatetimeSchema = z
 export const jobsFeaturedRecentCursorSchema = z
   .object({
     sort: z.literal("featured_recent"),
+    scopeTier: z.number().int().min(0).max(1).optional(),
+    companyRank: z.number().int().min(1).optional(),
     isFeatured: z.boolean(),
     lastSeenAt: isoDatetimeSchema,
     id: z.string().uuid(),

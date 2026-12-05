@@ -5,6 +5,7 @@ import {
   buildSummaryShort,
   computeJobContentHash,
   extractCanonicalSkills,
+  isOutOfScopeJobListing,
   normalizeJob,
   parseSalaryRange,
   stripHtmlToText,
@@ -668,5 +669,50 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
     expect(stripHtmlToText("Check &constructor; and &toString; literal")).toBe(
       "Check &constructor; and &toString; literal",
     );
+  });
+
+  it("preserves Indonesian abbreviations like Kab. and PT. without mid-abbreviation truncation in buildSummaryShort", () => {
+    const summary = buildSummaryShort({
+      title: "Staff Administrasi Keuangan",
+      companyName: "PT Nusantara Abadi",
+      descriptionRaw:
+        "Lowongan Staff Administrasi Keuangan di PT. Nusantara Abadi (Kab. Rokan Hilir, Riau). Mengelola pembukuan harian dan rekonsiliasi bank.",
+    });
+
+    expect(summary).toContain("(Kab. Rokan Hilir, Riau).");
+    expect(summary).not.toMatch(/\(Kab\.\.\.$/);
+    expect(summary).not.toMatch(/\(Kab\.$/);
+  });
+
+  it("filters obvious manual/field spam via isOutOfScopeJobListing while preserving digital & office roles", () => {
+    expect(isOutOfScopeJobListing({ title: "CLEANING SERVICE DOMISILI TANGERANG" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "CLEANING SERVICE (INTERNSHIP)" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "STAF PENAGIHAN LAPANGAN NON PENGALAMAN" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Barback" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "DRIVER FREELANCE" })).toBe(true);
+    expect(
+      isOutOfScopeJobListing({ title: "FIELD COLLECTION BANK MANDIRI PENEMPATAN DUMAI" }),
+    ).toBe(true);
+    expect(
+      isOutOfScopeJobListing({ title: "SALES GENERALIS BANK MANDIRI PENEMPATAN UJUNG TANJUNG" }),
+    ).toBe(true);
+    expect(
+      isOutOfScopeJobListing({ title: "SALES MALA DAN PLA BANK MANDIRI PENEMPATAN BANDUNG" }),
+    ).toBe(true);
+    expect(
+      isOutOfScopeJobListing({ title: "Credit Marketing Officer (CMO), Field Collector" }),
+    ).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "CUSTOMER SERVICE (E-COMMERCE / MARKETPLACE)" })).toBe(
+      true,
+    );
+    expect(isOutOfScopeJobListing({ title: "Crew Outlet" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Greeter" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Tentor english" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Guru Mandarin dan Guru English" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Gold Officer Jawa Timur" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Performance Marketing Specialist" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Software Engineer Intern" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Operations Coordinator" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Product Manager" })).toBe(false);
   });
 });

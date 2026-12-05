@@ -143,7 +143,9 @@ export {
   type JobMatchSummaryDto,
   type ListActiveJobsInput,
   type ListActiveJobsResult,
+  type ListSimilarJobsInput,
   listActiveJobs,
+  listSimilarJobs,
   MAX_CATALOG_PAGE_SIZE,
 } from "./repositories/jobs";
 export {
@@ -199,6 +201,7 @@ export {
   DEFAULT_TRACKER_PAGE_SIZE,
   type DeleteSavedApplicationInput,
   deleteSavedApplicationForUser,
+  getSavedApplicationsByJobIds,
   type ListCoverLettersForJobInput,
   type ListSavedApplicationsInput,
   type ListSavedApplicationsResult,

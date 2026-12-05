@@ -1,4 +1,4 @@
-import { and, desc, eq, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { db, getPgClient } from "../client";
 import { decodeCursorOrThrow, encodeCursor, trackerCursorSchema } from "../pagination/cursor";
 import {
@@ -386,7 +386,6 @@ export async function listSavedApplicationsForUser(
       LEFT JOIN public.cv_profiles cp
         ON cp.user_id = ua.user_id
        AND cp.is_active = true
-       AND cp.share_unlocked_at IS NOT NULL
       LEFT JOIN public.job_match_reviews jmr
         ON jmr.cv_profile_id = cp.id
        AND jmr.job_id = ua.job_id
@@ -612,4 +611,43 @@ export async function deleteSavedApplicationForUser(
     });
 
   return rows[0] ?? null;
+}
+
+export async function getSavedApplicationsByJobIds(
+  userId: string,
+  jobIds: readonly string[],
+): Promise<Record<string, { id: string; status: ApplicationStatus }>> {
+  if (!isValidUuid(userId) || jobIds.length === 0) {
+    return {};
+  }
+
+  const validJobIds = Array.from(
+    new Set(jobIds.filter((id) => isValidUuid(id)).map((id) => id.trim())),
+  );
+  if (validJobIds.length === 0) {
+    return {};
+  }
+
+  const rows = await db
+    .select({
+      id: savedApplications.id,
+      jobId: savedApplications.jobId,
+      status: savedApplications.status,
+    })
+    .from(savedApplications)
+    .where(
+      and(
+        eq(savedApplications.userId, userId.trim()),
+        inArray(savedApplications.jobId, validJobIds),
+      ),
+    );
+
+  const map: Record<string, { id: string; status: ApplicationStatus }> = {};
+  for (const row of rows) {
+    map[row.jobId] = {
+      id: row.id,
+      status: row.status,
+    };
+  }
+  return map;
 }

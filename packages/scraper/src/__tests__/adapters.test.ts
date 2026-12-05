@@ -145,6 +145,74 @@ describe("portal adapters & registry", () => {
     expect(res.jobs[0]?.salaryMin).toBe(8_000_000);
   });
 
+  it("kalibrrAdapter suppresses untrusted PHP salary currency on Indonesian job locations while keeping Philippines & missing-location PHP", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 778899,
+                slug: "community-officer-jember",
+                name: "Community Officer Jember",
+                company_info: { name: "BTPN Syariah", url_slug: "btpn-syariah" },
+                google_location: { address_components: { city: "Jember", country: "Indonesia" } },
+                base_salary: 10524,
+                maximum_salary: 14031,
+                salary_currency: "PHP",
+                description: "Community outreach role in Jember.",
+              },
+              {
+                id: 778900,
+                slug: "software-engineer-manila",
+                name: "Software Engineer",
+                company_info: { name: "Manila Tech", url_slug: "manila-tech" },
+                google_location: { address_components: { city: "Makati", country: "Philippines" } },
+                base_salary: 35000,
+                maximum_salary: 50000,
+                salary_currency: "PHP",
+                description: "Software engineer role in Makati.",
+              },
+              {
+                id: 778901,
+                slug: "backend-developer-unknown-loc",
+                name: "Backend Developer",
+                company_info: { name: "Remote Corp", url_slug: "remote-corp" },
+                base_salary: 40000,
+                maximum_salary: 60000,
+                salary_currency: "PHP",
+                description: "Backend developer role without location.",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const res = await kalibrrAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(3);
+    expect(res.jobs[0]?.salaryMin).toBeNull();
+    expect(res.jobs[0]?.salaryMax).toBeNull();
+    expect(res.jobs[0]?.salaryCurrency).toBe("IDR");
+
+    expect(res.jobs[1]?.salaryMin).toBe(35000);
+    expect(res.jobs[1]?.salaryMax).toBe(50000);
+    expect(res.jobs[1]?.salaryCurrency).toBe("PHP");
+
+    expect(res.jobs[2]?.locationRaw).toBe("Indonesia");
+    expect(res.jobs[2]?.salaryMin).toBe(40000);
+    expect(res.jobs[2]?.salaryMax).toBe(60000);
+    expect(res.jobs[2]?.salaryCurrency).toBe("PHP");
+  });
+
   it("deallsAdapter parses docs envelope and canonicalizes dealls.com/loker URL", async () => {
     const fetchMock = vi.fn<typeof fetch>(
       async () =>
@@ -253,6 +321,50 @@ describe("portal adapters & registry", () => {
     expect(res.jobs[0]?.locationRaw).toBe("Bandung, Jawa Barat");
     expect(res.jobs[1]?.companyName).toBe("PT Bank Indonesia");
     expect(res.jobs[1]?.locationRaw).toBe("Indonesia");
+  });
+
+  it("glintsAdapter deduplicates noisy UI badges, keeps real skills, and caps company flood", async () => {
+    const cards = Array.from(
+      { length: 5 },
+      (_, idx) => `
+      <div class="CompactJobCard_container">
+        <a href="/id/opportunities/jobs/sales-role/11111111-2222-3333-4444-55555555550${idx}">
+          <h2>Business Development #${idx + 1}</h2>
+        </a>
+        <span data-cy="company_name_job_card">PT Agen Massal</span>
+        <span data-cy="location_job_card">Kab. Rokan Hilir, Riau</span>
+        <span class="Tag">Perusahaan Premium</span>
+        <span class="Tag">Perusahaan Premium</span>
+        <span class="Tag">Kontrak</span>
+        <span class="Tag">Kontrak</span>
+        <span class="Tag">1–3 tahun</span>
+        <span class="Tag">Minimal Diploma (D1 - D4)</span>
+        <span class="Tag">Communication</span>
+      </div>
+    `,
+    ).join("\n");
+
+    const fetchMock = vi.fn<typeof fetch>(
+      async () => new Response(`<html><body>${cards}</body></html>`, { status: 200 }),
+    );
+
+    const res = await glintsAdapter.fetchJobs({
+      limit: 10,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(3);
+    expect(res.jobs[0]?.rawSkills).toEqual(["Communication"]);
+    expect(res.jobs[0]?.descriptionRaw).not.toContain("Perusahaan Premium");
+    expect(res.jobs[0]?.descriptionRaw).toContain("- Tipe Pekerjaan: Kontrak");
+    expect(res.jobs[0]?.descriptionRaw).toContain("- Pengalaman: 1–3 tahun");
+    expect(res.jobs[0]?.descriptionRaw).toContain(
+      "- Pendidikan Minimal: Minimal Diploma (D1 - D4)",
+    );
   });
 
   it("techinasiaAdapter handles Cloudflare JS challenge politely without throwing", async () => {

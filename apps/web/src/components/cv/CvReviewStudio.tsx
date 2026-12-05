@@ -1,26 +1,21 @@
 "use client";
 
-import type {
-  CvLockedSectionSummaryDto,
-  CvProfileClientDto,
-  CvReviewSectionDto,
-  SavedJobMatchDto,
-} from "@lamarin/db";
+import { CV_PRESETS, type CvPresetKey } from "@lamarin/ai/presets";
+import type { CvProfileClientDto, CvReviewSectionDto, SavedJobMatchDto } from "@lamarin/db";
 import {
   AlertCircle,
   ArrowRight,
   Briefcase,
   Check,
   CheckCircle2,
+  ClipboardPaste,
   Compass,
   Edit3,
   Eye,
-  EyeOff,
   FileText,
   FileUp,
   GraduationCap,
   Layers,
-  Lock,
   Mail,
   MapPin,
   Phone,
@@ -34,7 +29,16 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type SyntheticEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { SavedBookmarkRef } from "@/components/catalog/JobBookmarkButton";
 import { MonogramJobCard } from "@/components/catalog/MonogramJobCard";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
@@ -44,6 +48,7 @@ import { JobCardSkeleton, SkeletonBox } from "@/components/ui/Skeleton";
 export interface CvReviewStudioProps {
   initialCv: CvProfileClientDto | null;
   userEmail: string;
+  initialSavedJobMap?: Record<string, SavedBookmarkRef>;
 }
 
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
@@ -112,16 +117,6 @@ function getScoreBarFillClass(score: number): string {
     return "bg-[#2DD4BF]";
   }
   return "bg-[#F59E0B]";
-}
-
-function getScoreTextClass(score: number): string {
-  if (score >= 75) {
-    return "text-[#15803D]";
-  }
-  if (score >= 55) {
-    return "text-[#0F766E]";
-  }
-  return "text-[#B45309]";
 }
 
 function getReadinessChipVariant(
@@ -229,57 +224,25 @@ function SectionReviewCard({
   );
 }
 
-function LockedSectionCard({
-  title,
-  icon,
-  summary,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  summary: CvLockedSectionSummaryDto | undefined;
-}) {
-  const roundedScore = Math.max(0, Math.min(100, Math.round(summary?.score ?? 0)));
-  const tipsCount = summary?.totalTipsCount ?? 0;
+type IntakeMode = "pdf" | "text" | "preset";
+const MIN_TEXT_CV_CHARS = 120;
 
-  return (
-    <article className="flex flex-col justify-between rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB] p-5 shadow-card">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[#5B6779] shadow-xs">
-            {icon}
-          </div>
-          <h3 className="text-sm font-bold text-[#111827]">{title}</h3>
-        </div>
-        <Chip variant="neutral" className="shrink-0">
-          <Lock className="h-3 w-3" aria-hidden="true" />
-          <span>Terkunci</span>
-        </Chip>
-      </div>
-
-      <div className="mt-4 flex items-center justify-between rounded-xl border border-dashed border-[#CBD5E1] bg-white px-3.5 py-3">
-        <div>
-          <p className="text-[11px] font-medium text-[#5B6779]">Skor Bagian</p>
-          <p className={cn("text-lg font-extrabold", getScoreTextClass(roundedScore))}>
-            <span className="tnum-strict">{roundedScore}</span>
-            <span>%</span>
-          </p>
-        </div>
-        <div className="text-right">
-          <p className="text-[11px] font-medium text-[#5B6779]">Saran Tersimpan</p>
-          <p className="text-sm font-bold text-[#111827]">
-            <span className="tnum-strict">{tipsCount}</span> <span>poin catatan</span>
-          </p>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
+export function CvReviewStudio({
+  initialCv,
+  userEmail,
+  initialSavedJobMap = {},
+}: CvReviewStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cv, setCv] = useState<CvProfileClientDto | null>(initialCv);
+  const [savedJobMap, setSavedJobMap] =
+    useState<Record<string, SavedBookmarkRef>>(initialSavedJobMap);
+  const [intakeMode, setIntakeMode] = useState<IntakeMode>("pdf");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [pastedRawText, setPastedRawText] = useState<string>("");
+  const [selectedPresetKey, setSelectedPresetKey] = useState<CvPresetKey>(
+    CV_PRESETS[0]?.key ?? "frontend-intern",
+  );
   const [targetRoleInput, setTargetRoleInput] = useState<string>(initialCv?.targetRole ?? "");
   const [isDragActive, setIsDragActive] = useState(false);
 
@@ -288,7 +251,6 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
 
-  const [showInlineRawText, setShowInlineRawText] = useState(false);
   const [extractTab, setExtractTab] = useState<"structured" | "raw">("structured");
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -345,7 +307,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
 
   const fetchMatches = useCallback(
     async (refresh = false) => {
-      if (!cv?.isShareUnlocked) {
+      if (!cv?.id) {
         return;
       }
 
@@ -378,14 +340,14 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
         setIsRefreshingMatches(false);
       }
     },
-    [cv?.id, cv?.isShareUnlocked],
+    [cv?.id],
   );
 
   useEffect(() => {
-    if (cv?.isShareUnlocked && hasLoadedMatchesForCvId !== cv.id) {
+    if (cv?.id && hasLoadedMatchesForCvId !== cv.id) {
       void fetchMatches(false);
     }
-  }, [cv?.id, cv?.isShareUnlocked, fetchMatches, hasLoadedMatchesForCvId]);
+  }, [cv?.id, fetchMatches, hasLoadedMatchesForCvId]);
 
   const handleFilePicked = (file: File | null) => {
     setUploadError(null);
@@ -409,36 +371,69 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
     handleFilePicked(droppedFile);
   };
 
-  const handleAnalyzeSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleAnalyzeSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     setUploadError(null);
     setUploadNotice(null);
 
-    if (!selectedFile) {
-      setUploadError("Pilih file PDF CV terlebih dahulu sebelum memulai AI CV Review.");
-      return;
-    }
+    const cleanedTarget = targetRoleInput.trim();
 
-    const validationError = validateSelectedPdf(selectedFile);
-    if (validationError) {
-      setUploadError(validationError);
-      return;
+    if (intakeMode === "pdf") {
+      if (!selectedFile) {
+        setUploadError("Pilih file PDF CV terlebih dahulu sebelum memulai AI CV Review.");
+        return;
+      }
+
+      const validationError = validateSelectedPdf(selectedFile);
+      if (validationError) {
+        setUploadError(validationError);
+        return;
+      }
+    } else if (intakeMode === "text") {
+      if (pastedRawText.trim().length < MIN_TEXT_CV_CHARS) {
+        setUploadError(
+          `Tempel teks CV minimal ${MIN_TEXT_CV_CHARS} karakter agar AI bisa menilai pengalaman dan skill dengan akurat.`,
+        );
+        return;
+      }
     }
 
     setIsAnalyzing(true);
 
     try {
-      const formData = new FormData();
-      formData.append("file", selectedFile);
-      const cleanedTarget = targetRoleInput.trim();
-      if (cleanedTarget.length > 0) {
-        formData.append("targetRole", cleanedTarget);
-      }
+      let res: Response;
 
-      const res = await fetch("/api/cv/analyze", {
-        method: "POST",
-        body: formData,
-      });
+      if (intakeMode === "pdf" && selectedFile) {
+        const formData = new FormData();
+        formData.append("file", selectedFile);
+        if (cleanedTarget.length > 0) {
+          formData.append("targetRole", cleanedTarget);
+        }
+        res = await fetch("/api/cv/analyze", {
+          method: "POST",
+          body: formData,
+        });
+      } else if (intakeMode === "text") {
+        res = await fetch("/api/cv/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "text",
+            rawText: pastedRawText,
+            ...(cleanedTarget.length > 0 ? { targetRole: cleanedTarget } : {}),
+          }),
+        });
+      } else {
+        res = await fetch("/api/cv/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "preset",
+            presetKey: selectedPresetKey,
+            ...(cleanedTarget.length > 0 ? { targetRole: cleanedTarget } : {}),
+          }),
+        });
+      }
 
       const json = (await res.json().catch(() => null)) as AnalyzeApiResponse | null;
 
@@ -459,7 +454,9 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
         if (res.status === 400 || res.status === 422) {
           setUploadError(
             json?.error?.message ??
-              "PDF tidak dapat dibaca. Pastikan PDF berisi teks (bukan hasil scan gambar polos) dan maksimal 3 MB.",
+              (intakeMode === "pdf"
+                ? "PDF tidak dapat dibaca. Pastikan PDF berisi teks (bukan hasil scan gambar polos) dan maksimal 3 MB."
+                : "Isi teks CV belum mencukupi untuk dianalisis. Lengkapi pengalaman, pendidikan, atau skill."),
           );
           return;
         }
@@ -487,6 +484,10 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
 
       if (json.data.cached) {
         setUploadNotice("CV yang sama ditemukan — hasil review dimuat instan tanpa kuota ulang.");
+      } else if (intakeMode === "preset") {
+        setUploadNotice(
+          "Contoh CV siap dipakai! Lihat skor, catatan perbaikan, dan 30 lowongan paling cocok.",
+        );
       } else if (json.data.usedFallbackAnalysis) {
         setUploadNotice(
           "Review dasar berhasil disusun. Kamu tetap dapat meninjau skor dan mengedit profil.",
@@ -494,10 +495,12 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
       } else if (json.data.usedOcrFallback) {
         setUploadNotice("Teks PDF berhasil diekstrak dengan mode pemulihan lanjutan.");
       } else {
-        setUploadNotice("AI CV Review selesai! Cek skor dan catatan perbaikan di sebelah kanan.");
+        setUploadNotice(
+          "AI CV Review selesai! Skor lengkap & 30 lowongan paling cocok langsung terbuka.",
+        );
       }
     } catch {
-      setUploadError("Koneksi terputus saat mengunggah PDF. Periksa internetmu lalu coba lagi.");
+      setUploadError("Koneksi terputus saat memproses CV. Periksa internetmu lalu coba lagi.");
     } finally {
       setIsAnalyzing(false);
     }
@@ -533,7 +536,6 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
       setSelectedFile(null);
       setTargetRoleInput("");
       setConfirmDeleteOpen(false);
-      setShowInlineRawText(false);
       setUploadNotice("Semua data CV dan riwayat kecocokan lowongan telah dihapus permanen.");
     } catch {
       setDeleteError("Koneksi terputus saat menghapus data CV. Coba lagi.");
@@ -542,7 +544,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
     }
   };
 
-  const handleSaveProfileEdit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSaveProfileEdit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!cv || isSavingProfile) {
       return;
@@ -604,9 +606,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
       setTargetRoleInput(json.data.targetRole ?? "");
       setIsEditingProfile(false);
       setProfileSaveSuccess("Perubahan profil tersimpan dan skor kecocokan siap diperbarui.");
-      if (json.data.isShareUnlocked) {
-        setHasLoadedMatchesForCvId(null);
-      }
+      setHasLoadedMatchesForCvId(null);
     } catch {
       setProfileSaveError("Koneksi terputus saat menyimpan perubahan profil.");
     } finally {
@@ -620,26 +620,40 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
     [selectedFile?.size],
   );
 
-  const pipelineSteps = useMemo(
-    () => [
-      {
-        step: 1 as const,
-        label: "1. PDF → Teks Mentah",
-        hint: "Ekstrak isi PDF hingga 3 MB",
-      },
+  const pipelineSteps = useMemo(() => {
+    const firstStep =
+      intakeMode === "pdf"
+        ? {
+            step: 1 as const,
+            label: "1. PDF → Teks Mentah",
+            hint: "Ekstrak isi PDF hingga 3 MB",
+          }
+        : intakeMode === "text"
+          ? {
+              step: 1 as const,
+              label: "1. Bersihkan Teks CV",
+              hint: `Tempel minimal ${MIN_TEXT_CV_CHARS} karakter`,
+            }
+          : {
+              step: 1 as const,
+              label: "1. Muat Contoh CV",
+              hint: "Instan 0 token LLM · siap uji coba",
+            };
+
+    return [
+      firstStep,
       {
         step: 2 as const,
-        label: "2. Ekstraksi Profil Terstruktur",
+        label: "2. Profil Terstruktur",
         hint: "Identitas, pengalaman, skill & YoE",
       },
       {
         step: 3 as const,
-        label: "3. AI CV Review",
-        hint: "Skor 4 bagian & saran perbaikan",
+        label: "3. Review & 30 Loker",
+        hint: "Skor 4 bagian & kecocokan langsung terbuka",
       },
-    ],
-    [],
-  );
+    ];
+  }, [intakeMode]);
 
   const overallScoreRounded = cv ? Math.max(0, Math.min(100, Math.round(cv.overallScore))) : 0;
   const ringCircumference = 2 * Math.PI * 44;
@@ -680,8 +694,8 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
               AI CV Review
             </h1>
             <p className="mt-1.5 max-w-[680px] text-sm leading-relaxed text-[#5B6779]">
-              Unggah PDF CV dan opsional isi target kerjamu. Skor &amp; review umum langsung keluar,
-              lalu bagikan ke sosmed untuk buka review lengkap.
+              Unggah PDF CV, tempel teks dari HP, atau coba contoh CV siap pakai. Skor lengkap 4
+              bagian, saran perbaikan kalimat, dan 30 lowongan paling cocok langsung terbuka.
             </p>
           </div>
 
@@ -690,13 +704,13 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
               <Link
                 href="/cv/share"
                 className={buttonVariants({
-                  variant: cv.isShareUnlocked ? "soft" : "primary",
+                  variant: "soft",
                   size: "lg",
                   className: "min-h-[44px] w-full md:w-auto",
                 })}
               >
                 <Share2 className="h-4 w-4" aria-hidden="true" />
-                <span>{cv.isShareUnlocked ? "Lihat Kartu Skor Sosmed" : "Bagikan ke Sosmed"}</span>
+                <span>Kartu Skor Sosmed</span>
               </Link>
             ) : (
               <>
@@ -707,10 +721,10 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                   className="min-h-[44px] w-full md:w-auto"
                 >
                   <Share2 className="h-4 w-4" aria-hidden="true" />
-                  <span>Bagikan ke Sosmed</span>
+                  <span>Kartu Skor Sosmed</span>
                 </Button>
                 <span className="text-[11px] text-[#5B6779]">
-                  Unggah PDF CV dulu untuk aktifkan kartu skor
+                  Siapkan CV dulu untuk mengunduh kartu skor
                 </span>
               </>
             )}
@@ -781,100 +795,228 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
 
       {/* Main 2-Column Workspace */}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left Column: Strictly PDF-Only Uploader + Active File + Privacy */}
+        {/* Left Column: 3-Mode CV Intake + Active File + Privacy */}
         <div className="min-w-0 space-y-4 lg:col-span-5">
           <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
-            <h2 className="text-base font-bold text-[#111827]">1. Unggah CV (PDF)</h2>
+            <h2 className="text-base font-bold text-[#111827]">1. Pilih Sumber CV</h2>
             <p className="mt-1 text-xs leading-relaxed text-[#5B6779]">
-              Mendukung file PDF teks hingga <span className="tnum-strict font-semibold">3</span>{" "}
-              MB. Unggahan baru akan otomatis menggantikan profil CV aktif.
+              Unggah file PDF, tempel teks langsung dari ponsel, atau pilih contoh profil agar{" "}
+              <span className="font-semibold text-[#111827]">AI CV Review</span> bekerja instan.
             </p>
 
+            {/* 3-Tab Intake Switcher */}
+            <div
+              role="tablist"
+              aria-label="Pilih cara memasukkan CV"
+              className="mt-4 grid grid-cols-3 gap-1 rounded-xl border border-[#E5E7EB] bg-[#F1F5F9] p-1"
+            >
+              {[
+                { key: "pdf" as const, label: "Unggah PDF", icon: FileUp },
+                { key: "text" as const, label: "Tempel Teks", icon: ClipboardPaste },
+                { key: "preset" as const, label: "Contoh CV", icon: Sparkles },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = intakeMode === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setIntakeMode(tab.key);
+                      setUploadError(null);
+                      setUploadNotice(null);
+                    }}
+                    className={cn(
+                      "inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors",
+                      active
+                        ? "bg-white text-[#0F766E] shadow-xs"
+                        : "text-[#5B6779] hover:text-[#111827]",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             <form onSubmit={handleAnalyzeSubmit} className="mt-4 space-y-4">
-              {/* Drag & Drop PDF Zone */}
-              <section
-                aria-label="Area unggah file PDF CV"
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragActive(true);
-                }}
-                onDragLeave={() => setIsDragActive(false)}
-                onDrop={handleDrop}
-                className={cn(
-                  "rounded-xl border-2 border-dashed p-5 text-center transition-colors",
-                  isDragActive
-                    ? "border-[#0F766E] bg-[#F0FDFA]"
-                    : selectedFile
-                      ? "border-[#86EFAC] bg-[#DCFCE7]/35"
-                      : "border-[#CBD5E1] bg-[#F9FAFB] hover:border-[#0F766E]/60",
-                )}
-              >
-                <input
-                  ref={fileInputRef}
-                  id="cv-pdf-input"
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const picked = e.target.files?.[0] ?? null;
-                    handleFilePicked(picked);
+              {intakeMode === "pdf" ? (
+                <section
+                  aria-label="Area unggah file PDF CV"
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragActive(true);
                   }}
-                />
+                  onDragLeave={() => setIsDragActive(false)}
+                  onDrop={handleDrop}
+                  className={cn(
+                    "rounded-xl border-2 border-dashed p-5 text-center transition-colors",
+                    isDragActive
+                      ? "border-[#0F766E] bg-[#F0FDFA]"
+                      : selectedFile
+                        ? "border-[#86EFAC] bg-[#DCFCE7]/35"
+                        : "border-[#CBD5E1] bg-[#F9FAFB] hover:border-[#0F766E]/60",
+                  )}
+                >
+                  <input
+                    ref={fileInputRef}
+                    id="cv-pdf-input"
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] ?? null;
+                      handleFilePicked(picked);
+                    }}
+                  />
 
-                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
-                  <FileUp className="h-5 w-5" aria-hidden="true" />
-                </div>
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
+                    <FileUp className="h-5 w-5" aria-hidden="true" />
+                  </div>
 
-                {selectedFile ? (
-                  <div className="mt-3 space-y-1">
-                    <p className="break-all text-sm font-bold text-[#111827]">
-                      {selectedFile.name}
-                    </p>
-                    {selectedFileSize ? (
-                      <p className="text-xs font-medium text-[#15803D]">
-                        Siap dianalisis ·{" "}
-                        <span className="tnum-strict">{selectedFileSize.value}</span>{" "}
-                        {selectedFileSize.unit}
+                  {selectedFile ? (
+                    <div className="mt-3 space-y-1">
+                      <p className="break-all text-sm font-bold text-[#111827]">
+                        {selectedFile.name}
                       </p>
+                      {selectedFileSize ? (
+                        <p className="text-xs font-medium text-[#15803D]">
+                          Siap dianalisis ·{" "}
+                          <span className="tnum-strict">{selectedFileSize.value}</span>{" "}
+                          {selectedFileSize.unit}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="mt-3 space-y-1">
+                      <p className="text-sm font-semibold text-[#111827]">
+                        Tarik file PDF ke sini atau pilih dari perangkat
+                      </p>
+                      <p className="text-xs text-[#5B6779]">
+                        Khusus format .pdf · Maksimal 3 MB. Pakai dari HP tanpa file PDF? Pilih tab{" "}
+                        <button
+                          type="button"
+                          onClick={() => setIntakeMode("text")}
+                          className="cursor-pointer font-semibold text-[#0F766E] underline decoration-[#99F6E4] underline-offset-2"
+                        >
+                          Tempel Teks
+                        </button>{" "}
+                        atau{" "}
+                        <button
+                          type="button"
+                          onClick={() => setIntakeMode("preset")}
+                          className="cursor-pointer font-semibold text-[#0F766E] underline decoration-[#99F6E4] underline-offset-2"
+                        >
+                          Contoh CV
+                        </button>
+                        .
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <label
+                      htmlFor="cv-pdf-input"
+                      className={buttonVariants({
+                        variant: selectedFile ? "secondary" : "soft",
+                        size: "sm",
+                        className: "min-h-[44px] cursor-pointer sm:min-h-[38px]",
+                      })}
+                    >
+                      <span>{selectedFile ? "Ganti File PDF" : "Pilih File PDF"}</span>
+                    </label>
+                    {selectedFile ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="min-h-[44px] sm:min-h-[38px]"
+                        onClick={() => {
+                          setSelectedFile(null);
+                          if (fileInputRef.current) {
+                            fileInputRef.current.value = "";
+                          }
+                        }}
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Batal</span>
+                      </Button>
                     ) : null}
                   </div>
-                ) : (
-                  <div className="mt-3 space-y-1">
-                    <p className="text-sm font-semibold text-[#111827]">
-                      Tarik file PDF ke sini atau pilih dari perangkat
-                    </p>
-                    <p className="text-xs text-[#5B6779]">Khusus format .pdf · Maksimal 3 MB</p>
-                  </div>
-                )}
-
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                  <label
-                    htmlFor="cv-pdf-input"
-                    className={buttonVariants({
-                      variant: selectedFile ? "secondary" : "soft",
-                      size: "sm",
-                      className: "min-h-[38px] cursor-pointer",
-                    })}
-                  >
-                    <span>{selectedFile ? "Ganti File PDF" : "Pilih File PDF"}</span>
-                  </label>
-                  {selectedFile ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setSelectedFile(null);
-                        if (fileInputRef.current) {
-                          fileInputRef.current.value = "";
-                        }
-                      }}
+                </section>
+              ) : intakeMode === "text" ? (
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="cv-raw-textarea"
+                      className="block text-xs font-semibold text-[#111827]"
                     >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Batal</span>
-                    </Button>
-                  ) : null}
+                      Tempel Teks CV
+                    </label>
+                    <span className="text-[11px] font-medium text-[#5B6779]">
+                      <span
+                        className={cn(
+                          "tnum-strict font-bold",
+                          pastedRawText.trim().length >= MIN_TEXT_CV_CHARS
+                            ? "text-[#15803D]"
+                            : "text-[#334155]",
+                        )}
+                      >
+                        {pastedRawText.trim().length}
+                      </span>
+                      /<span className="tnum-strict">{MIN_TEXT_CV_CHARS}</span> min
+                    </span>
+                  </div>
+                  <textarea
+                    id="cv-raw-textarea"
+                    rows={7}
+                    maxLength={12_000}
+                    value={pastedRawText}
+                    onChange={(e) => setPastedRawText(e.target.value)}
+                    placeholder="Salin lalu tempel ringkasan, pengalaman magang/proyek, pendidikan, dan daftar keahlian dari dokumenmu..."
+                    className="mt-1.5 w-full rounded-xl border border-[#CBD5E1] bg-white p-3 text-xs leading-relaxed text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none sm:text-sm"
+                  />
                 </div>
-              </section>
+              ) : (
+                <fieldset className="space-y-2">
+                  <legend className="text-xs font-semibold text-[#111827]">
+                    Pilih Profil Contoh Siap Pakai (Hemat Kuota)
+                  </legend>
+                  <div className="space-y-2">
+                    {CV_PRESETS.map((preset) => {
+                      const isPicked = selectedPresetKey === preset.key;
+                      return (
+                        <button
+                          key={preset.key}
+                          type="button"
+                          onClick={() => setSelectedPresetKey(preset.key)}
+                          className={cn(
+                            "w-full min-h-[44px] cursor-pointer rounded-xl border p-3 text-left transition-colors",
+                            isPicked
+                              ? "border-[#0F766E] bg-[#F0FDFA] shadow-2xs"
+                              : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#CBD5E1]",
+                          )}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-bold text-[#111827] sm:text-[13px]">
+                              {preset.title}
+                            </p>
+                            <Chip variant={isPicked ? "teal" : "neutral"} className="shrink-0">
+                              Skor{" "}
+                              <span className="tnum-strict font-bold">
+                                {preset.review.overall_score}
+                              </span>
+                            </Chip>
+                          </div>
+                          <p className="mt-1 text-[11px] text-[#5B6779]">{preset.subtitle}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              )}
 
               {/* Optional Target Role + Quick Pills */}
               <div>
@@ -892,7 +1034,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                   value={targetRoleInput}
                   onChange={(e) => setTargetRoleInput(e.target.value)}
                   placeholder="Contoh: Backend Engineer Intern, Data Analyst..."
-                  className="mt-1.5 h-10 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+                  className="mt-1.5 h-11 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none sm:h-10 sm:min-h-[40px]"
                 />
 
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -908,7 +1050,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                         type="button"
                         onClick={() => setTargetRoleInput(isAuto ? "" : role)}
                         className={cn(
-                          "cursor-pointer rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                          "inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors sm:min-h-[32px] sm:px-2.5",
                           isSelected
                             ? "border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]"
                             : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#CBD5E1]",
@@ -942,11 +1084,21 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                 type="submit"
                 variant="primary"
                 size="lg"
-                disabled={isAnalyzing || !selectedFile}
+                disabled={
+                  isAnalyzing ||
+                  (intakeMode === "pdf" && !selectedFile) ||
+                  (intakeMode === "text" && pastedRawText.trim().length < MIN_TEXT_CV_CHARS)
+                }
                 className="min-h-[44px] w-full"
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
-                <span>{isAnalyzing ? "Sedang Menganalisis CV..." : "Mulai AI CV Review"}</span>
+                <span>
+                  {isAnalyzing
+                    ? "Sedang Menganalisis CV..."
+                    : intakeMode === "preset"
+                      ? "Pakai Contoh CV Ini"
+                      : "Mulai AI CV Review"}
+                </span>
               </Button>
             </form>
           </section>
@@ -973,8 +1125,17 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                           <span>{activeFileSize.unit}</span>
                         </Chip>
                       ) : null}
-                      <Chip variant={cv.isShareUnlocked ? "match" : "amber"}>
-                        <span>{cv.isShareUnlocked ? "Review Terbuka" : "Pratinjau Terbatas"}</span>
+                      <Chip variant="teal">
+                        <span>
+                          {cv.sourceType === "preset"
+                            ? "Contoh CV"
+                            : cv.sourceType === "text"
+                              ? "Teks Tempel"
+                              : "PDF"}
+                        </span>
+                      </Chip>
+                      <Chip variant="match">
+                        <span>Review Lengkap Aktif</span>
                       </Chip>
                     </div>
                   </div>
@@ -986,17 +1147,15 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                   variant="secondary"
                   size="sm"
                   onClick={() => {
-                    setShowInlineRawText((prev) => !prev);
                     setExtractTab("raw");
+                    document
+                      .getElementById("cv-extracted-profile")
+                      ?.scrollIntoView({ behavior: "smooth", block: "start" });
                   }}
-                  className="min-h-[38px]"
+                  className="min-h-[44px] sm:min-h-[38px]"
                 >
-                  {showInlineRawText ? (
-                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>{showInlineRawText ? "Tutup Teks PDF" : "Lihat Teks PDF"}</span>
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Lihat Teks Mentah</span>
                 </Button>
 
                 {!confirmDeleteOpen ? (
@@ -1007,21 +1166,13 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                       setConfirmDeleteOpen(true);
                       setDeleteError(null);
                     }}
-                    className="min-h-[38px]"
+                    className="min-h-[44px] sm:min-h-[38px]"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Hapus Data</span>
                   </Button>
                 ) : null}
               </div>
-
-              {showInlineRawText ? (
-                <div className="mt-3 max-h-52 overflow-y-auto rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-                  <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#334155]">
-                    {cv.rawText || "Teks mentah tidak tersedia."}
-                  </pre>
-                </div>
-              ) : null}
 
               {confirmDeleteOpen ? (
                 <div className="mt-3 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3.5">
@@ -1038,7 +1189,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                       size="sm"
                       disabled={isDeleting}
                       onClick={handleDeleteAllCvData}
-                      className="min-h-[36px] bg-[#BE123C] text-white hover:bg-[#9F1239]"
+                      className="min-h-[44px] bg-[#BE123C] text-white hover:bg-[#9F1239] sm:min-h-[36px]"
                     >
                       <span>{isDeleting ? "Menghapus..." : "Ya, Hapus Semua"}</span>
                     </Button>
@@ -1047,7 +1198,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                       size="sm"
                       disabled={isDeleting}
                       onClick={() => setConfirmDeleteOpen(false)}
-                      className="min-h-[36px]"
+                      className="min-h-[44px] sm:min-h-[36px]"
                     >
                       <span>Batal</span>
                     </Button>
@@ -1084,10 +1235,14 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                   <Sparkles className="h-4 w-4 motion-safe:animate-pulse" aria-hidden="true" />
                   <span>
                     {analyzeStep === 1
-                      ? "Langkah 1/3: Mengekstrak teks dari file PDF..."
+                      ? intakeMode === "pdf"
+                        ? "Langkah 1/3: Mengekstrak teks dari file PDF..."
+                        : intakeMode === "text"
+                          ? "Langkah 1/3: Merapikan teks CV..."
+                          : "Langkah 1/3: Menyiapkan profil contoh CV..."
                       : analyzeStep === 2
                         ? "Langkah 2/3: Menyusun profil pengalaman, pendidikan & skill..."
-                        : "Langkah 3/3: Menghitung skor kesiapan & menyusun saran perbaikan AI..."}
+                        : "Langkah 3/3: Menghitung skor kesiapan & saran perbaikan AI..."}
                   </span>
                 </div>
                 <div className="mt-4 flex items-center gap-5">
@@ -1120,18 +1275,45 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                   Cek Skor Kesiapan CV-mu dalam Hitungan Detik
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-[#CCFBF1]">
-                  AI akan mengekstrak profilmu dari PDF, menilai 4 pilar utama di bawah ini, lalu
-                  mencocokkannya dengan lowongan kerja pemula &amp; magang aktif.
+                  AI akan mengekstrak profilmu dari PDF atau teks tempel, menilai 4 pilar utama di
+                  bawah ini, lalu mencocokkannya dengan lowongan kerja pemula &amp; magang aktif.
                 </p>
-                <div className="mt-5">
+                <div className="mt-5 flex flex-wrap gap-2.5">
                   <Button
                     variant="soft"
                     size="lg"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      setIntakeMode("pdf");
+                      fileInputRef.current?.click();
+                    }}
                     className="min-h-[44px]"
                   >
                     <FileUp className="h-4 w-4" aria-hidden="true" />
-                    <span>Pilih File PDF CV Sekarang</span>
+                    <span>Pilih File PDF CV</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    onClick={() => {
+                      setIntakeMode("text");
+                      window.setTimeout(
+                        () => document.getElementById("cv-raw-textarea")?.focus(),
+                        50,
+                      );
+                    }}
+                    className="min-h-[44px] border-white/25 bg-white/10 text-white hover:bg-white/20"
+                  >
+                    <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
+                    <span>Tempel Teks CV</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="lg"
+                    onClick={() => setIntakeMode("preset")}
+                    className="min-h-[44px] border-white/25 bg-white/10 text-white hover:bg-white/20"
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    <span>Coba Contoh CV</span>
                   </Button>
                 </div>
               </div>
@@ -1302,7 +1484,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                       className={buttonVariants({
                         variant: "soft",
                         size: "md",
-                        className: "min-h-[42px] shrink-0",
+                        className: "min-h-[44px] shrink-0 sm:min-h-[42px]",
                       })}
                     >
                       <Share2 className="h-4 w-4" aria-hidden="true" />
@@ -1312,11 +1494,14 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                 </div>
               </section>
 
-              {/* 2. Informasi Terekstrak dari PDF */}
-              <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
+              {/* 2. Informasi Terekstrak dari CV */}
+              <section
+                id="cv-extracted-profile"
+                className="scroll-mt-20 rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6"
+              >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <h2 className="text-base font-bold text-[#111827]">
-                    2. Informasi Terekstrak dari PDF
+                    2. Informasi Terekstrak dari CV
                   </h2>
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -1331,7 +1516,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                         aria-selected={extractTab === "structured"}
                         onClick={() => setExtractTab("structured")}
                         className={cn(
-                          "cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors",
+                          "min-h-[44px] cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:min-h-[36px]",
                           extractTab === "structured"
                             ? "bg-white text-[#0F766E] shadow-xs"
                             : "text-[#5B6779] hover:text-[#111827]",
@@ -1345,13 +1530,13 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                         aria-selected={extractTab === "raw"}
                         onClick={() => setExtractTab("raw")}
                         className={cn(
-                          "cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors",
+                          "min-h-[44px] cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:min-h-[36px]",
                           extractTab === "raw"
                             ? "bg-white text-[#0F766E] shadow-xs"
                             : "text-[#5B6779] hover:text-[#111827]",
                         )}
                       >
-                        Teks Mentah PDF
+                        Teks Mentah
                       </button>
                     </div>
 
@@ -1364,7 +1549,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                           setProfileSaveError(null);
                           setProfileSaveSuccess(null);
                         }}
-                        className="min-h-[36px]"
+                        className="min-h-[44px] sm:min-h-[36px]"
                       >
                         <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{isEditingProfile ? "Tutup Editor" : "Edit Profil"}</span>
@@ -1383,7 +1568,13 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                 {extractTab === "raw" ? (
                   <div className="mt-4">
                     <div className="mb-2 flex items-center justify-between text-xs text-[#5B6779]">
-                      <span>Hasil konversi teks PDF</span>
+                      <span>
+                        {cv.sourceType === "preset"
+                          ? "Teks profil contoh CV"
+                          : cv.sourceType === "text"
+                            ? "Teks CV yang ditempel"
+                            : "Hasil konversi teks PDF"}
+                      </span>
                       <span>
                         <span className="tnum-strict font-semibold text-[#111827]">
                           {cv.rawText.length}
@@ -1414,7 +1605,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                           value={editFullName}
                           onChange={(e) => setEditFullName(e.target.value)}
                           placeholder="Contoh: Nadia Larasati"
-                          className="mt-1 h-10 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                          className="mt-1 h-11 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none sm:h-10 sm:min-h-[40px]"
                         />
                       </div>
 
@@ -1432,7 +1623,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                           value={editLocation}
                           onChange={(e) => setEditLocation(e.target.value)}
                           placeholder="Contoh: Jakarta Selatan"
-                          className="mt-1 h-10 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                          className="mt-1 h-11 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none sm:h-10 sm:min-h-[40px]"
                         />
                       </div>
 
@@ -1450,7 +1641,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                           value={editYearsExp}
                           onChange={(e) => setEditYearsExp(e.target.value)}
                           placeholder="Contoh: 1.5"
-                          className="mt-1 h-10 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                          className="mt-1 h-11 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none sm:h-10 sm:min-h-[40px]"
                         />
                       </div>
 
@@ -1468,7 +1659,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                           value={editTargetRole}
                           onChange={(e) => setEditTargetRole(e.target.value)}
                           placeholder="Kosongkan untuk deteksi otomatis"
-                          className="mt-1 h-10 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                          className="mt-1 h-11 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none sm:h-10 sm:min-h-[40px]"
                         />
                       </div>
                     </div>
@@ -1505,7 +1696,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                         variant="primary"
                         size="md"
                         disabled={isSavingProfile}
-                        className="min-h-[40px]"
+                        className="min-h-[44px] sm:min-h-[40px]"
                       >
                         <span>{isSavingProfile ? "Menyimpan..." : "Simpan Perubahan"}</span>
                       </Button>
@@ -1515,7 +1706,7 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                         size="md"
                         disabled={isSavingProfile}
                         onClick={() => setIsEditingProfile(false)}
-                        className="min-h-[40px]"
+                        className="min-h-[44px] sm:min-h-[40px]"
                       >
                         <span>Batal</span>
                       </Button>
@@ -1726,306 +1917,237 @@ export function CvReviewStudio({ initialCv, userEmail }: CvReviewStudioProps) {
                   <h2 className="text-base font-bold text-[#111827]">
                     3. Review per Bagian &amp; Loker Cocok
                   </h2>
-                  <Chip variant={cv.isShareUnlocked ? "match" : "amber"}>
-                    {cv.isShareUnlocked ? (
-                      <>
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Semua Terbuka</span>
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Pratinjau Terkunci</span>
-                      </>
-                    )}
+                  <Chip variant="match">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Semua Terbuka</span>
                   </Chip>
                 </div>
 
-                {!cv.isShareUnlocked ? (
-                  <>
-                    {/* Open Preview Card: Profil & Kontak */}
+                {/* All 4 Detailed Section Reviews */}
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <SectionReviewCard
+                    title="Profil & Kontak"
+                    icon={<User className="h-4 w-4" aria-hidden="true" />}
+                    section={cv.sections?.profile_contact ?? cv.profileContactSection}
+                  />
+                  {cv.sections?.work_experience ? (
                     <SectionReviewCard
-                      title="Profil & Kontak (Pratinjau)"
-                      icon={<User className="h-4 w-4" aria-hidden="true" />}
-                      section={cv.profileContactSection}
+                      title="Pengalaman Kerja & Proyek"
+                      icon={<Briefcase className="h-4 w-4" aria-hidden="true" />}
+                      section={cv.sections.work_experience}
                     />
+                  ) : null}
+                  {cv.sections?.education_achievements ? (
+                    <SectionReviewCard
+                      title="Pendidikan & Prestasi"
+                      icon={<GraduationCap className="h-4 w-4" aria-hidden="true" />}
+                      section={cv.sections.education_achievements}
+                    />
+                  ) : null}
+                  {cv.sections?.skills_target_fit ? (
+                    <SectionReviewCard
+                      title="Skill & Kesesuaian Target"
+                      icon={<Wrench className="h-4 w-4" aria-hidden="true" />}
+                      section={cv.sections.skills_target_fit}
+                    />
+                  ) : null}
+                </div>
 
-                    {/* 3 Locked Section Cards */}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                      <LockedSectionCard
-                        title="Pengalaman Kerja & Proyek"
-                        icon={<Briefcase className="h-4 w-4" aria-hidden="true" />}
-                        summary={cv.lockedSectionsSummary?.work_experience}
-                      />
-                      <LockedSectionCard
-                        title="Pendidikan & Prestasi"
-                        icon={<GraduationCap className="h-4 w-4" aria-hidden="true" />}
-                        summary={cv.lockedSectionsSummary?.education_achievements}
-                      />
-                      <LockedSectionCard
-                        title="Skill & Kesesuaian Target"
-                        icon={<Wrench className="h-4 w-4" aria-hidden="true" />}
-                        summary={cv.lockedSectionsSummary?.skills_target_fit}
-                      />
-                    </div>
+                {/* Unlocked: Saran Ubah Kalimat CV (Rewrites) */}
+                {cv.rewrites.length > 0 ? (
+                  <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
+                    <h3 className="text-base font-bold text-[#111827]">Saran Ubah Kalimat CV</h3>
+                    <p className="mt-1 text-xs text-[#5B6779]">
+                      Perbandingan kalimat awal dan usulan revisi agar pencapaian lebih terbaca
+                      rekruter.
+                    </p>
 
-                    {/* Locked Feature Pills */}
-                    <div className="flex flex-wrap gap-2">
-                      <Chip variant="neutral" className="py-1">
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        <span>Saran Ubah Kalimat CV</span>
-                      </Chip>
-                      <Chip variant="neutral" className="py-1">
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        <span>30 Rekomendasi Loker Cocok</span>
-                      </Chip>
-                    </div>
+                    <div className="mt-4 space-y-4">
+                      {cv.rewrites.map((rw) => (
+                        <div
+                          key={`${rw.section}-${rw.before}-${rw.after}`}
+                          className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4"
+                        >
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-[#0F766E]">
+                            {rw.section}
+                          </p>
 
-                    {/* Prominent Pacific Teal Unlock Banner */}
-                    <div className="rounded-2xl border border-[#134E4A] bg-[#0F766E] p-5 text-white shadow-proof sm:p-6">
-                      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="min-w-0 flex-1">
-                          <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-[#CCFBF1]">
-                            <Sparkles className="h-3 w-3" aria-hidden="true" />
-                            <span>Gratis Tanpa Biaya</span>
+                          <div className="mt-2.5 grid grid-cols-1 gap-3 md:grid-cols-2">
+                            <div className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] p-3">
+                              <p className="text-[11px] font-bold uppercase tracking-wide text-[#BE123C]">
+                                Sebelum
+                              </p>
+                              <p className="mt-1 text-xs leading-relaxed text-[#881337]">
+                                {rw.before}
+                              </p>
+                            </div>
+
+                            <div className="rounded-lg border border-[#86EFAC] bg-[#DCFCE7] p-3">
+                              <p className="text-[11px] font-bold uppercase tracking-wide text-[#15803D]">
+                                Sesudah
+                              </p>
+                              <p className="mt-1 text-xs leading-relaxed text-[#14532D]">
+                                {rw.after}
+                              </p>
+                            </div>
                           </div>
-                          <p className="mt-2 text-base font-bold leading-snug sm:text-lg">
-                            Bagikan hasil AI CV Review ke media sosial untuk membuka semuanya
-                          </p>
-                          <p className="mt-1 text-xs leading-relaxed text-[#CCFBF1]">
-                            Langsung akses ulasan lengkap 3 bagian lainnya, contoh revisi kalimat
-                            sebelum → sesudah, dan 30 rekomendasi loker yang paling cocok dengan
-                            CV-mu.
-                          </p>
-                        </div>
 
+                          {rw.rationale ? (
+                            <p className="mt-2.5 text-xs leading-relaxed text-[#5B6779]">
+                              <strong className="text-[#334155]">Alasan:</strong> {rw.rationale}
+                            </p>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Unlocked: Rekomendasi Loker Cocok */}
+                <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h3 className="text-base font-bold text-[#111827]">
+                        Rekomendasi Loker Cocok
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[#5B6779]">
+                        Pembobotan skor: <span className="tnum-strict font-semibold">45</span>%
+                        Semantik · <span className="tnum-strict font-semibold">35</span>% Skill ·{" "}
+                        <span className="tnum-strict font-semibold">20</span>% Profil &amp; Level.
+                      </p>
+                    </div>
+
+                    <Button
+                      variant="soft"
+                      size="sm"
+                      disabled={isLoadingMatches || isRefreshingMatches}
+                      onClick={() => void fetchMatches(true)}
+                      className="min-h-[44px] shrink-0 sm:min-h-[38px]"
+                    >
+                      <RefreshCw
+                        className={cn(
+                          "h-3.5 w-3.5",
+                          isRefreshingMatches ? "motion-safe:animate-spin" : "",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span>{isRefreshingMatches ? "Menyegarkan..." : "Segarkan Skor"}</span>
+                    </Button>
+                  </div>
+
+                  {isLoadingMatches ? (
+                    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                      <JobCardSkeleton />
+                      <JobCardSkeleton />
+                      <JobCardSkeleton />
+                      <JobCardSkeleton />
+                    </div>
+                  ) : matchesError ? (
+                    <div
+                      role="alert"
+                      className="mt-4 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-4"
+                    >
+                      <p className="text-sm font-semibold text-[#BE123C]">{matchesError}</p>
+                      <div className="mt-3">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void fetchMatches(true)}
+                          className="min-h-[44px] sm:min-h-[36px]"
+                        >
+                          <span>Coba Lagi</span>
+                        </Button>
+                      </div>
+                    </div>
+                  ) : matches.length === 0 ? (
+                    <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-6 text-center">
+                      <p className="text-sm font-bold text-[#111827]">
+                        Belum ada rekomendasi loker yang tersimpan
+                      </p>
+                      <p className="mt-1 text-xs text-[#5B6779]">
+                        Tekan tombol Segarkan Skor untuk mencocokkan CV aktif dengan lowongan
+                        terbaru di katalog.
+                      </p>
+                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => void fetchMatches(true)}
+                          className="min-h-[44px] sm:min-h-[36px]"
+                        >
+                          <span>Hitung Kecocokan Sekarang</span>
+                        </Button>
                         <Link
-                          href="/cv/share"
+                          href="/jobs"
                           className={buttonVariants({
                             variant: "secondary",
-                            size: "lg",
-                            className:
-                              "min-h-[44px] shrink-0 border-transparent bg-white text-[#0F766E] hover:bg-[#F0FDFA]",
+                            size: "sm",
+                            className: "min-h-[44px] sm:min-h-[36px]",
                           })}
                         >
-                          <span>Bagikan ke Sosmed →</span>
+                          <span>Jelajahi Katalog</span>
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </Link>
                       </div>
                     </div>
-                  </>
-                ) : (
-                  <>
-                    {/* Unlocked: All 4 Detailed Section Reviews */}
-                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <SectionReviewCard
-                        title="Profil & Kontak"
-                        icon={<User className="h-4 w-4" aria-hidden="true" />}
-                        section={cv.sections?.profile_contact ?? cv.profileContactSection}
-                      />
-                      {cv.sections?.work_experience ? (
-                        <SectionReviewCard
-                          title="Pengalaman Kerja & Proyek"
-                          icon={<Briefcase className="h-4 w-4" aria-hidden="true" />}
-                          section={cv.sections.work_experience}
-                        />
-                      ) : null}
-                      {cv.sections?.education_achievements ? (
-                        <SectionReviewCard
-                          title="Pendidikan & Prestasi"
-                          icon={<GraduationCap className="h-4 w-4" aria-hidden="true" />}
-                          section={cv.sections.education_achievements}
-                        />
-                      ) : null}
-                      {cv.sections?.skills_target_fit ? (
-                        <SectionReviewCard
-                          title="Skill & Kesesuaian Target"
-                          icon={<Wrench className="h-4 w-4" aria-hidden="true" />}
-                          section={cv.sections.skills_target_fit}
-                        />
-                      ) : null}
-                    </div>
-
-                    {/* Unlocked: Saran Ubah Kalimat CV (Rewrites) */}
-                    {cv.rewrites.length > 0 ? (
-                      <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
-                        <h3 className="text-base font-bold text-[#111827]">
-                          Saran Ubah Kalimat CV
-                        </h3>
-                        <p className="mt-1 text-xs text-[#5B6779]">
-                          Perbandingan kalimat awal dan usulan revisi agar pencapaian lebih terbaca
-                          rekruter.
-                        </p>
-
-                        <div className="mt-4 space-y-4">
-                          {cv.rewrites.map((rw) => (
-                            <div
-                              key={`${rw.section}-${rw.before}-${rw.after}`}
-                              className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4"
-                            >
-                              <p className="text-[11px] font-bold uppercase tracking-wide text-[#0F766E]">
-                                {rw.section}
-                              </p>
-
-                              <div className="mt-2.5 grid grid-cols-1 gap-3 md:grid-cols-2">
-                                <div className="rounded-lg border border-[#FECDD3] bg-[#FFF1F2] p-3">
-                                  <p className="text-[11px] font-bold uppercase tracking-wide text-[#BE123C]">
-                                    Sebelum
-                                  </p>
-                                  <p className="mt-1 text-xs leading-relaxed text-[#881337]">
-                                    {rw.before}
-                                  </p>
-                                </div>
-
-                                <div className="rounded-lg border border-[#86EFAC] bg-[#DCFCE7] p-3">
-                                  <p className="text-[11px] font-bold uppercase tracking-wide text-[#15803D]">
-                                    Sesudah
-                                  </p>
-                                  <p className="mt-1 text-xs leading-relaxed text-[#14532D]">
-                                    {rw.after}
-                                  </p>
-                                </div>
-                              </div>
-
-                              {rw.rationale ? (
-                                <p className="mt-2.5 text-xs leading-relaxed text-[#5B6779]">
-                                  <strong className="text-[#334155]">Alasan:</strong> {rw.rationale}
-                                </p>
-                              ) : null}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {/* Unlocked: Rekomendasi Loker Cocok */}
-                    <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div>
-                          <h3 className="text-base font-bold text-[#111827]">
-                            Rekomendasi Loker Cocok
-                          </h3>
-                          <p className="mt-0.5 text-xs text-[#5B6779]">
-                            Pembobotan skor: <span className="tnum-strict font-semibold">45</span>%
-                            Semantik · <span className="tnum-strict font-semibold">35</span>% Skill
-                            · <span className="tnum-strict font-semibold">20</span>% Profil &amp;
-                            Level.
-                          </p>
-                        </div>
-
-                        <Button
-                          variant="soft"
-                          size="sm"
-                          disabled={isLoadingMatches || isRefreshingMatches}
-                          onClick={() => void fetchMatches(true)}
-                          className="min-h-[38px] shrink-0"
-                        >
-                          <RefreshCw
-                            className={cn(
-                              "h-3.5 w-3.5",
-                              isRefreshingMatches ? "motion-safe:animate-spin" : "",
-                            )}
-                            aria-hidden="true"
+                  ) : (
+                    <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                      {matches.map((job) => (
+                        <div key={job.id} className="flex flex-col">
+                          <MonogramJobCard
+                            job={job}
+                            canBookmark
+                            savedApplication={savedJobMap[job.id] ?? null}
+                            onSavedChange={(jobId, next) => {
+                              setSavedJobMap((prev) => {
+                                const copy = { ...prev };
+                                if (next) {
+                                  copy[jobId] = next;
+                                } else {
+                                  delete copy[jobId];
+                                }
+                                return copy;
+                              });
+                            }}
+                            className="flex-1 rounded-b-none border-b-0"
                           />
-                          <span>{isRefreshingMatches ? "Menyegarkan..." : "Segarkan Skor"}</span>
-                        </Button>
-                      </div>
-
-                      {isLoadingMatches ? (
-                        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                          <JobCardSkeleton />
-                          <JobCardSkeleton />
-                          <JobCardSkeleton />
-                          <JobCardSkeleton />
-                        </div>
-                      ) : matchesError ? (
-                        <div
-                          role="alert"
-                          className="mt-4 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-4"
-                        >
-                          <p className="text-sm font-semibold text-[#BE123C]">{matchesError}</p>
-                          <div className="mt-3">
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => void fetchMatches(true)}
-                            >
-                              <span>Coba Lagi</span>
-                            </Button>
-                          </div>
-                        </div>
-                      ) : matches.length === 0 ? (
-                        <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-6 text-center">
-                          <p className="text-sm font-bold text-[#111827]">
-                            Belum ada rekomendasi loker yang tersimpan
-                          </p>
-                          <p className="mt-1 text-xs text-[#5B6779]">
-                            Tekan tombol Segarkan Skor untuk mencocokkan CV aktif dengan lowongan
-                            terbaru di katalog.
-                          </p>
-                          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => void fetchMatches(true)}
-                            >
-                              <span>Hitung Kecocokan Sekarang</span>
-                            </Button>
-                            <Link
-                              href="/jobs"
-                              className={buttonVariants({ variant: "secondary", size: "sm" })}
-                            >
-                              <span>Jelajahi Katalog</span>
-                              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                            </Link>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                          {matches.map((job) => (
-                            <div key={job.id} className="flex flex-col">
-                              <MonogramJobCard
-                                job={job}
-                                className="flex-1 rounded-b-none border-b-0"
-                              />
-                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[12px] border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-2 text-[11px] text-[#334155]">
-                                <span className="font-semibold text-[#0F766E]">
-                                  Rincian Skor (<span className="tnum-strict">45</span>/
-                                  <span className="tnum-strict">35</span>/
-                                  <span className="tnum-strict">20</span>)
-                                </span>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span>
-                                    Semantik{" "}
-                                    <strong className="tnum-strict text-[#111827]">
-                                      {Math.round(job.vectorScore)}
-                                    </strong>
-                                    %
-                                  </span>
-                                  <span>·</span>
-                                  <span>
-                                    Skill{" "}
-                                    <strong className="tnum-strict text-[#111827]">
-                                      {Math.round(job.skillScore)}
-                                    </strong>
-                                    %
-                                  </span>
-                                  <span>·</span>
-                                  <span>
-                                    Profil{" "}
-                                    <strong className="tnum-strict text-[#111827]">
-                                      {Math.round(job.fitScore)}
-                                    </strong>
-                                    %
-                                  </span>
-                                </div>
-                              </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[12px] border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-2 text-[11px] text-[#334155]">
+                            <span className="font-semibold text-[#0F766E]">
+                              Rincian Skor (<span className="tnum-strict">45</span>/
+                              <span className="tnum-strict">35</span>/
+                              <span className="tnum-strict">20</span>)
+                            </span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span>
+                                Semantik{" "}
+                                <strong className="tnum-strict text-[#111827]">
+                                  {Math.round(job.vectorScore)}
+                                </strong>
+                                %
+                              </span>
+                              <span>·</span>
+                              <span>
+                                Skill{" "}
+                                <strong className="tnum-strict text-[#111827]">
+                                  {Math.round(job.skillScore)}
+                                </strong>
+                                %
+                              </span>
+                              <span>·</span>
+                              <span>
+                                Profil{" "}
+                                <strong className="tnum-strict text-[#111827]">
+                                  {Math.round(job.fitScore)}
+                                </strong>
+                                %
+                              </span>
                             </div>
-                          ))}
+                          </div>
                         </div>
-                      )}
+                      ))}
                     </div>
-                  </>
-                )}
+                  )}
+                </div>
               </section>
             </>
           ) : null}

@@ -1,3 +1,4 @@
+import { Briefcase, MapPin, Wallet } from "lucide-react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
@@ -6,18 +7,24 @@ import { Monogram } from "@/components/ui/Monogram";
 import {
   type CatalogJobCardItem,
   CLUSTER_META,
-  EMPLOYMENT_TYPE_LABELS,
+  formatCatalogSalaryDisplay,
+  formatEmploymentExperienceText,
   formatRelativeAgeId,
-  formatSalaryRangeText,
   getPortalDisplayLabel,
   WORK_MODE_LABELS,
 } from "@/lib/catalog/format";
 import { safeExternalUrl } from "@/lib/security/url";
+import { JobBookmarkButton, type SavedBookmarkRef } from "./JobBookmarkButton";
 
 export interface MonogramJobCardProps {
   job: CatalogJobCardItem;
   nowMs?: number;
   className?: string;
+  savedApplication?: SavedBookmarkRef | null;
+  canBookmark?: boolean;
+  bookmarkLoginHref?: string;
+  showBookmark?: boolean;
+  onSavedChange?: (jobId: string, next: SavedBookmarkRef | null) => void;
 }
 
 interface CardSkillBadge {
@@ -106,13 +113,26 @@ export function buildSkillBadges(job: CatalogJobCardItem): CardSkillBadge[] {
   return [{ label: clusterLabel, variant: "neutral" }];
 }
 
-export function MonogramJobCard({ job, nowMs, className }: MonogramJobCardProps) {
+export function MonogramJobCard({
+  job,
+  nowMs,
+  className,
+  savedApplication = null,
+  canBookmark = false,
+  bookmarkLoginHref,
+  showBookmark = true,
+  onSavedChange,
+}: MonogramJobCardProps) {
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
   const relativeAge = formatRelativeAgeId(job.postedAt ?? job.lastSeenAt, nowMs);
   const workModeLabel = WORK_MODE_LABELS[job.workMode] ?? job.workMode;
-  const employmentLabel = EMPLOYMENT_TYPE_LABELS[job.employmentType] ?? job.employmentType;
-  const salaryText = formatSalaryRangeText(job.salaryMin, job.salaryMax, job.salaryCurrency);
-  const hasExplicitSalary = job.salaryMin !== null || job.salaryMax !== null;
+  const employmentExperienceText = formatEmploymentExperienceText(
+    job.employmentType,
+    job.experienceLevel,
+    "short",
+  );
+  const clusterLabel = CLUSTER_META[job.categoryCluster]?.label ?? "Karier Digital";
+  const { text: salaryText, hasExplicitSalary } = formatCatalogSalaryDisplay(job);
   const cityText = job.city?.trim();
   const locationFact = cityText ? `${workModeLabel} · ${cityText}` : workModeLabel;
   const skillBadges = buildSkillBadges(job);
@@ -127,8 +147,8 @@ export function MonogramJobCard({ job, nowMs, className }: MonogramJobCardProps)
       )}
     >
       <div className="min-w-0">
-        {/* Line 1: Monogram + Portal/Age/Featured/Company + Optional Match Badge */}
-        <div className="flex items-start justify-between gap-3">
+        {/* Line 1: Monogram + Portal/Age/Featured/Company + Match Badge & Quick Bookmark */}
+        <div className="flex items-start justify-between gap-2.5">
           <div className="flex min-w-0 flex-1 items-start gap-3">
             <Monogram name={job.companyName} size="md" />
             <div className="min-w-0 flex-1">
@@ -144,55 +164,77 @@ export function MonogramJobCard({ job, nowMs, className }: MonogramJobCardProps)
               </div>
               <p
                 title={job.companyName}
-                className="mt-0.5 truncate text-[12.5px] font-medium text-[#5B6779]"
+                className="mt-0.5 line-clamp-2 text-[12.5px] font-semibold text-[#334155]"
               >
                 {job.companyName}
               </p>
             </div>
           </div>
 
-          {matchScore !== null ? (
-            <div
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold",
-                matchScore >= 70
-                  ? "border-[#86EFAC] bg-[#DCFCE7] text-[#15803D]"
-                  : "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]",
-              )}
-            >
-              <span className="tnum-strict font-extrabold">{matchScore}%</span>
-              <span>Cocok</span>
-            </div>
-          ) : null}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {matchScore !== null ? (
+              <div
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold",
+                  matchScore >= 70
+                    ? "border-[#86EFAC] bg-[#DCFCE7] text-[#15803D]"
+                    : "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]",
+                )}
+              >
+                <span className="tnum-strict font-extrabold">{matchScore}%</span>
+                <span>Cocok</span>
+              </div>
+            ) : null}
+
+            {showBookmark ? (
+              <JobBookmarkButton
+                jobId={job.id}
+                initialSaved={savedApplication}
+                canBookmark={canBookmark}
+                loginHref={bookmarkLoginHref}
+                onSavedChange={onSavedChange}
+              />
+            ) : null}
+          </div>
         </div>
 
-        {/* Line 2: 1-line Title */}
-        <h3 className="mt-3.5 min-w-0">
+        {/* Line 2: 2-line clamped Title */}
+        <h3 className="mt-2.5 min-w-0">
           <Link
             href={`/jobs/${job.id}`}
             title={job.title}
-            className="block truncate rounded text-[15.5px] font-bold leading-snug text-[#111827] transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+            className="flex min-h-[44px] items-center rounded text-[15.5px] font-bold leading-snug text-[#111827] transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
           >
-            {job.title}
+            <span className="line-clamp-2">{job.title}</span>
           </Link>
         </h3>
 
-        {/* Line 3: Compact Fact Strip */}
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px] text-[#334155]">
-          <span>{locationFact}</span>
-          <span aria-hidden="true" className="text-[#94A3B8]">
-            ·
+        {/* Line 3: Icon-led Quick-Scan Metadata */}
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px] text-[#334155]">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" aria-hidden="true" />
+            <span className="truncate">{locationFact}</span>
           </span>
-          <span>{employmentLabel}</span>
-          <span aria-hidden="true" className="text-[#94A3B8]">
-            ·
+
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <Briefcase className="h-3.5 w-3.5 shrink-0 text-[#5B6779]" aria-hidden="true" />
+            <span className="truncate">{employmentExperienceText}</span>
           </span>
+
           <span
             className={cn(
+              "inline-flex min-w-0 items-center gap-1.5",
               hasExplicitSalary ? "font-semibold text-[#0F766E]" : "font-medium text-[#5B6779]",
             )}
           >
-            {salaryText}
+            <Wallet
+              className={cn(
+                "h-3.5 w-3.5 shrink-0",
+                hasExplicitSalary ? "text-[#0F766E]" : "text-[#94A3B8]",
+              )}
+              aria-hidden="true"
+            />
+            <span className="truncate">{salaryText}</span>
           </span>
         </div>
 
@@ -203,7 +245,7 @@ export function MonogramJobCard({ job, nowMs, className }: MonogramJobCardProps)
               key={`${badge.variant}-${badge.label}`}
               variant={badge.variant}
               title={badge.label}
-              className="max-w-[148px] truncate text-[11.5px]"
+              className="max-w-[152px] truncate text-[11.5px]"
             >
               <span className="truncate">{badge.label}</span>
             </Chip>
@@ -211,19 +253,19 @@ export function MonogramJobCard({ job, nowMs, className }: MonogramJobCardProps)
         </div>
       </div>
 
-      {/* Line 5: Footer Row */}
-      <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#F1F5F9] pt-3.5">
+      {/* Line 5: Clean Footer Row */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-3.5">
         <span
           className={cn(
             "min-w-0 truncate text-xs",
-            job.matchSummary ? "font-medium text-[#15803D]" : "text-[#5B6779]",
+            job.matchSummary ? "font-semibold text-[#15803D]" : "font-medium text-[#5B6779]",
           )}
         >
           {job.matchSummary
             ? "Cocok dengan profilmu"
-            : safeUrl
-              ? "Lamar langsung di portal asli"
-              : "Terverifikasi · Sumber asli"}
+            : job.requiredSkills.length > 0
+              ? clusterLabel
+              : "Detail kualifikasi"}
         </span>
 
         <div className="flex shrink-0 items-center gap-1.5">

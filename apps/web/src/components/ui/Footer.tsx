@@ -16,7 +16,7 @@ export function Footer() {
           <Link
             href="/"
             aria-label="LamarIn Beranda"
-            className="inline-flex shrink-0 items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
           >
             <BrandMark size={24} decorative />
             <BrandWordmark size="xs" />

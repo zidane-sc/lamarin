@@ -2,7 +2,7 @@
 
 import { AlertTriangle, ArrowLeft, Info, LoaderCircle, MailCheck } from "lucide-react";
 import Link from "next/link";
-import { type FormEvent, useState } from "react";
+import { type SyntheticEvent, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
@@ -50,7 +50,7 @@ export function ForgotPasswordForm() {
     }
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSubmitting) {
       return;

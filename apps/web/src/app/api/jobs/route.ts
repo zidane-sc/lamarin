@@ -1,4 +1,9 @@
-import { getActiveCvRefForUser, InvalidCursorError, listActiveJobs } from "@lamarin/db";
+import {
+  getActiveCvRefForUser,
+  getSavedApplicationsByJobIds,
+  InvalidCursorError,
+  listActiveJobs,
+} from "@lamarin/db";
 import { getAuthSessionContext } from "@/lib/auth";
 import { InvalidCatalogQueryError, parseCatalogSearchParams } from "@/lib/catalog/query";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
@@ -39,7 +44,7 @@ export async function GET(req: Request) {
     const session = await timing.measure("auth", () => getAuthSessionContext());
     if (session?.isVerified) {
       const cvRef = await timing.measure("cvref", () => getActiveCvRefForUser(session.userId));
-      if (cvRef?.shareUnlockedAt) {
+      if (cvRef) {
         activeCvId = cvRef.id;
       }
     }
@@ -49,17 +54,31 @@ export async function GET(req: Request) {
         q: parsedQuery.q,
         cluster: parsedQuery.cluster,
         employmentTypes: parsedQuery.employmentTypes,
+        experienceLevels: parsedQuery.experienceLevels,
         workModes: parsedQuery.workModes,
         sourcePortals: parsedQuery.sourcePortals,
         city: parsedQuery.city,
         featuredOnly: parsedQuery.featuredOnly,
+        hasSalaryOnly: parsedQuery.hasSalaryOnly,
+        postedWithinDays: parsedQuery.postedWithinDays,
         sort: parsedQuery.sort,
         cursor: parsedQuery.cursor,
         limit: parsedQuery.limit,
+        diversifyCompanies: true,
         activeCvId,
         activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
       }),
     );
+
+    const savedJobMap =
+      session?.isVerified && result.items.length > 0
+        ? await timing.measure("db_saved", () =>
+            getSavedApplicationsByJobIds(
+              session.userId,
+              result.items.map((item) => item.id),
+            ),
+          )
+        : {};
 
     const cacheControl =
       session || hasSupabaseAuthCookie(req)
@@ -73,6 +92,7 @@ export async function GET(req: Request) {
         nextCursor: result.nextCursor,
         hasNextPage: result.hasNextPage,
         personalized: Boolean(activeCvId),
+        savedJobMap,
       },
       headers: {
         ...rl.headers,

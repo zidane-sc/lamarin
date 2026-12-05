@@ -534,14 +534,102 @@ export function normalizeCity(
 const SUMMARY_SKIP_PREFIX_REGEX =
   /^(?:job\s+description|deskripsi\s+pekerjaan|about\s+(?:the\s+)?(?:company|us|role)|tentang\s+(?:perusahaan|posisi)|responsibilities|tanggung\s+jawab|requirements|kualifikasi|persyaratan|qualifications)\s*:?\s*$/i;
 
+const ABBREVIATION_END_REGEX =
+  /(?:^|[\s(])(?:kab|kota|kec|kel|prov|ds|jl|no|pt|cv|ud|tbk|dr|ir|prof|min|maks|dll|dsb|dkk|tsb|e\.g|i\.e|vs|approx|s\.kom|s\.si|s\.t|s\.e|s\.pd|m\.kom|st)\.$/i;
+
+const OUT_OF_SCOPE_TITLE_REGEX =
+  /\b(?:cleaning\s+service|office\s+boy|office\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\s+guard|housekeeping|maid|field\s+collection|field\s+collector|desk\s+collection|tele\s*collection|penagihan\s+lapangan|debt\s+collector|tukang|kuli|juru\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|room\s+boy|helper\s+gudang|barback|bartender|cook|chef|kasir|cashier|kepala\s+shift|call\s+center|community\s+officer|gold\s+officer|customer\s+service|greeter|crew\s+outlet|bcrew|fitness\s+consultant|sales\s+motoris|canvasser|sales\s+generalis|sales\s+mikro|sales\s+fmcg|sales\s+mala|sales\s+pla|sales\s+area|sales\s+supervisor|credit\s+marketing\s+officer|field\s+sales|direct\s+sales|telesales|telemarketing|bar\s+captain|spg|spb|promotor|tentor|guru\s+(?:bimbel|les|bahasa|mandarin|english|inggris|matematika))\b/i;
+
+const IN_SCOPE_ROLE_OVERRIDE_REGEX =
+  /\b(?:software|developer|engineer|programmer|analyst|data|ui\s*\/?\s*ux|design(?:er)?|marketing|seo|sem|content|product|project|finance|accounting|akuntansi|audit|tax|pajak|hr|human\s+resources|admin(?:istrasi)?|coordinator)\b/i;
+
+const HARD_OUT_OF_SCOPE_REGEX =
+  /\b(?:field\s+collect(?:or|ion)|debt\s+collect(?:or)?|credit\s+marketing\s+officer|penagihan\s+lapangan)\b/i;
+
+export function isOutOfScopeJobListing(input: {
+  title: string;
+  categoryHint?: string | null;
+  descriptionRaw?: string;
+}): boolean {
+  const title = input.title.trim();
+  if (!title) {
+    return false;
+  }
+  if (!OUT_OF_SCOPE_TITLE_REGEX.test(title)) {
+    return false;
+  }
+  if (HARD_OUT_OF_SCOPE_REGEX.test(title)) {
+    return true;
+  }
+  return !IN_SCOPE_ROLE_OVERRIDE_REGEX.test(title);
+}
+
+function splitSentencesSafely(line: string): string[] {
+  const sentences: string[] = [];
+  let start = 0;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch !== "." && ch !== "!" && ch !== "?") {
+      continue;
+    }
+
+    const next = line[i + 1];
+    if (next !== undefined && !/\s/.test(next)) {
+      continue;
+    }
+
+    const candidate = line.slice(start, i + 1).trim();
+    if (ch === "." && ABBREVIATION_END_REGEX.test(candidate)) {
+      continue;
+    }
+
+    let nextIdx = i + 1;
+    while (nextIdx < line.length && /\s/.test(line[nextIdx] ?? "")) {
+      nextIdx += 1;
+    }
+
+    if (nextIdx >= line.length) {
+      if (candidate.length > 0) {
+        sentences.push(candidate);
+      }
+      start = line.length;
+      break;
+    }
+
+    if (/[A-Z0-9"'(]/.test(line[nextIdx] ?? "")) {
+      if (candidate.length > 0) {
+        sentences.push(candidate);
+      }
+      start = nextIdx;
+    }
+  }
+
+  if (start < line.length) {
+    const tail = line.slice(start).trim();
+    if (tail.length > 0) {
+      sentences.push(tail);
+    }
+  }
+
+  return sentences;
+}
+
 function truncateGracefully(text: string, maxLength: number): string {
   if (text.length <= maxLength) {
     return text;
   }
   const sliced = text.slice(0, maxLength - 3);
   const lastSpace = sliced.lastIndexOf(" ");
-  const boundary = lastSpace >= Math.floor(maxLength * 0.6) ? sliced.slice(0, lastSpace) : sliced;
-  return `${boundary.replace(/[,.;:\s]+$/, "")}...`;
+  let boundary = lastSpace >= Math.floor(maxLength * 0.6) ? sliced.slice(0, lastSpace) : sliced;
+
+  const lastOpenParen = boundary.lastIndexOf("(");
+  const lastCloseParen = boundary.lastIndexOf(")");
+  if (lastOpenParen > lastCloseParen && lastOpenParen >= Math.floor(maxLength * 0.45)) {
+    boundary = boundary.slice(0, lastOpenParen);
+  }
+
+  return `${boundary.replace(/[,.;:\s(-]+$/, "")}...`;
 }
 
 export function buildSummaryShort(input: {
@@ -565,8 +653,7 @@ export function buildSummaryShort(input: {
 
   const sentences: string[] = [];
   for (const line of lines) {
-    const parts = line
-      .split(/(?<=[.!?])\s+/)
+    const parts = splitSentencesSafely(line)
       .map((s) => s.trim())
       .filter((s) => s.length >= 24 && !SUMMARY_SKIP_PREFIX_REGEX.test(s));
     for (const part of parts) {

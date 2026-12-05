@@ -22,7 +22,7 @@ export interface DeepAdviceClientCardProps {
   jobId: string;
   initialAdvice: DeepMatchAdvice | null;
   hasCv: boolean;
-  isShareUnlocked: boolean;
+  isShareUnlocked?: boolean;
   loginHref?: string;
 }
 
@@ -41,17 +41,13 @@ export function DeepAdviceClientCard({
   jobId,
   initialAdvice,
   hasCv,
-  isShareUnlocked,
   loginHref,
 }: DeepAdviceClientCardProps) {
   const router = useRouter();
   const [advice, setAdvice] = useState<DeepMatchAdvice | null>(initialAdvice);
   const [isCached, setIsCached] = useState<boolean>(Boolean(initialAdvice));
   const [isGenerating, setIsGenerating] = useState(false);
-  const [isLockedByServer, setIsLockedByServer] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const isUnlocked = isShareUnlocked && !isLockedByServer;
 
   const handleGenerate = async () => {
     if (!hasCv || isGenerating) {
@@ -70,11 +66,10 @@ export function DeepAdviceClientCard({
       const json = (await response.json().catch(() => null)) as DeepReviewApiResponse | null;
 
       if (!response.ok || !json?.data?.advice) {
-        if (response.status === 403 || json?.error?.code === "SHARE_LOCKED") {
-          setIsLockedByServer(true);
+        if (response.status === 403) {
           setErrorMessage(
             json?.error?.message ??
-              "Bagikan hasil AI CV Review ke media sosial terlebih dahulu untuk membuka Saran Taktis AI.",
+              "Unggah atau pilih profil CV di Studio CV terlebih dahulu untuk membuat Saran Taktis AI.",
           );
           return;
         }
@@ -127,8 +122,8 @@ export function DeepAdviceClientCard({
             </h3>
             <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
               {isAuthRedirect
-                ? "Masuk dengan akun terverifikasi lalu unggah PDF CV untuk melihat alasan kecocokan, celah utama, poin CV yang perlu ditonjolkan, dan prediksi wawancara."
-                : "Unggah PDF CV terlebih dahulu agar AI dapat memetakan kecocokanmu, celah skill, poin CV yang wajib ditonjolkan, dan pertanyaan wawancara untuk posisi ini."}
+                ? "Masuk dengan akun terverifikasi lalu siapkan CV-mu (unggah PDF, tempel teks, atau pilih contoh CV) untuk melihat alasan kecocokan, celah utama, dan prediksi wawancara."
+                : "Siapkan CV di Studio CV (unggah PDF, tempel teks, atau pakai contoh CV) agar AI dapat memetakan kecocokan, celah skill, dan pertanyaan wawancara untuk posisi ini."}
             </p>
             <div className="mt-4">
               <Link
@@ -139,7 +134,7 @@ export function DeepAdviceClientCard({
                   className: "min-h-[44px]",
                 })}
               >
-                <span>{isAuthRedirect ? "Masuk & Unggah CV" : "Unggah PDF CV Sekarang"}</span>
+                <span>{isAuthRedirect ? "Masuk & Cek CV" : "Siapkan CV Sekarang"}</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
             </div>
@@ -207,47 +202,25 @@ export function DeepAdviceClientCard({
             wawancara khusus posisi ini.
           </div>
 
-          {!isUnlocked ? (
-            <div className="space-y-3 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-4">
-              <p className="text-xs leading-relaxed text-[#0F766E]">
-                Bagikan kartu skor AI CV Review ke media sosial sekali saja untuk membuka Saran
-                Taktis AI dan 30 rekomendasi lowongan paling cocok secara gratis.
-              </p>
-              <Link
-                href="/cv/share"
-                className={buttonVariants({
-                  variant: "primary",
-                  size: "md",
-                  className: "min-h-[44px] w-full sm:w-auto",
-                })}
-              >
-                <span>Bagikan ke Sosmed untuk Buka</span>
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Link>
+          {errorMessage ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3.5 text-xs font-medium text-[#BE123C]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{errorMessage}</span>
             </div>
-          ) : (
-            <>
-              {errorMessage ? (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3.5 text-xs font-medium text-[#BE123C]"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>{errorMessage}</span>
-                </div>
-              ) : null}
+          ) : null}
 
-              <Button
-                variant="primary"
-                size="lg"
-                onClick={handleGenerate}
-                className="min-h-[44px] w-full sm:w-auto"
-              >
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-                <span>Buat Saran Taktis AI</span>
-              </Button>
-            </>
-          )}
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={handleGenerate}
+            className="min-h-[44px] w-full sm:w-auto"
+          >
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            <span>Buat Saran Taktis AI</span>
+          </Button>
         </div>
       ) : null}
 

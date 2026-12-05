@@ -1,4 +1,9 @@
-import { type CatalogFacetsDto, getActiveCvRefForUser, listActiveJobs } from "@lamarin/db";
+import {
+  type CatalogFacetsDto,
+  getActiveCvRefForUser,
+  getSavedApplicationsByJobIds,
+  listActiveJobs,
+} from "@lamarin/db";
 import { getAuthSessionContext } from "@/lib/auth";
 import {
   getCachedCatalogFacets,
@@ -24,6 +29,13 @@ const EMPTY_FACETS: CatalogFacetsDto = {
     contract: 0,
     freelance: 0,
   },
+  experienceLevels: {
+    intern: 0,
+    fresh_grad: 0,
+    junior: 0,
+    mid: 0,
+    senior: 0,
+  },
   workModes: {
     remote: 0,
     hybrid: 0,
@@ -37,6 +49,7 @@ const EMPTY_FACETS: CatalogFacetsDto = {
     dealls: 0,
     remotive: 0,
   },
+  withSalaryCount: 0,
   topCities: [],
 };
 
@@ -53,21 +66,25 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
   const activeCvRef = session?.isVerified
     ? await getActiveCvRefForUser(session.userId).catch(() => null)
     : null;
-  const unlockedCvId = activeCvRef?.shareUnlockedAt ? activeCvRef.id : null;
+  const activeCvId = activeCvRef?.id ?? null;
 
   const [jobsResult, facetsResult] = await Promise.allSettled([
     listActiveJobs({
       q: parsedQuery.q,
       cluster: parsedQuery.cluster,
       employmentTypes: parsedQuery.employmentTypes,
+      experienceLevels: parsedQuery.experienceLevels,
       workModes: parsedQuery.workModes,
       sourcePortals: parsedQuery.sourcePortals,
       city: parsedQuery.city,
       featuredOnly: parsedQuery.featuredOnly,
+      hasSalaryOnly: parsedQuery.hasSalaryOnly,
+      postedWithinDays: parsedQuery.postedWithinDays,
       sort: parsedQuery.sort,
       limit: parsedQuery.limit,
-      activeCvId: unlockedCvId,
-      activeCvUserId: unlockedCvId && session?.isVerified ? session.userId : null,
+      diversifyCompanies: true,
+      activeCvId,
+      activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
     }),
     getCachedCatalogFacets(),
   ]);
@@ -83,6 +100,14 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
 
   const facets = facetsResult.status === "fulfilled" ? facetsResult.value : EMPTY_FACETS;
 
+  const initialSavedJobMap =
+    session?.isVerified && initialJobs.length > 0
+      ? await getSavedApplicationsByJobIds(
+          session.userId,
+          initialJobs.map((job) => job.id),
+        ).catch(() => ({}))
+      : {};
+
   return (
     <CatalogExplorer
       initialJobs={initialJobs}
@@ -91,7 +116,9 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       facets={facets}
       initialQuery={parsedQuery}
       isAuthenticated={Boolean(session)}
-      initialPersonalized={Boolean(unlockedCvId)}
+      isVerifiedUser={Boolean(session?.isVerified)}
+      initialPersonalized={Boolean(activeCvId)}
+      initialSavedJobMap={initialSavedJobMap}
       initialLoadError={initialLoadError}
       initialNowMs={Date.now()}
     />

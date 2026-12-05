@@ -695,7 +695,7 @@ describe("ai-search repository", () => {
       expect(mainSql).toContain("j.status = 'active' AND j.embedding IS NOT NULL");
       expect(mainSql).toContain("j.embedding_model =");
       expect(mainSql).toContain("j.embedding <=>");
-      expect(mainSql).toContain("share_unlocked_at IS NOT NULL");
+      expect(mainSql).toContain("LEFT JOIN public.cv_profiles cp");
       expect(mainSql).toContain("job_match_reviews");
       expect(mainSql).toContain("preferredSkills");
       expect(mainSql).not.toContain("description_raw");
@@ -886,7 +886,6 @@ describe("ai-search repository", () => {
       const scopedVectorSql = mockState.txExecutedQueries[3]?.sql ?? "";
       const scopedVectorParams = mockState.txExecutedQueries[3]?.params ?? [];
       expect(scopedVectorSql).toContain("cp.user_id =");
-      expect(scopedVectorSql).toContain("cp.share_unlocked_at IS NOT NULL");
       expect(scopedVectorParams).toContain(cvId);
       expect(scopedVectorParams).toContain(userId);
 
@@ -940,7 +939,6 @@ describe("ai-search repository", () => {
         ? dialect.sqlToQuery(detCall.leftJoins[0].on)
         : null;
       expect(detCvJoin?.sql).toContain("user_id");
-      expect(detCvJoin?.sql).toContain("share_unlocked_at");
       expect(detCvJoin?.params).toEqual([cvId, userId]);
 
       // 4. Deterministic path with null activeCvUserId -> skips CV join completely

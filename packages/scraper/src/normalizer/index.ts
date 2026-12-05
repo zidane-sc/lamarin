@@ -3,6 +3,7 @@ export {
   classifyCategoryCluster,
   computeJobContentHash,
   decodeHtmlEntities,
+  isOutOfScopeJobListing,
   MAX_SUMMARY_LENGTH,
   normalizeCity,
   normalizeEmploymentType,

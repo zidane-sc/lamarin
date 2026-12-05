@@ -25,7 +25,7 @@ describe("catalog query parser & formatters", () => {
 
   it("parses multi-value filters cleanly in strict mode", () => {
     const params = new URLSearchParams(
-      "q=golang&cluster=software-it&type=internship,full_time&mode=remote&mode=hybrid&source=dealls,kalibrr&city=Jakarta&featured=true&sort=salary_desc&limit=15",
+      "q=golang&cluster=software-it&type=internship,full_time&level=intern,fresh_grad&mode=remote&mode=hybrid&source=dealls,kalibrr&city=Jakarta&featured=true&has_salary=true&posted_days=7&sort=salary_desc&limit=15",
     );
 
     const parsed = parseCatalogSearchParams(params, { strict: true });
@@ -34,10 +34,13 @@ describe("catalog query parser & formatters", () => {
       q: "golang",
       cluster: "software-it",
       employmentTypes: ["internship", "full_time"],
+      experienceLevels: ["intern", "fresh_grad"],
       workModes: ["remote", "hybrid"],
       sourcePortals: ["dealls", "kalibrr"],
       city: "Jakarta",
       featuredOnly: true,
+      hasSalaryOnly: true,
+      postedWithinDays: 7,
       sort: "salary_desc",
       cursor: null,
       limit: 15,
@@ -72,7 +75,7 @@ describe("catalog query parser & formatters", () => {
   it("formats Indonesian Rupiah and foreign salary ranges cleanly", () => {
     expect(formatSalaryRangeText(4_000_000, 5_500_000, "IDR")).toBe("Rp 4–5,5 jt/bln");
     expect(formatSalaryRangeText(5_000_000, 5_000_000, "IDR")).toBe("Rp 5 jt/bln");
-    expect(formatSalaryRangeText(null, null, "IDR")).toBe("Gaji kompetitif");
+    expect(formatSalaryRangeText(null, null, "IDR")).toBe("Gaji tidak ditampilkan");
     expect(formatSalaryRangeText(3500, 5000, "USD")).toBe("USD 3.5rb–5rb");
   });
 
@@ -81,5 +84,287 @@ describe("catalog query parser & formatters", () => {
     expect(formatRelativeAgeId("2026-12-03T10:00:00.000Z", now)).toBe("2 jam lalu");
     expect(formatRelativeAgeId("2026-12-02T10:00:00.000Z", now)).toBe("Kemarin");
     expect(formatRelativeAgeId(null, now)).toBe("Baru diperbarui");
+  });
+
+  it("sanitizes legacy truncated summaries and legacy concatenated Glints descriptions", () => {
+    expect(
+      formatModule.sanitizeSummaryShortDisplay(
+        "Lowongan SALES GENERALIS BANK MANDIRI PENEMPATAN UJUNG TANJUNG di PT Puriasri Bhaktikarya (Kab.",
+        "Fallback",
+      ),
+    ).toBe(
+      "Lowongan SALES GENERALIS BANK MANDIRI PENEMPATAN UJUNG TANJUNG di PT Puriasri Bhaktikarya...",
+    );
+
+    const cleanedDesc = formatModule.formatJobDescriptionDisplay(
+      "Lowongan SALES GENERALIS di PT Puriasri Bhaktikarya (Kab. Rokan Hilir, Riau). Keahlian dan kategori: Perusahaan Premium, Perusahaan Premium, Penuh Waktu, Penuh Waktu, 1-3 tahun, Minimal Diploma (D1 - D4), Communication. Ringkasan kartu: SALES GENERALISGaji Tidak DitampilkanPerusahaan Premium",
+    );
+    expect(cleanedDesc).not.toContain("Perusahaan Premium");
+    expect(cleanedDesc).not.toContain("Ringkasan kartu:");
+    expect(cleanedDesc).toContain("- Tipe Pekerjaan: Penuh Waktu");
+    expect(cleanedDesc).toContain("- Pengalaman: 1-3 tahun");
+    expect(cleanedDesc).toContain("- Pendidikan Minimal: Minimal Diploma (D1 - D4)");
+    expect(cleanedDesc).toContain("- Keahlian & Kategori: Communication");
+
+    expect(
+      formatModule.formatJobDescriptionDisplay("Membangun backend API dengan Golang & PostgreSQL."),
+    ).toBe("Membangun backend API dengan Golang & PostgreSQL.");
+  });
+
+  it("selects diverse companies, portals, and clusters for homepage preview cards", () => {
+    const sample = [
+      {
+        id: "1",
+        title: "CLEANING SERVICE",
+        companyName: "PT Spam",
+        sourcePortal: "glints",
+        categoryCluster: "product-ops",
+      },
+      {
+        id: "2",
+        title: "Sales 1",
+        companyName: "PT Spam",
+        sourcePortal: "glints",
+        categoryCluster: "product-ops",
+      },
+      {
+        id: "3",
+        title: "Sales 2",
+        companyName: "PT Spam",
+        sourcePortal: "glints",
+        categoryCluster: "product-ops",
+      },
+      {
+        id: "4",
+        title: "Backend Intern",
+        companyName: "PT A",
+        sourcePortal: "dealls",
+        categoryCluster: "software-it",
+      },
+      {
+        id: "5",
+        title: "Data Analyst",
+        companyName: "PT B",
+        sourcePortal: "kalibrr",
+        categoryCluster: "data-analytics",
+      },
+      {
+        id: "6",
+        title: "UI/UX Intern",
+        companyName: "PT C",
+        sourcePortal: "karirhub",
+        categoryCluster: "uiux-design",
+      },
+      {
+        id: "7",
+        title: "Content Writer",
+        companyName: "PT D",
+        sourcePortal: "glints",
+        categoryCluster: "digital-marketing",
+      },
+      {
+        id: "8",
+        title: "Finance Staff",
+        companyName: "PT E",
+        sourcePortal: "dealls",
+        categoryCluster: "finance-admin",
+      },
+      {
+        id: "9",
+        title: "Product Ops",
+        companyName: "PT F",
+        sourcePortal: "remotive",
+        categoryCluster: "product-ops",
+      },
+    ];
+
+    const picked = formatModule.selectDiverseHomeJobs(sample, 6);
+    expect(picked).toHaveLength(6);
+    expect(picked.some((item) => item.title === "CLEANING SERVICE")).toBe(false);
+    expect(new Set(picked.map((item) => item.companyName)).size).toBe(6);
+    expect(new Set(picked.map((item) => item.sourcePortal)).size).toBeGreaterThanOrEqual(4);
+  });
+
+  it("deduplicates Magang labels and suppresses Kalibrr PHP salary leak cleanly", () => {
+    expect(formatModule.formatEmploymentExperienceText("internship", "intern", "short")).toBe(
+      "Magang / Intern",
+    );
+    expect(formatModule.formatEmploymentExperienceText("internship", "intern", "full")).toBe(
+      "Magang / Mahasiswa",
+    );
+    expect(formatModule.formatEmploymentExperienceText("full_time", "intern", "short")).toBe(
+      "Magang / Intern",
+    );
+    expect(formatModule.formatEmploymentExperienceText("full_time", "intern", "full")).toBe(
+      "Magang / Mahasiswa",
+    );
+    expect(formatModule.formatEmploymentExperienceText("full_time", "fresh_grad", "short")).toBe(
+      "Full-time · Fresh Grad",
+    );
+
+    expect(
+      formatModule.formatCatalogSalaryDisplay({
+        salaryMin: 10524,
+        salaryMax: 14031,
+        salaryCurrency: "PHP",
+        sourcePortal: "kalibrr",
+      }),
+    ).toEqual({
+      text: "Gaji tidak ditampilkan",
+      hasExplicitSalary: false,
+    });
+
+    expect(
+      formatModule.formatCatalogSalaryDisplay({
+        salaryMin: 9_000,
+        salaryMax: 12_000,
+        salaryCurrency: "IDR",
+        sourcePortal: "kalibrr",
+      }),
+    ).toEqual({
+      text: "Gaji tidak ditampilkan",
+      hasExplicitSalary: false,
+    });
+
+    const dedupedBullets = formatModule.dedupeDescriptionBlocksWithSummary(
+      formatModule.parsePlainTextDescription(
+        [
+          "- Create and develop patterns based on product designs and specifications.",
+          "- Perform pattern development and revisions using 2D and 3D software.",
+          "- Coordinate with sample room and production teams.",
+        ].join("\n"),
+      ),
+      "Create and develop patterns based on product designs and specifications. Perform pattern development and revisions using 2D and 3D software.",
+    );
+    expect(dedupedBullets).toEqual([
+      {
+        id: "list-1",
+        type: "list",
+        items: [{ id: "li-1-3", text: "Coordinate with sample room and production teams." }],
+      },
+    ]);
+
+    const dedupedSeparatedBullets = formatModule.dedupeDescriptionBlocksWithSummary(
+      formatModule.parsePlainTextDescription(
+        [
+          "- Assist in creating and updating technical documentation, including user guides, SOPs, and FAQs.",
+          "",
+          "- Collaborate with IT and business teams to gather and understand technical information.",
+          "",
+          "- Translate technical concepts into clear and easy-to-understand documentation.",
+        ].join("\n"),
+      ),
+      "Assist in creating and updating technical documentation, including user guides, SOPs, and FAQs. Collaborate with IT and business teams to gather and understand technical information.",
+    );
+    expect(dedupedSeparatedBullets).toEqual([
+      {
+        id: "list-3",
+        type: "list",
+        items: [
+          {
+            id: "li-3-1",
+            text: "Translate technical concepts into clear and easy-to-understand documentation.",
+          },
+        ],
+      },
+    ]);
+
+    const dedupedWithHeading = formatModule.dedupeDescriptionBlocksWithSummary(
+      formatModule.parsePlainTextDescription(
+        [
+          "Job Summary",
+          "",
+          "The Accounting Supervisor is responsible for overseeing the company's accounting operations.",
+          "",
+          "- Prepare monthly financial statements.",
+        ].join("\n"),
+      ),
+      "The Accounting Supervisor is responsible for overseeing the company's accounting operations.",
+    );
+    expect(dedupedWithHeading).toEqual([
+      {
+        id: "list-3",
+        type: "list",
+        items: [{ id: "li-3-1", text: "Prepare monthly financial statements." }],
+      },
+    ]);
+
+    expect(
+      formatModule.formatCatalogSalaryDisplay({
+        salaryMin: 5_000_000,
+        salaryMax: 7_500_000,
+        salaryCurrency: "IDR",
+        sourcePortal: "dealls",
+      }),
+    ).toEqual({
+      text: "Rp 5–7,5 jt/bln",
+      hasExplicitSalary: true,
+    });
+
+    const homepageSample = [
+      {
+        id: "call-center",
+        title: "CALL CENTER PENEMPATAN YOGYAKARTA (INTERNSHIP)",
+        companyName: "PT Puriasri",
+        sourcePortal: "glints",
+        categoryCluster: "product-ops",
+        requiredSkills: [],
+        salaryMin: null,
+        salaryMax: null,
+        salaryCurrency: "IDR",
+        experienceLevel: "intern",
+      },
+      {
+        id: "tech-writer",
+        title: "Technical Writer Internship",
+        companyName: "PT Berlian Sistem Informasi",
+        sourcePortal: "kalibrr",
+        categoryCluster: "software-it",
+        requiredSkills: ["Markdown", "Git", "REST API"],
+        salaryMin: null,
+        salaryMax: null,
+        salaryCurrency: "IDR",
+        experienceLevel: "intern",
+      },
+      {
+        id: "sales-mala",
+        title: "SALES MALA DAN PLA BANK MANDIRI PENEMPATAN BANDUNG",
+        companyName: "PT Puriasri Bhaktikarya",
+        sourcePortal: "glints",
+        categoryCluster: "product-ops",
+        requiredSkills: [],
+        salaryMin: null,
+        salaryMax: null,
+        salaryCurrency: "IDR",
+        experienceLevel: "junior",
+      },
+      {
+        id: "supply-senior",
+        title: "Supply Planner Senior",
+        companyName: "Evolene Group",
+        sourcePortal: "dealls",
+        categoryCluster: "data-analytics",
+        requiredSkills: ["Power BI", "Looker", "SQL"],
+        salaryMin: 9_000_000,
+        salaryMax: 12_000_000,
+        salaryCurrency: "IDR",
+        experienceLevel: "senior",
+      },
+      {
+        id: "admin-pajak",
+        title: "Admin Pajak",
+        companyName: "PT Bintang Sempurna",
+        sourcePortal: "dealls",
+        categoryCluster: "finance-admin",
+        requiredSkills: ["Accounting", "Taxation"],
+        salaryMin: 4_000_000,
+        salaryMax: 5_000_000,
+        salaryCurrency: "IDR",
+        experienceLevel: "fresh_grad",
+      },
+    ];
+
+    const pickedRich = formatModule.selectDiverseHomeJobs(homepageSample, 2);
+    expect(pickedRich.map((j) => j.id)).toEqual(["admin-pajak", "tech-writer"]);
   });
 });

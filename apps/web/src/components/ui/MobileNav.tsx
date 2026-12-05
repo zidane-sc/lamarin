@@ -18,7 +18,7 @@ export interface NavItem {
 }
 
 export const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
-  { label: "Lowongan", href: "/jobs", matchHome: true },
+  { label: "Lowongan", href: "/jobs" },
   { label: "Cari AI", href: "/ai-search" },
   { label: "Cek CV", href: "/cv" },
   { label: "Tracker", href: "/tracker" },

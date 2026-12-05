@@ -22,7 +22,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
     ? await getJobDetailById(job.id, {
         userId: session.userId,
         activeCvId: activeCvRef?.id ?? null,
-        isCvShareUnlocked: Boolean(activeCvRef?.shareUnlockedAt),
+        isCvShareUnlocked: true,
       }).catch(() => null)
     : null;
 
@@ -35,6 +35,79 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
     : !session.isVerified
       ? "/verify-email"
       : "/cv";
+
+  if (!session?.isVerified) {
+    return (
+      <div className="bg-midnight-petrol rounded-[14px] border border-[#134E4A] p-6 text-white shadow-proof">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/30 bg-[#2DD4BF]/10 px-2.5 py-0.5 text-xs font-semibold text-[#2DD4BF]">
+          <Sparkles className="h-3 w-3" aria-hidden="true" />
+          AI Copilot &amp; Pelacak Lamaran
+        </span>
+
+        <h2 className="mt-3 text-lg font-bold leading-snug text-white">
+          Siapkan Lamaran Lebih Tepat untuk Posisi Ini
+        </h2>
+        <p className="mt-1.5 text-xs leading-relaxed text-white/80">
+          Satu akun gratis membuka seluruh asisten lamaran untuk{" "}
+          <span className="font-semibold text-white">{job.title}</span> di {portalLabel}:
+        </p>
+
+        {/* Visual Sample Breakdown Preview */}
+        <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3.5 text-xs">
+          <div className="flex items-center justify-between text-white/85">
+            <span>Contoh Formula Kecocokan</span>
+            <span className="font-bold text-[#4ADE80]">
+              <span className="tnum-strict">45</span> / <span className="tnum-strict">35</span> /{" "}
+              <span className="tnum-strict">20</span>
+            </span>
+          </div>
+          <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-white/15">
+            <div className="h-full bg-[#2DD4BF]" style={{ width: "45%" }} />
+            <div className="h-full bg-[#4ADE80]" style={{ width: "35%" }} />
+            <div className="h-full bg-[#FBBF24]" style={{ width: "20%" }} />
+          </div>
+          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-white/75">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-[#2DD4BF]" />
+              Semantik 45%
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-[#4ADE80]" />
+              Skill 35%
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-[#FBBF24]" />
+              Profil 20%
+            </span>
+          </div>
+        </div>
+
+        <ul className="mt-4 space-y-2 text-xs text-white/90">
+          <li className="flex items-start gap-2">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2DD4BF]" aria-hidden="true" />
+            <span>
+              <strong className="font-semibold text-white">Simpan ke Pelacak 1-Klik:</strong> Pantau
+              progres &amp; catatan wawancara.
+            </span>
+          </li>
+          <li className="flex items-start gap-2">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#4ADE80]" aria-hidden="true" />
+            <span>
+              <strong className="font-semibold text-white">Saran Taktis &amp; Draf Surat:</strong>{" "}
+              Deteksi celah skill, pertanyaan wawancara, dan draf surat instan ID/EN.
+            </span>
+          </li>
+        </ul>
+
+        <Link
+          href={authActionHref}
+          className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-4 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2DD4BF]"
+        >
+          <span>{!session ? "Masuk Gratis & Aktifkan →" : "Verifikasi Email & Aktifkan →"}</span>
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -53,8 +126,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
           initialApplication={
             savedApplication ? { id: savedApplication.id, status: savedApplication.status } : null
           }
-          canSave={Boolean(session?.isVerified)}
-          loginHref={!session ? `/login?next=/jobs/${job.id}` : "/verify-email"}
+          canSave
           className="w-full sm:w-full"
         />
       </div>
@@ -113,7 +185,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
 
             <div>
               <div className="mb-1 flex justify-between text-white/85">
-                <span>Kesesuaian Lokasi &amp; Sistem</span>
+                <span>Kecocokan Lokasi &amp; Level</span>
                 <span className="tnum-strict font-bold">{Math.round(matchReview.fitScore)}%</span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-white/15">
@@ -128,10 +200,10 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
           </div>
 
           {matchReview.matchedSkills.length > 0 || matchReview.missingSkills.length > 0 ? (
-            <div className="mt-4 flex flex-wrap gap-1.5 rounded-xl border border-white/10 bg-black/20 p-3">
+            <div className="mt-4 flex flex-wrap gap-1.5 border-t border-white/15 pt-4">
               {matchReview.matchedSkills.slice(0, 3).map((skill) => (
                 <span
-                  key={`matched-${skill}`}
+                  key={`match-${skill}`}
                   className="rounded-full border border-[#86EFAC]/40 bg-[#DCFCE7]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#4ADE80]"
                 >
                   ✓ {skill}
@@ -171,58 +243,19 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
             Cek Kecocokan CV × Lowongan Ini
           </h2>
           <p className="mt-1.5 text-xs leading-relaxed text-white/80">
-            Ketahui seberapa siap CV kamu untuk peran{" "}
-            <span className="font-semibold text-white">{job.title}</span> sebelum melamar ke{" "}
-            {portalLabel}.
+            {activeCvRef
+              ? "Buka studio CV untuk menyegarkan peringkat kecocokan terhadap lowongan terbaru."
+              : "Unggah PDF, tempel teks, atau pilih contoh CV agar sistem langsung menghitung kecocokan untuk posisi ini."}
           </p>
 
-          <ul className="mt-4 space-y-2.5 text-xs text-white/90">
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2DD4BF]" aria-hidden="true" />
-              <span>
-                <strong className="font-semibold text-white">Profil &amp; Pengalaman:</strong>{" "}
-                Perbandingan relevansi peran &amp; proyek kamu.
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#4ADE80]" aria-hidden="true" />
-              <span>
-                <strong className="font-semibold text-white">Kecocokan Skill:</strong> Deteksi skill
-                yang sudah terpenuhi dan celah skill kunci.
-              </span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#FBBF24]" aria-hidden="true" />
-              <span>
-                <strong className="font-semibold text-white">Lokasi &amp; Sistem Kerja:</strong>{" "}
-                Penyelarasan preferensi remote/on-site dan tingkat pengalaman.
-              </span>
-            </li>
-          </ul>
-
-          {(() => {
-            const ctaHref = !session?.isVerified
-              ? authActionHref
-              : activeCvRef && !activeCvRef.shareUnlockedAt
-                ? "/cv/share"
-                : "/cv";
-            const ctaLabel = !session
-              ? "Masuk untuk Cek Kecocokan →"
-              : !session.isVerified
-                ? "Verifikasi Email & Cek CV →"
-                : activeCvRef && !activeCvRef.shareUnlockedAt
-                  ? "Buka Kunci Skor via Bagikan →"
-                  : "Cek Kecocokan dengan CV-mu →";
-
-            return (
-              <Link
-                href={ctaHref}
-                className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-4 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2DD4BF]"
-              >
-                <span>{ctaLabel}</span>
-              </Link>
-            );
-          })()}
+          <Link
+            href="/cv"
+            className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-4 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4]"
+          >
+            <span>
+              {activeCvRef ? "Segarkan Skor Kecocokan →" : "Cek Kecocokan dengan CV-mu →"}
+            </span>
+          </Link>
         </div>
       )}
 
@@ -230,7 +263,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
         jobId={job.id}
         initialAdvice={deepAdvice}
         hasCv={Boolean(activeCvRef)}
-        isShareUnlocked={Boolean(activeCvRef?.shareUnlockedAt)}
+        isShareUnlocked
         loginHref={authActionHref}
       />
 
@@ -245,7 +278,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
               }
             : null
         }
-        canGenerate={Boolean(session?.isVerified)}
+        canGenerate
         loginHref={authActionHref}
       />
     </div>

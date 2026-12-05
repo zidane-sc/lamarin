@@ -47,7 +47,7 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       const cvRef = await timing.measure("cvref", () => getActiveCvRefForUser(session.userId));
       if (cvRef) {
         activeCvId = cvRef.id;
-        isCvShareUnlocked = Boolean(cvRef.shareUnlockedAt);
+        isCvShareUnlocked = true;
       }
     }
 

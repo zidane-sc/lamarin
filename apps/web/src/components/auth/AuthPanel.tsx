@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
+import { isGoogleOAuthEnabled } from "@/lib/auth/client-config";
 import { safeRedirectPath } from "@/lib/security/url";
 import { mapInitialAuthError } from "./authErrors";
 import { GoogleOAuthButton } from "./GoogleOAuthButton";
@@ -163,21 +164,27 @@ export function AuthPanel({
             </div>
           ) : null}
 
-          <div className="mt-5">
-            <GoogleOAuthButton
-              nextPath={safeNext}
-              disabled={isSubmitting}
-              onBeforeRedirect={() => setErrorMessage(null)}
-              onLoadingChange={setIsGoogleLoading}
-              onError={setErrorMessage}
-            />
-          </div>
+          {isGoogleOAuthEnabled() ? (
+            <>
+              <div className="mt-5">
+                <GoogleOAuthButton
+                  nextPath={safeNext}
+                  disabled={isSubmitting}
+                  onBeforeRedirect={() => setErrorMessage(null)}
+                  onLoadingChange={setIsGoogleLoading}
+                  onError={setErrorMessage}
+                />
+              </div>
 
-          <div className="my-5 flex items-center gap-3">
-            <span className="h-px flex-1 bg-[#E5E7EB]" aria-hidden="true" />
-            <span className="text-xs font-medium text-[#5B6779]">atau gunakan email</span>
-            <span className="h-px flex-1 bg-[#E5E7EB]" aria-hidden="true" />
-          </div>
+              <div className="my-5 flex items-center gap-3">
+                <span className="h-px flex-1 bg-[#E5E7EB]" aria-hidden="true" />
+                <span className="text-xs font-medium text-[#5B6779]">atau gunakan email</span>
+                <span className="h-px flex-1 bg-[#E5E7EB]" aria-hidden="true" />
+              </div>
+            </>
+          ) : (
+            <div className="mt-5" />
+          )}
 
           {activeTab === "login" ? (
             <LoginForm
