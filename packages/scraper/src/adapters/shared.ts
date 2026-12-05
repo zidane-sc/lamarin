@@ -76,7 +76,7 @@ export function clampAdapterLimit(limit: number): number {
   if (!Number.isFinite(limit) || limit <= 0) {
     return 100;
   }
-  return Math.min(Math.floor(limit), 400);
+  return Math.min(Math.floor(limit), 500);
 }
 
 const INDONESIA_ELIGIBLE_REMOTE_LOCATION_REGEX =

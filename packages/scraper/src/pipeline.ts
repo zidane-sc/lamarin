@@ -39,7 +39,7 @@ import {
 
 export { redactScraperErrorMessage } from "./polite-http";
 
-export const DEFAULT_PIPELINE_LIMIT = 250;
+export const DEFAULT_PIPELINE_LIMIT = 400;
 export const DEFAULT_ARCHIVE_STALE_DAYS = 30;
 export const DEFAULT_EMBED_BATCH_SIZE = 25;
 export const DEFAULT_UPSERT_CHUNK_SIZE = 50;
@@ -1235,7 +1235,7 @@ export async function runScraperPipeline(
 
         const normalized: NormalizedJobRecord[] = [];
         const companyCountsInBatch = new Map<string, number>();
-        const MAX_PER_COMPANY_IN_BATCH = 5;
+        const MAX_PER_COMPANY_IN_BATCH = 7;
 
         for (const rawJob of fetchResult.jobs) {
           if (isOutOfScopeJobListing(rawJob)) {

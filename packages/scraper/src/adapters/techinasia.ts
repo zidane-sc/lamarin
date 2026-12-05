@@ -316,170 +316,198 @@ export const techinasiaAdapter: JobScraperAdapter = {
 
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
-    const maxPages = Math.min(20, Math.max(2, Math.ceil(limit / 15) + 2));
+    const maxPages = Math.min(25, Math.max(2, Math.ceil(limit / 15) + 2));
     const jobs: RawScrapedJob[] = [];
     const seenIds = new Set<string>();
     const warnings: string[] = [];
 
+    const passes: Array<{ extraQuery: string; maxPages: number; isFiltered: boolean }> = [
+      { extraQuery: "&experience_max=0", maxPages: 2, isFiltered: true },
+      { extraQuery: "&experience_max=1", maxPages: 3, isFiltered: true },
+      { extraQuery: "&experience_max=2", maxPages: 3, isFiltered: true },
+      { extraQuery: "", maxPages, isFiltered: false },
+    ];
+
     try {
-      for (let page = 1; page <= maxPages; page += 1) {
-        if (jobs.length >= limit) {
-          break;
-        }
-
-        const endpoint = `https://www.techinasia.com/api/2.0/job-postings?page=${page}&limit=25`;
-        const response = await politeFetch(endpoint, {
-          allowedHosts: this.allowedHosts,
-          timeoutMs: options.timeoutMs,
-          delayMs: options.requestDelayMs,
-          headers: {
-            "User-Agent": TIA_BROWSER_USER_AGENT,
-            Accept: "application/json, text/html;q=0.9, */*;q=0.8",
-          },
-          fetchImpl: options.fetchImpl,
-          dnsLookup: options.dnsLookup,
-          logger: options.logger,
-        });
-
-        const rawBody = await response.text();
-        if (isJsChallenge(response.status, rawBody)) {
-          if (jobs.length > 0) {
-            warnings.push(`Tech in Asia stopped at page ${page} due to JS challenge`);
-            break;
-          }
-          return {
-            jobs: [],
-            warnings: ["Tech in Asia protected by JS challenge — skipped politely"],
-            status: "partial",
-            errorSummary: `JS challenge / HTTP ${response.status}`,
-          };
-        }
-
-        if (!response.ok) {
-          if (jobs.length > 0) {
-            warnings.push(`Tech in Asia page ${page} returned HTTP ${response.status}`);
-            break;
-          }
-          return {
-            jobs: [],
-            warnings: [`Tech in Asia returned HTTP ${response.status}`],
-            status: "failed",
-            errorSummary: `HTTP ${response.status}`,
-          };
-        }
-
-        if (rawBody.trimStart().startsWith("<")) {
-          const htmlJobs = parseTechInAsiaHtml(rawBody, limit);
-          if (htmlJobs.length === 0) {
-            return {
-              jobs: [],
-              warnings: ["No valid Tech in Asia job items extracted"],
-              status: "partial",
-              errorSummary: "No valid Tech in Asia job items extracted",
-            };
-          }
-          return {
-            jobs: htmlJobs,
-            warnings,
-            status: "success",
-          };
-        }
-
-        let parsedJson: unknown;
-        try {
-          parsedJson = JSON.parse(rawBody);
-        } catch {
-          warnings.push(`Tech in Asia page ${page} returned invalid JSON`);
-          break;
-        }
-
-        const envelope = tiaApiEnvelopeSchema.safeParse(parsedJson);
-        if (!envelope.success || envelope.data.data.length === 0) {
-          break;
-        }
-
-        let addedInPage = 0;
-        for (const entry of envelope.data.data) {
+      for (const pass of passes) {
+        let consecutiveZeroAdded = 0;
+        for (let page = 1; page <= pass.maxPages; page += 1) {
           if (jobs.length >= limit) {
             break;
           }
-          const validated = tiaApiPostingSchema.safeParse(entry);
-          if (!validated.success) {
-            continue;
-          }
-          const item = validated.data;
-          const externalId = item.id.trim();
-          const title = item.title.trim();
-          if (!externalId || !title || seenIds.has(externalId)) {
-            continue;
-          }
 
-          const countryName = firstNonEmpty(item.city?.country?.name);
-          const isIndonesia = countryName !== null && /\bindonesia\b/i.test(countryName);
-          const isRemoteGlobal = Boolean(item.is_remote) && countryName === null;
-          if (!isIndonesia && !isRemoteGlobal) {
-            continue;
-          }
-
-          seenIds.add(externalId);
-          addedInPage += 1;
-
-          const cityName = firstNonEmpty(item.city?.name);
-          const locationRaw =
-            [cityName, countryName].filter(Boolean).join(", ") ||
-            (item.is_remote ? "Remote Global" : "Indonesia");
-
-          const companyName = firstNonEmpty(item.company?.name) ?? "Startup Tech in Asia";
-          const avatarImage = item.company?.entity?.images?.find(
-            (img) => img.type === "avatar" && img.url,
-          );
-          const companyLogoUrl = firstNonEmpty(avatarImage?.url);
-
-          const rawSkills = (item.job_skills ?? [])
-            .map((s) => firstNonEmpty(s.name))
-            .filter((s): s is string => s !== null);
-
-          const workModeHint =
-            firstNonEmpty(item.work_arrangement) ?? (item.is_remote ? "remote" : null);
-          const employmentTypeHint = firstNonEmpty(item.job_type?.name);
-          const categoryHint = firstNonEmpty(item.position?.name);
-
-          const showMonthlySalary =
-            Boolean(item.is_salary_visible) &&
-            (!item.period || item.period.toUpperCase() === "MONTHLY");
-          const salaryMin = showMonthlySalary ? toFinitePositiveNumber(item.salary_min) : null;
-          const salaryMax = showMonthlySalary ? toFinitePositiveNumber(item.salary_max) : null;
-          const salaryCurrency = firstNonEmpty(item.currency?.currency_code) ?? "IDR";
-
-          const expHintLine =
-            typeof item.experience_min === "number" && item.experience_min === 0
-              ? "Terbuka untuk fresh graduate / 0 tahun pengalaman."
-              : null;
-          const descriptionRaw =
-            [firstNonEmpty(item.description), expHintLine].filter(Boolean).join("\n\n") ||
-            `Lowongan ${title} di ${companyName}.`;
-
-          jobs.push({
-            sourcePortal: "techinasia",
-            externalId,
-            sourceUrl: `https://www.techinasia.com/jobs/${encodeURIComponent(externalId)}`,
-            title,
-            companyName,
-            companyLogoUrl,
-            locationRaw,
-            descriptionRaw,
-            rawSkills,
-            workModeHint,
-            employmentTypeHint,
-            categoryHint,
-            salaryMin,
-            salaryMax,
-            salaryCurrency,
-            postedAt: firstNonEmpty(item.published_at),
+          const endpoint = `https://www.techinasia.com/api/2.0/job-postings?page=${page}&limit=25${pass.extraQuery}`;
+          const response = await politeFetch(endpoint, {
+            allowedHosts: this.allowedHosts,
+            timeoutMs: options.timeoutMs,
+            delayMs: options.requestDelayMs,
+            headers: {
+              "User-Agent": TIA_BROWSER_USER_AGENT,
+              Accept: "application/json, text/html;q=0.9, */*;q=0.8",
+            },
+            fetchImpl: options.fetchImpl,
+            dnsLookup: options.dnsLookup,
+            logger: options.logger,
           });
-        }
 
-        if (addedInPage === 0) {
+          const rawBody = await response.text();
+          if (isJsChallenge(response.status, rawBody)) {
+            if (jobs.length > 0) {
+              warnings.push(`Tech in Asia stopped at page ${page} due to JS challenge`);
+              break;
+            }
+            return {
+              jobs: [],
+              warnings: ["Tech in Asia protected by JS challenge — skipped politely"],
+              status: "partial",
+              errorSummary: `JS challenge / HTTP ${response.status}`,
+            };
+          }
+
+          if (!response.ok) {
+            if (jobs.length > 0) {
+              warnings.push(`Tech in Asia page ${page} returned HTTP ${response.status}`);
+              break;
+            }
+            return {
+              jobs: [],
+              warnings: [`Tech in Asia returned HTTP ${response.status}`],
+              status: "failed",
+              errorSummary: `HTTP ${response.status}`,
+            };
+          }
+
+          if (rawBody.trimStart().startsWith("<")) {
+            const htmlJobs = parseTechInAsiaHtml(rawBody, limit);
+            if (htmlJobs.length === 0) {
+              return {
+                jobs: [],
+                warnings: ["No valid Tech in Asia job items extracted"],
+                status: "partial",
+                errorSummary: "No valid Tech in Asia job items extracted",
+              };
+            }
+            return {
+              jobs: htmlJobs,
+              warnings,
+              status: "success",
+            };
+          }
+
+          let parsedJson: unknown;
+          try {
+            parsedJson = JSON.parse(rawBody);
+          } catch {
+            warnings.push(`Tech in Asia page ${page} returned invalid JSON`);
+            break;
+          }
+
+          const envelope = tiaApiEnvelopeSchema.safeParse(parsedJson);
+          if (!envelope.success || envelope.data.data.length === 0) {
+            break;
+          }
+
+          let addedInPage = 0;
+          for (const entry of envelope.data.data) {
+            if (jobs.length >= limit) {
+              break;
+            }
+            const validated = tiaApiPostingSchema.safeParse(entry);
+            if (!validated.success) {
+              continue;
+            }
+            const item = validated.data;
+            const externalId = item.id.trim();
+            const title = item.title.trim();
+            if (!externalId || !title || seenIds.has(externalId)) {
+              continue;
+            }
+
+            const countryName = firstNonEmpty(item.city?.country?.name);
+            const isIndonesia = countryName !== null && /\bindonesia\b/i.test(countryName);
+            const isRemoteGlobal = Boolean(item.is_remote) && countryName === null;
+            if (!isIndonesia && !isRemoteGlobal) {
+              continue;
+            }
+
+            seenIds.add(externalId);
+            addedInPage += 1;
+
+            const cityName = firstNonEmpty(item.city?.name);
+            const locationRaw =
+              [cityName, countryName].filter(Boolean).join(", ") ||
+              (item.is_remote ? "Remote Global" : "Indonesia");
+
+            const companyName = firstNonEmpty(item.company?.name) ?? "Startup Tech in Asia";
+            const avatarImage = item.company?.entity?.images?.find(
+              (img) => img.type === "avatar" && img.url,
+            );
+            const companyLogoUrl = firstNonEmpty(avatarImage?.url);
+
+            const rawSkills = (item.job_skills ?? [])
+              .map((s) => firstNonEmpty(s.name))
+              .filter((s): s is string => s !== null);
+
+            const workModeHint =
+              firstNonEmpty(item.work_arrangement) ?? (item.is_remote ? "remote" : null);
+            const employmentTypeHint = firstNonEmpty(item.job_type?.name);
+            const categoryHint = firstNonEmpty(item.position?.name);
+
+            const showMonthlySalary =
+              Boolean(item.is_salary_visible) &&
+              (!item.period || item.period.toUpperCase() === "MONTHLY");
+            const salaryMin = showMonthlySalary ? toFinitePositiveNumber(item.salary_min) : null;
+            const salaryMax = showMonthlySalary ? toFinitePositiveNumber(item.salary_max) : null;
+            const salaryCurrency = firstNonEmpty(item.currency?.currency_code) ?? "IDR";
+
+            const expHintLine =
+              typeof item.experience_min === "number" && item.experience_min === 0
+                ? "Terbuka untuk fresh graduate / 0 tahun pengalaman."
+                : typeof item.experience_min === "number" &&
+                    item.experience_min >= 1 &&
+                    typeof item.experience_max === "number" &&
+                    item.experience_max <= 2
+                  ? `Pengalaman kerja ${item.experience_min}–${item.experience_max} tahun (junior / entry level).`
+                  : null;
+            const descriptionRaw =
+              [firstNonEmpty(item.description), expHintLine].filter(Boolean).join("\n\n") ||
+              `Lowongan ${title} di ${companyName}.`;
+
+            jobs.push({
+              sourcePortal: "techinasia",
+              externalId,
+              sourceUrl: `https://www.techinasia.com/jobs/${encodeURIComponent(externalId)}`,
+              title,
+              companyName,
+              companyLogoUrl,
+              locationRaw,
+              descriptionRaw,
+              rawSkills,
+              workModeHint,
+              employmentTypeHint,
+              categoryHint,
+              salaryMin,
+              salaryMax,
+              salaryCurrency,
+              postedAt: firstNonEmpty(item.published_at),
+            });
+          }
+
+          if (pass.isFiltered) {
+            if (envelope.data.data.length < 25 || addedInPage === 0) {
+              break;
+            }
+          } else {
+            if (page > 1 && envelope.data.data.length < 25) {
+              break;
+            }
+            consecutiveZeroAdded = addedInPage === 0 ? consecutiveZeroAdded + 1 : 0;
+            if (consecutiveZeroAdded >= 2) {
+              break;
+            }
+          }
+        }
+        if (jobs.length >= limit) {
           break;
         }
       }

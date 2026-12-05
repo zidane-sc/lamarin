@@ -150,31 +150,75 @@ export const kalibrrAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.45)));
-    const endpoints: Array<{ url: string; cap: number }> = [
+    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.5)));
+    const entryQuota = Math.min(limit, Math.max(internQuota, Math.ceil(limit * 0.85)));
+    const endpoints: Array<{ url: string; cap: number; internOnly?: boolean }> = [
       {
         url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, 50)}&offset=0&country=Indonesia&text=Intern`,
         cap: internQuota,
+        internOnly: true,
       },
     ];
-    if (internQuota > 50) {
-      endpoints.push({
-        url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=50&country=Indonesia&text=Intern",
-        cap: internQuota,
-      });
+    if (internQuota > 25) {
+      endpoints.push(
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=0&country=Indonesia&text=Internship",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=50&country=Indonesia&text=Intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+      );
     }
-    if (internQuota > 100) {
-      endpoints.push({
-        url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=100&country=Indonesia&text=Intern",
-        cap: internQuota,
-      });
+    if (internQuota > 50) {
+      endpoints.push(
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=100&country=Indonesia&text=Intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=150&country=Indonesia&text=Intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=200&country=Indonesia&text=Intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+      );
     }
     endpoints.push({
-      url: "https://www.kalibrr.com/kjs/job_board/search?limit=30&offset=0&country=Indonesia&text=Magang",
+      url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=0&country=Indonesia&text=Magang",
       cap: Math.min(limit, internQuota + 20),
+      internOnly: true,
     });
+    if (limit > 30) {
+      endpoints.push(
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=0&country=Indonesia&text=Junior",
+          cap: entryQuota,
+        },
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=0&country=Indonesia&text=Fresh%20Graduate",
+          cap: entryQuota,
+        },
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=50&country=Indonesia&text=Fresh%20Graduate",
+          cap: entryQuota,
+        },
+        {
+          url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=0&country=Indonesia&text=Management%20Trainee",
+          cap: entryQuota,
+        },
+      );
+    }
 
-    const generalOffsets = Math.min(6, Math.max(1, Math.ceil(limit / 45)));
+    const generalOffsets = Math.min(8, Math.max(1, Math.ceil(limit / 45)));
     for (let page = 0; page < generalOffsets; page += 1) {
       endpoints.push({
         url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, 50)}&offset=${page * 50}&country=Indonesia`,
@@ -183,14 +227,18 @@ export const kalibrrAdapter: JobScraperAdapter = {
     }
 
     const jobs: RawScrapedJob[] = [];
+    const fallbackJobs: RawScrapedJob[] = [];
     const seenIds = new Set<string>();
     let sawAnyOk = false;
     let lastErrorStatus: string | null = null;
 
     try {
-      for (const { url: endpoint, cap } of endpoints) {
+      for (const { url: endpoint, cap, internOnly } of endpoints) {
         if (jobs.length >= limit) {
           break;
+        }
+        if (internOnly && jobs.length >= cap) {
+          continue;
         }
 
         const response = await politeFetch(endpoint, {
@@ -282,8 +330,9 @@ export const kalibrrAdapter: JobScraperAdapter = {
 
           const rawSkills = normalizeSkillEntries(item.skills);
           const functionHint = firstNonEmpty(item.function, item.job_function, item.category);
+          const employmentTypeHint = firstNonEmpty(item.tenure, item.employment_type);
 
-          jobs.push({
+          const record: RawScrapedJob = {
             sourcePortal: "kalibrr",
             externalId,
             sourceUrl,
@@ -295,13 +344,34 @@ export const kalibrrAdapter: JobScraperAdapter = {
             qualificationsText,
             rawSkills,
             workModeHint,
-            employmentTypeHint: firstNonEmpty(item.tenure, item.employment_type),
+            employmentTypeHint,
             categoryHint: functionHint,
             salaryMin,
             salaryMax,
             salaryCurrency,
             postedAt: firstNonEmpty(item.activation_date, item.created_at, item.updated_at),
-          });
+          };
+
+          if (
+            internOnly &&
+            !/\b(?:internship|intern|internsip|magang|pkl|co-op|apprentice)\b/i.test(
+              `${title} ${employmentTypeHint ?? ""}`,
+            )
+          ) {
+            fallbackJobs.push(record);
+            continue;
+          }
+
+          jobs.push(record);
+        }
+      }
+
+      if (jobs.length < limit && fallbackJobs.length > 0) {
+        for (const item of fallbackJobs) {
+          if (jobs.length >= limit) {
+            break;
+          }
+          jobs.push(item);
         }
       }
 

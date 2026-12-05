@@ -181,44 +181,46 @@ export const deallsAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.45)));
-    const endpoints: Array<{ url: string; cap: number }> = [
+    const internTarget = Math.min(limit, Math.max(10, Math.ceil(limit * 0.5)));
+    const entryTarget = Math.min(limit, Math.max(internTarget, Math.ceil(limit * 0.85)));
+    const perPage = Math.min(limit, 100);
+    const maxGeneralPages = limit <= 20 ? 1 : Math.min(14, Math.max(4, Math.ceil(limit / 30)));
+    const endpoints: Array<{ url: string; isGeneral?: boolean }> = [
       {
-        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${Math.min(limit, 100)}&search=intern`,
-        cap: internQuota,
-      },
-      {
-        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${Math.min(limit, 100)}`,
-        cap: limit,
+        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${perPage}&search=intern`,
       },
     ];
-    if (limit > 60) {
-      endpoints.push({
-        url: "https://api.sejutacita.id/v1/job-portal/job?page=2&limit=100",
-        cap: limit,
-      });
+    if (limit > 30) {
+      endpoints.push(
+        {
+          url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${perPage}&search=junior`,
+        },
+        {
+          url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${perPage}&search=staff`,
+        },
+      );
     }
-    if (limit > 140) {
+    for (let page = 1; page <= maxGeneralPages; page += 1) {
       endpoints.push({
-        url: "https://api.sejutacita.id/v1/job-portal/job?page=3&limit=100",
-        cap: limit,
-      });
-    }
-    if (limit > 220) {
-      endpoints.push({
-        url: "https://api.sejutacita.id/v1/job-portal/job?page=4&limit=100",
-        cap: limit,
+        url: `https://api.sejutacita.id/v1/job-portal/job?page=${page}&limit=${perPage}`,
+        isGeneral: true,
       });
     }
 
-    const jobs: RawScrapedJob[] = [];
+    const internJobs: RawScrapedJob[] = [];
+    const entryJobs: RawScrapedJob[] = [];
+    const generalJobs: RawScrapedJob[] = [];
     const seenIds = new Set<string>();
     let sawAnyOk = false;
     let lastErrorStatus: string | null = null;
+    let consecutiveEmptyGeneral = 0;
 
     try {
-      for (const { url: endpoint, cap } of endpoints) {
-        if (jobs.length >= limit) {
+      for (const { url: endpoint, isGeneral } of endpoints) {
+        if (
+          internJobs.length >= internTarget &&
+          internJobs.length + entryJobs.length >= entryTarget
+        ) {
           break;
         }
 
@@ -241,13 +243,14 @@ export const deallsAdapter: JobScraperAdapter = {
         const json: unknown = await response.json();
         const rawItems = extractDeallsItems(json);
         if (rawItems.length === 0) {
+          if (isGeneral) {
+            break;
+          }
           continue;
         }
 
+        let addedInEndpoint = 0;
         for (const rawEntry of rawItems) {
-          if (jobs.length >= limit || jobs.length >= cap) {
-            break;
-          }
           const parsed = deallsJobSchema.safeParse(rawEntry);
           if (!parsed.success) {
             warnings.push("Skipped malformed Dealls job entry");
@@ -342,7 +345,7 @@ export const deallsAdapter: JobScraperAdapter = {
           );
           const salaryCurrency = firstNonEmpty(item.salaryRange?.currency) ?? "IDR";
 
-          jobs.push({
+          const record: RawScrapedJob = {
             sourcePortal: "dealls",
             externalId,
             sourceUrl,
@@ -360,9 +363,37 @@ export const deallsAdapter: JobScraperAdapter = {
             salaryMax,
             salaryCurrency,
             postedAt: firstNonEmpty(item.publishedAt, item.createdAt),
-          });
+          };
+
+          addedInEndpoint += 1;
+          const isIntern =
+            /\binternship\b/i.test(employmentTypeHint ?? "") ||
+            /\b(?:internship|intern|internsip|magang|pkl)\b/i.test(title);
+          if (isIntern) {
+            internJobs.push(record);
+          } else if (
+            /\b(?:fresh\s*grad(?:uate)?|lulusan\s+baru|junior|jr\.?|trainee|management\s+trainee|associate|staff|entry[- ]level)\b/i.test(
+              title,
+            ) ||
+            /\b(?:fresh\s*grad(?:uate)?|lulusan\s+baru|tanpa\s+pengalaman|0\s*[-–]\s*1\s+(?:years?|tahun))\b/i.test(
+              `${descriptionRaw} ${qualificationsText ?? ""}`.slice(0, 1200),
+            )
+          ) {
+            entryJobs.push(record);
+          } else {
+            generalJobs.push(record);
+          }
+        }
+
+        if (isGeneral) {
+          consecutiveEmptyGeneral = addedInEndpoint === 0 ? consecutiveEmptyGeneral + 1 : 0;
+          if (consecutiveEmptyGeneral >= 2) {
+            break;
+          }
         }
       }
+
+      const jobs = [...internJobs, ...entryJobs, ...generalJobs].slice(0, limit);
 
       if (!sawAnyOk && jobs.length === 0) {
         return {

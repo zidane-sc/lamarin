@@ -342,7 +342,7 @@ describe("portal adapters & registry", () => {
 
   it("glintsAdapter deduplicates noisy UI badges, keeps real skills, and caps company flood", async () => {
     const cards = Array.from(
-      { length: 5 },
+      { length: 7 },
       (_, idx) => `
       <div class="CompactJobCard_container">
         <a href="/id/opportunities/jobs/sales-role/11111111-2222-3333-4444-55555555550${idx}">
@@ -374,7 +374,7 @@ describe("portal adapters & registry", () => {
     });
 
     expect(res.status).toBe("success");
-    expect(res.jobs).toHaveLength(3);
+    expect(res.jobs).toHaveLength(5);
     expect(res.jobs[0]?.rawSkills).toEqual(["Communication"]);
     expect(res.jobs[0]?.descriptionRaw).not.toContain("Perusahaan Premium");
     expect(res.jobs[0]?.descriptionRaw).toContain("- Tipe Pekerjaan: Kontrak");
@@ -787,13 +787,14 @@ describe("portal adapters & registry", () => {
     expect(res.jobs.map((j) => j.externalId)).toEqual(["3", "4"]);
   });
 
-  it("clampAdapterLimit allows scaling up to 400 and kalibrr/karirhub scale internship pagination", async () => {
+  it("clampAdapterLimit allows scaling up to 500 and kalibrr/karirhub scale intern, junior, and fresh graduate pagination", async () => {
     expect(clampAdapterLimit(250)).toBe(250);
-    expect(clampAdapterLimit(500)).toBe(400);
+    expect(clampAdapterLimit(400)).toBe(400);
+    expect(clampAdapterLimit(600)).toBe(500);
 
     const kalibrrUrls: string[] = [];
     await kalibrrAdapter.fetchJobs({
-      limit: 250,
+      limit: 400,
       requestDelayMs: 0,
       dnsLookup: PUBLIC_DNS,
       logger: NOOP_LOGGER,
@@ -803,19 +804,23 @@ describe("portal adapters & registry", () => {
       }),
     });
 
+    expect(kalibrrUrls.some((u) => u.includes("text=Internship"))).toBe(true);
     expect(kalibrrUrls.some((u) => u.includes("text=Intern") && u.includes("offset=50"))).toBe(
       true,
     );
-    expect(kalibrrUrls.some((u) => u.includes("text=Intern") && u.includes("offset=100"))).toBe(
+    expect(kalibrrUrls.some((u) => u.includes("text=Intern") && u.includes("offset=200"))).toBe(
       true,
     );
+    expect(kalibrrUrls.some((u) => u.includes("text=Junior"))).toBe(true);
+    expect(kalibrrUrls.some((u) => u.includes("text=Fresh%20Graduate"))).toBe(true);
+    expect(kalibrrUrls.some((u) => u.includes("text=Management%20Trainee"))).toBe(true);
     expect(
       kalibrrUrls.some((u) => u.includes("country=Indonesia") && u.includes("offset=200")),
     ).toBe(true);
 
     const karirhubUrls: string[] = [];
     await karirhubAdapter.fetchJobs({
-      limit: 250,
+      limit: 400,
       requestDelayMs: 0,
       dnsLookup: PUBLIC_DNS,
       logger: NOOP_LOGGER,
@@ -826,6 +831,167 @@ describe("portal adapters & registry", () => {
     });
 
     expect(karirhubUrls.some((u) => u.includes("page=2&limit=40&keyword=internship"))).toBe(true);
+    expect(karirhubUrls.some((u) => u.includes("page=1&limit=40&keyword=pkl"))).toBe(true);
     expect(karirhubUrls.some((u) => u.includes("page=1&limit=40&keyword=intern"))).toBe(true);
+    expect(karirhubUrls.some((u) => u.includes("page=1&limit=40&keyword=junior"))).toBe(true);
+    expect(karirhubUrls.some((u) => u.includes("page=1&limit=40&keyword=fresh%20graduate"))).toBe(
+      true,
+    );
+    expect(
+      karirhubUrls.some((u) => u.includes("page=1&limit=40&keyword=management%20trainee")),
+    ).toBe(true);
+  });
+
+  it("kalibrrAdapter and karirhubAdapter keep only genuine intern/magang items during intern-only substring passes", async () => {
+    const kalibrrRes = await kalibrrAdapter.fetchJobs({
+      limit: 40,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("text=Intern&") || url.endsWith("text=Intern")) {
+          return new Response(
+            JSON.stringify({
+              jobs: [
+                {
+                  id: 901,
+                  slug: "internal-audit",
+                  name: "Internal Audit Specialist",
+                  company_info: { name: "Bank A", url_slug: "bank-a" },
+                  tenure: "Full time",
+                },
+                {
+                  id: 902,
+                  slug: "software-intern",
+                  name: "Software Engineer Intern",
+                  company_info: { name: "Tech B", url_slug: "tech-b" },
+                  tenure: "Full time",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+      }),
+    });
+
+    expect(kalibrrRes.jobs.map((j) => j.externalId)).toEqual(["902", "901"]);
+
+    const karirhubRes = await karirhubAdapter.fetchJobs({
+      limit: 100,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("keyword=intern") && !url.includes("keyword=internship")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                { id: "kh-noise", title: "Risk AML Officer", company_name: "PT Noise" },
+                { id: "kh-real", title: "Data Analyst Intern", company_name: "PT Real" },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }),
+    });
+
+    expect(karirhubRes.jobs.map((j) => j.externalId)).toEqual(["kh-real"]);
+  });
+
+  it("deallsAdapter ranks deeper-page internships and junior/fresh_grad roles ahead of mid/senior jobs", async () => {
+    const deallsRes = await deallsAdapter.fetchJobs({
+      limit: 40,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("page=1") && !url.includes("search=")) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                docs: [
+                  {
+                    id: "dl-senior-1",
+                    slug: "senior-mgr",
+                    role: "Senior Engineering Manager",
+                    company: { name: "Corp A" },
+                    employmentTypes: ["fullTime"],
+                  },
+                  {
+                    id: "dl-junior-1",
+                    slug: "junior-fe",
+                    role: "Junior Frontend Developer",
+                    company: { name: "Corp B" },
+                    employmentTypes: ["fullTime"],
+                  },
+                  {
+                    id: "dl-intern-p1",
+                    slug: "ui-intern",
+                    role: "UI/UX Intern",
+                    company: { name: "Corp C" },
+                    employmentTypes: ["internship"],
+                  },
+                ],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ data: { docs: [] } }), { status: 200 });
+      }),
+    });
+
+    expect(deallsRes.jobs.map((j) => j.externalId)).toEqual([
+      "dl-intern-p1",
+      "dl-junior-1",
+      "dl-senior-1",
+    ]);
+  });
+
+  it("techinasiaAdapter queries experience_max=0,1,2 first and preserves junior YoE hint", async () => {
+    const urls: string[] = [];
+    const res = await techinasiaAdapter.fetchJobs({
+      limit: 10,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        urls.push(url);
+        if (url.includes("experience_max=2")) {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: "tia-jr-1",
+                  title: "Fullstack Developer (Junior)",
+                  description: "<p>Build TypeScript apps.</p>",
+                  experience_min: 1,
+                  experience_max: 2,
+                  city: { name: "Jakarta", country: { name: "Indonesia" } },
+                  company: { name: "PT Indo Tech" },
+                  job_type: { name: "Full-time" },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }),
+    });
+
+    expect(urls.some((u) => u.includes("experience_max=0"))).toBe(true);
+    expect(urls.some((u) => u.includes("experience_max=1"))).toBe(true);
+    expect(urls.some((u) => u.includes("experience_max=2"))).toBe(true);
+    expect(res.jobs[0]?.externalId).toBe("tia-jr-1");
+    expect(res.jobs[0]?.descriptionRaw).toContain("1–2 tahun");
   });
 });

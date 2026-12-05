@@ -305,16 +305,17 @@ export const karirhubAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.45)));
-    const internshipCap = Math.min(limit, Math.max(Math.ceil(internQuota * 0.5), 25));
-    const endpoints: Array<{ url: string; cap: number }> = [
+    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.5)));
+    const entryQuota = Math.min(limit, Math.max(internQuota, Math.ceil(limit * 0.85)));
+    const internshipCap = Math.min(limit, Math.max(Math.ceil(internQuota * 0.5), 40));
+    const endpoints: Array<{ url: string; cap: number; internOnly?: boolean }> = [
       {
         url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=${Math.min(limit, 40)}&keyword=internship`,
         cap: internshipCap,
       },
       {
         url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=${Math.min(limit, 40)}&keyword=magang`,
-        cap: Math.min(limit, internQuota),
+        cap: internQuota,
       },
     ];
     if (internQuota > 40) {
@@ -324,16 +325,59 @@ export const karirhubAdapter: JobScraperAdapter = {
           cap: internQuota,
         },
         {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=40&keyword=pkl",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
           url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=40&keyword=intern",
           cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=2&limit=40&keyword=intern",
+          cap: internQuota,
+          internOnly: true,
         },
       );
     }
     if (internQuota > 80) {
-      endpoints.push({
-        url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=2&limit=40&keyword=intern",
-        cap: internQuota,
-      });
+      endpoints.push(
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=3&limit=40&keyword=intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=4&limit=40&keyword=intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+      );
+    }
+    if (limit > 30) {
+      endpoints.push(
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=40&keyword=junior",
+          cap: entryQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=2&limit=40&keyword=junior",
+          cap: entryQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=3&limit=40&keyword=junior",
+          cap: entryQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=40&keyword=fresh%20graduate",
+          cap: entryQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=40&keyword=management%20trainee",
+          cap: entryQuota,
+        },
+      );
     }
     const generalPages = Math.min(10, Math.max(1, Math.ceil(limit / 35)));
     for (let page = 1; page <= generalPages; page += 1) {
@@ -349,9 +393,12 @@ export const karirhubAdapter: JobScraperAdapter = {
     let lastErrorStatus: string | null = null;
 
     try {
-      for (const { url: endpoint, cap } of endpoints) {
+      for (const { url: endpoint, cap, internOnly } of endpoints) {
         if (collectedItems.length >= limit) {
           break;
+        }
+        if (internOnly && collectedItems.length >= cap) {
+          continue;
         }
 
         const response = await politeFetch(endpoint, {
@@ -391,6 +438,21 @@ export const karirhubAdapter: JobScraperAdapter = {
           if (!externalId || !title) {
             warnings.push("Skipped Karirhub entry missing id or title");
             continue;
+          }
+          if (internOnly) {
+            const jobTypeHint = firstNonEmpty(
+              item.job_type_name,
+              item.employment_type,
+              item.job_type,
+              item.status_name,
+            );
+            if (
+              !/\b(?:internship|intern|internsip|magang|pkl|kampus\s+merdeka|msib)\b/i.test(
+                `${title} ${jobTypeHint ?? ""}`,
+              )
+            ) {
+              continue;
+            }
           }
           if (seenIds.has(externalId)) {
             continue;
