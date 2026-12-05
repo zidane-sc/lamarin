@@ -748,7 +748,21 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
 
     expect(isOutOfScopeJobListing({ title: "Terapis refleksi dan massage wanita" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Spa Terapis (Domisili Bali)" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Beauty Therapist (untuk Fresh Graduate)" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Crew Barista – Fresh Graduate Welcome" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Kitchen Staff" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Crew Kitchen – Fresh Graduate Welcome" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Laundry Staff" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Junior Electrician" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Junior Welder" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Staff Packing" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "STAFF STORE" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Store Crew" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Operator Mesin Plastik Tiup" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "SECURITY - BALIKPAPAN" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Cyber Security Analyst" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Product Security Engineer" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Cloud Kitchen Operations Manager" })).toBe(false);
 
     expect(
       normalizeEmploymentType({
