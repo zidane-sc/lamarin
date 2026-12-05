@@ -150,30 +150,34 @@ export const kalibrrAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const internQuota = Math.min(35, Math.max(10, Math.ceil(limit * 0.35)));
+    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.45)));
     const endpoints: Array<{ url: string; cap: number }> = [
       {
-        url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, internQuota)}&offset=0&country=Indonesia&text=Intern`,
+        url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, 50)}&offset=0&country=Indonesia&text=Intern`,
         cap: internQuota,
       },
-      {
-        url: `https://www.kalibrr.com/kjs/job_board/search?limit=20&offset=0&country=Indonesia&text=Magang`,
-        cap: Math.min(limit, internQuota + 15),
-      },
-      {
-        url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, 50)}&offset=0&country=Indonesia`,
-        cap: limit,
-      },
     ];
-    if (limit > 50) {
+    if (internQuota > 50) {
       endpoints.push({
-        url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=50&country=Indonesia",
-        cap: limit,
+        url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=50&country=Indonesia&text=Intern",
+        cap: internQuota,
       });
     }
-    if (limit > 100) {
+    if (internQuota > 100) {
       endpoints.push({
-        url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=100&country=Indonesia",
+        url: "https://www.kalibrr.com/kjs/job_board/search?limit=50&offset=100&country=Indonesia&text=Intern",
+        cap: internQuota,
+      });
+    }
+    endpoints.push({
+      url: "https://www.kalibrr.com/kjs/job_board/search?limit=30&offset=0&country=Indonesia&text=Magang",
+      cap: Math.min(limit, internQuota + 20),
+    });
+
+    const generalOffsets = Math.min(6, Math.max(1, Math.ceil(limit / 45)));
+    for (let page = 0; page < generalOffsets; page += 1) {
+      endpoints.push({
+        url: `https://www.kalibrr.com/kjs/job_board/search?limit=${Math.min(limit, 50)}&offset=${page * 50}&country=Indonesia`,
         cap: limit,
       });
     }

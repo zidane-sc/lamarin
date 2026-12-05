@@ -76,7 +76,18 @@ export function clampAdapterLimit(limit: number): number {
   if (!Number.isFinite(limit) || limit <= 0) {
     return 100;
   }
-  return Math.min(Math.floor(limit), 200);
+  return Math.min(Math.floor(limit), 400);
+}
+
+const INDONESIA_ELIGIBLE_REMOTE_LOCATION_REGEX =
+  /\b(?:worldwide|anywhere|global|indonesia|apac|asia(?:\s+pacific)?|southeast\s+asia)\b/i;
+
+export function isIndonesiaEligibleRemoteLocation(rawLocation: string | null | undefined): boolean {
+  const trimmed = rawLocation?.trim();
+  if (!trimmed) {
+    return true;
+  }
+  return INDONESIA_ELIGIBLE_REMOTE_LOCATION_REGEX.test(trimmed);
 }
 
 export function trimChar(

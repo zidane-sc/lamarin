@@ -181,26 +181,32 @@ export const deallsAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const internQuota = Math.min(45, Math.max(10, Math.ceil(limit * 0.4)));
+    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.45)));
     const endpoints: Array<{ url: string; cap: number }> = [
       {
-        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${internQuota}&search=intern`,
+        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${Math.min(limit, 100)}&search=intern`,
         cap: internQuota,
       },
       {
-        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${Math.min(limit, 40)}`,
+        url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${Math.min(limit, 100)}`,
         cap: limit,
       },
     ];
-    if (limit > 40) {
+    if (limit > 60) {
       endpoints.push({
-        url: `https://api.sejutacita.id/v1/job-portal/job?page=2&limit=40`,
+        url: "https://api.sejutacita.id/v1/job-portal/job?page=2&limit=100",
         cap: limit,
       });
     }
-    if (limit > 80) {
+    if (limit > 140) {
       endpoints.push({
-        url: `https://api.sejutacita.id/v1/job-portal/job?page=3&limit=40`,
+        url: "https://api.sejutacita.id/v1/job-portal/job?page=3&limit=100",
+        cap: limit,
+      });
+    }
+    if (limit > 220) {
+      endpoints.push({
+        url: "https://api.sejutacita.id/v1/job-portal/job?page=4&limit=100",
         cap: limit,
       });
     }

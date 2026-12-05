@@ -6,7 +6,12 @@ import type {
   JobScraperAdapter,
   RawScrapedJob,
 } from "../types";
-import { clampAdapterLimit, sanitizeSlugSegment, trimTrailingChar } from "./shared";
+import {
+  clampAdapterLimit,
+  isIndonesiaEligibleRemoteLocation,
+  sanitizeSlugSegment,
+  trimTrailingChar,
+} from "./shared";
 
 const remotiveJobSchema = z.object({
   id: z.union([z.number(), z.string()]),
@@ -61,9 +66,11 @@ export const remotiveAdapter: JobScraperAdapter = {
   allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
 
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
-    const limit = clampAdapterLimit(options.limit);
+    const requestedLimit = clampAdapterLimit(options.limit);
+    const limit = Math.min(requestedLimit, 30);
+    const fetchLimit = Math.min(Math.max(requestedLimit * 2, 60), 120);
     const warnings: string[] = [];
-    const endpoint = `https://remotive.com/api/remote-jobs?limit=${limit}`;
+    const endpoint = `https://remotive.com/api/remote-jobs?limit=${fetchLimit}`;
 
     try {
       const response = await politeFetch(endpoint, {
@@ -108,6 +115,9 @@ export const remotiveAdapter: JobScraperAdapter = {
         const row = parsed.data;
         const externalId = String(row.id).trim();
         if (!externalId || !row.title.trim()) {
+          continue;
+        }
+        if (!isIndonesiaEligibleRemoteLocation(row.candidate_required_location)) {
           continue;
         }
 

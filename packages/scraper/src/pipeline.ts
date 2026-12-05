@@ -13,7 +13,7 @@ import {
   type WorkMode,
 } from "@lamarin/db";
 import { ADAPTERS } from "./adapters/index";
-import { trimChar, trimTrailingChar } from "./adapters/shared";
+import { isIndonesiaEligibleRemoteLocation, trimChar, trimTrailingChar } from "./adapters/shared";
 import {
   formatCityDisplayName,
   isOutOfScopeJobListing,
@@ -38,7 +38,7 @@ import {
 
 export { redactScraperErrorMessage } from "./polite-http";
 
-export const DEFAULT_PIPELINE_LIMIT = 100;
+export const DEFAULT_PIPELINE_LIMIT = 250;
 export const DEFAULT_ARCHIVE_STALE_DAYS = 30;
 export const DEFAULT_EMBED_BATCH_SIZE = 25;
 export const DEFAULT_UPSERT_CHUNK_SIZE = 50;
@@ -650,6 +650,7 @@ export function createPgPipelineStore(): PipelineStore {
           sourcePortal: string;
           sourceUrl: string;
           title: string;
+          locationRaw: string | null;
           city: string | null;
           employmentType: EmploymentType;
           experienceLevel: ExperienceLevel;
@@ -661,6 +662,7 @@ export function createPgPipelineStore(): PipelineStore {
           source_portal AS "sourcePortal",
           source_url AS "sourceUrl",
           title,
+          location_raw AS "locationRaw",
           city,
           employment_type AS "employmentType",
           experience_level AS "experienceLevel",
@@ -691,6 +693,13 @@ export function createPgPipelineStore(): PipelineStore {
 
       for (const row of activeRows) {
         if (isOutOfScopeJobListing({ title: row.title })) {
+          archiveIds.push(row.id);
+          continue;
+        }
+        if (
+          row.sourcePortal === "remotive" &&
+          !isIndonesiaEligibleRemoteLocation(row.locationRaw)
+        ) {
           archiveIds.push(row.id);
           continue;
         }
@@ -1175,7 +1184,7 @@ export async function runScraperPipeline(
 
         const normalized: NormalizedJobRecord[] = [];
         const companyCountsInBatch = new Map<string, number>();
-        const MAX_PER_COMPANY_IN_BATCH = 4;
+        const MAX_PER_COMPANY_IN_BATCH = 5;
 
         for (const rawJob of fetchResult.jobs) {
           if (isOutOfScopeJobListing(rawJob)) {

@@ -10,6 +10,7 @@ export {
   techinasiaAdapter,
 } from "./adapters/index";
 export {
+  isIndonesiaEligibleRemoteLocation,
   sanitizeSlugSegment,
   trimChar,
   trimTrailingChar,

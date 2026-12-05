@@ -316,7 +316,7 @@ export const techinasiaAdapter: JobScraperAdapter = {
 
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
-    const maxPages = Math.min(10, Math.max(2, Math.ceil(limit / 18) + 1));
+    const maxPages = Math.min(20, Math.max(2, Math.ceil(limit / 15) + 2));
     const jobs: RawScrapedJob[] = [];
     const seenIds = new Set<string>();
     const warnings: string[] = [];

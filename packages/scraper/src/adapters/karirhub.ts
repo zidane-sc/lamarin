@@ -305,30 +305,40 @@ export const karirhubAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const internQuota = Math.min(35, Math.max(10, Math.ceil(limit * 0.35)));
+    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.45)));
+    const internshipCap = Math.min(limit, Math.max(Math.ceil(internQuota * 0.5), 25));
     const endpoints: Array<{ url: string; cap: number }> = [
       {
-        url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=${Math.min(limit, 25)}&keyword=internship`,
-        cap: Math.min(limit, Math.ceil(internQuota * 0.6)),
+        url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=${Math.min(limit, 40)}&keyword=internship`,
+        cap: internshipCap,
       },
       {
-        url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=${Math.min(limit, 25)}&keyword=magang`,
-        cap: internQuota,
-      },
-      {
-        url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=${Math.min(limit, 40)}`,
-        cap: limit,
+        url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=${Math.min(limit, 40)}&keyword=magang`,
+        cap: Math.min(limit, internQuota),
       },
     ];
-    if (limit > 40) {
+    if (internQuota > 40) {
+      endpoints.push(
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=2&limit=40&keyword=internship",
+          cap: internQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=1&limit=40&keyword=intern",
+          cap: internQuota,
+        },
+      );
+    }
+    if (internQuota > 80) {
       endpoints.push({
-        url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=2&limit=40",
-        cap: limit,
+        url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=2&limit=40&keyword=intern",
+        cap: internQuota,
       });
     }
-    if (limit > 80) {
+    const generalPages = Math.min(10, Math.max(1, Math.ceil(limit / 35)));
+    for (let page = 1; page <= generalPages; page += 1) {
       endpoints.push({
-        url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=3&limit=40",
+        url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=${page}&limit=${Math.min(limit, 40)}`,
         cap: limit,
       });
     }

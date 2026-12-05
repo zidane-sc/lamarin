@@ -9,6 +9,7 @@ import {
   remotiveAdapter,
   techinasiaAdapter,
 } from "../adapters/index";
+import { clampAdapterLimit, isIndonesiaEligibleRemoteLocation } from "../adapters/shared";
 import { PORTAL_KEYS } from "../types";
 
 const PUBLIC_DNS = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -725,5 +726,106 @@ describe("portal adapters & registry", () => {
     expect(res.jobs).toHaveLength(2);
     expect(res.jobs[0]?.employmentTypeHint).toBe("Penuh Waktu");
     expect(res.jobs[1]?.employmentTypeHint).toBe("Magang");
+  });
+
+  it("remotiveAdapter filters out region-locked non-Indonesia jobs while keeping Worldwide/APAC/Indonesia", async () => {
+    expect(isIndonesiaEligibleRemoteLocation("Worldwide")).toBe(true);
+    expect(isIndonesiaEligibleRemoteLocation("LATAM, Europe, APAC")).toBe(true);
+    expect(isIndonesiaEligibleRemoteLocation("Indonesia, Remote")).toBe(true);
+    expect(isIndonesiaEligibleRemoteLocation(null)).toBe(true);
+    expect(isIndonesiaEligibleRemoteLocation("USA, Canada")).toBe(false);
+    expect(isIndonesiaEligibleRemoteLocation("Europe, EMEA, Germany")).toBe(false);
+
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 1,
+                title: "US Content Reviewer",
+                company_name: "US Co",
+                candidate_required_location: "USA",
+                job_type: "part_time",
+              },
+              {
+                id: 2,
+                title: "EMEA Support Specialist",
+                company_name: "EU Co",
+                candidate_required_location: "Europe, EMEA, Germany",
+                job_type: "full_time",
+              },
+              {
+                id: 3,
+                title: "Fullstack Engineer",
+                company_name: "Global Co",
+                candidate_required_location: "Worldwide",
+                job_type: "full_time",
+              },
+              {
+                id: 4,
+                title: "Product Designer",
+                company_name: "APAC Co",
+                candidate_required_location: "LATAM, APAC",
+                job_type: "contract",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const res = await remotiveAdapter.fetchJobs({
+      limit: 20,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs.map((j) => j.externalId)).toEqual(["3", "4"]);
+  });
+
+  it("clampAdapterLimit allows scaling up to 400 and kalibrr/karirhub scale internship pagination", async () => {
+    expect(clampAdapterLimit(250)).toBe(250);
+    expect(clampAdapterLimit(500)).toBe(400);
+
+    const kalibrrUrls: string[] = [];
+    await kalibrrAdapter.fetchJobs({
+      limit: 250,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        kalibrrUrls.push(typeof input === "string" ? input : input.toString());
+        return new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+      }),
+    });
+
+    expect(kalibrrUrls.some((u) => u.includes("text=Intern") && u.includes("offset=50"))).toBe(
+      true,
+    );
+    expect(kalibrrUrls.some((u) => u.includes("text=Intern") && u.includes("offset=100"))).toBe(
+      true,
+    );
+    expect(
+      kalibrrUrls.some((u) => u.includes("country=Indonesia") && u.includes("offset=200")),
+    ).toBe(true);
+
+    const karirhubUrls: string[] = [];
+    await karirhubAdapter.fetchJobs({
+      limit: 250,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        karirhubUrls.push(typeof input === "string" ? input : input.toString());
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }),
+    });
+
+    expect(karirhubUrls.some((u) => u.includes("page=2&limit=40&keyword=internship"))).toBe(true);
+    expect(karirhubUrls.some((u) => u.includes("page=1&limit=40&keyword=intern"))).toBe(true);
   });
 });

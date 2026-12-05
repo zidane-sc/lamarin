@@ -350,7 +350,39 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
     internshipOnly: true,
   },
   {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Intern",
+    internshipOnly: true,
+  },
+  {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Marketing",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Software",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Design",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Finance",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Data",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=HR",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Content",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Product",
     internshipOnly: true,
   },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME" },
@@ -359,6 +391,10 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Analyst" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UI+UX+Designer" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Digital+Marketing" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Accounting" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Product+Manager" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Human+Resources" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Admin" },
 ];
 
 export const glintsAdapter: JobScraperAdapter = {
@@ -368,7 +404,7 @@ export const glintsAdapter: JobScraperAdapter = {
 
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
-    const internQuota = Math.min(35, Math.max(10, Math.ceil(limit * 0.4)));
+    const internQuota = Math.min(limit, Math.max(15, Math.ceil(limit * 0.45)));
     const defaultEndpoint: { url: string; internshipOnly?: boolean } = {
       url: "https://glints.com/id/opportunities/jobs/explore?country=ID",
     };
