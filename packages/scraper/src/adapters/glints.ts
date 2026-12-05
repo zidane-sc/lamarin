@@ -295,8 +295,26 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
       "Informasi rincian tugas dan kualifikasi lengkap tersedia di halaman resmi Glints.",
     ].join("\n");
 
-    const allHints = [
-      ...parsedMeta.employmentBadges,
+    const hasInternInTitle =
+      /\b(?:internship|intern|internsip|magang|pkl|kampus\s+merdeka|msib)\b/i.test(title);
+    const hasExperiencedBadge = parsedMeta.experienceBadges.some((badge) =>
+      /\b\d+\s*[-–]\s*\d+\s+tahun|\d+\+?\s+tahun\b/i.test(badge),
+    );
+    const nonInternEmploymentBadges = parsedMeta.employmentBadges.filter(
+      (badge) => !/^(?:magang|internship)$/i.test(badge),
+    );
+    const employmentTypeHint =
+      !hasInternInTitle &&
+      parsedMeta.employmentBadges.length > 1 &&
+      nonInternEmploymentBadges.length > 0 &&
+      (hasExperiencedBadge ||
+        nonInternEmploymentBadges.some((badge) =>
+          /^(?:penuh\s+waktu|full[- ]?time|kontrak|contract)$/i.test(badge),
+        ))
+        ? (nonInternEmploymentBadges[0] ?? title)
+        : (parsedMeta.employmentBadges[0] ?? title);
+
+    const allWorkAndSkillHints = [
       ...parsedMeta.workModeBadges,
       ...parsedMeta.experienceBadges,
       ...parsedMeta.skills,
@@ -312,8 +330,8 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
       descriptionRaw,
       rawSkills: parsedMeta.skills,
       salaryText,
-      workModeHint: `${title} ${locationRaw} ${allHints}`,
-      employmentTypeHint: `${title} ${allHints}`,
+      workModeHint: `${title} ${locationRaw} ${allWorkAndSkillHints}`,
+      employmentTypeHint,
     });
 
     return undefined;

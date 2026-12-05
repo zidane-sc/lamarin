@@ -14,7 +14,13 @@ import {
 } from "@lamarin/db";
 import { ADAPTERS } from "./adapters/index";
 import { trimChar, trimTrailingChar } from "./adapters/shared";
-import { isOutOfScopeJobListing, normalizeJob } from "./normalizer/index";
+import {
+  formatCityDisplayName,
+  isOutOfScopeJobListing,
+  normalizeEmploymentType,
+  normalizeExperienceLevel,
+  normalizeJob,
+} from "./normalizer/index";
 import { isPrivateOrReservedIp, redactScraperErrorMessage } from "./polite-http";
 import {
   type DnsLookupFn,
@@ -105,6 +111,7 @@ export interface PipelineStore {
   updateJobEmbeddings(
     updates: ReadonlyArray<{ id: string; embedding: number[]; embeddingModel: string }>,
   ): Promise<number>;
+  cleanupLegacyActiveJobs?: () => Promise<{ archivedOutOfScope: number; updatedMetadata: number }>;
 }
 
 export interface PipelineDependencies {
@@ -633,6 +640,138 @@ export function createPgPipelineStore(): PipelineStore {
       }
 
       return totalUpdated;
+    },
+
+    async cleanupLegacyActiveJobs() {
+      const sql = getPgClient("direct");
+      const activeRows = await sql<
+        Array<{
+          id: string;
+          sourcePortal: string;
+          title: string;
+          city: string | null;
+          employmentType: EmploymentType;
+          experienceLevel: ExperienceLevel;
+          descriptionRaw: string;
+        }>
+      >`
+        SELECT
+          id,
+          source_portal AS "sourcePortal",
+          title,
+          city,
+          employment_type AS "employmentType",
+          experience_level AS "experienceLevel",
+          description_raw AS "descriptionRaw"
+        FROM public.jobs
+        WHERE status = 'active'
+      `;
+
+      const archiveIds: string[] = [];
+      const metadataUpdates: Array<{
+        id: string;
+        city: string | null;
+        employmentType: EmploymentType;
+        experienceLevel: ExperienceLevel;
+      }> = [];
+
+      for (const row of activeRows) {
+        if (isOutOfScopeJobListing({ title: row.title })) {
+          archiveIds.push(row.id);
+          continue;
+        }
+
+        const fixedCity = row.city ? formatCityDisplayName(row.city) : null;
+        let nextEmp = row.employmentType;
+        let nextExp = row.experienceLevel;
+
+        if (
+          row.sourcePortal === "glints" &&
+          row.employmentType === "internship" &&
+          !/\b(?:internship|intern|internsip|magang|pkl|kampus\s+merdeka|msib)\b/i.test(row.title)
+        ) {
+          const badgeMatch = row.descriptionRaw.match(/-\s*Tipe Pekerjaan:\s*([^\n]+)/i);
+          const badgeLine = badgeMatch?.[1]?.trim() ?? "";
+          if (
+            badgeLine.includes(",") &&
+            /\b(?:penuh\s+waktu|full[- ]?time|kontrak|contract)\b/i.test(badgeLine)
+          ) {
+            const nonInternFirst = badgeLine
+              .split(",")
+              .map((part) => part.trim())
+              .find((part) => part.length > 0 && !/^(?:magang|internship)$/i.test(part));
+            if (nonInternFirst) {
+              nextEmp = normalizeEmploymentType({
+                employmentTypeHint: nonInternFirst,
+                title: row.title,
+                descriptionRaw: "",
+              });
+              nextExp = normalizeExperienceLevel({
+                title: row.title,
+                descriptionRaw: row.descriptionRaw,
+                employmentType: nextEmp,
+              });
+            }
+          }
+        }
+
+        if (
+          fixedCity !== row.city ||
+          nextEmp !== row.employmentType ||
+          nextExp !== row.experienceLevel
+        ) {
+          metadataUpdates.push({
+            id: row.id,
+            city: fixedCity,
+            employmentType: nextEmp,
+            experienceLevel: nextExp,
+          });
+        }
+      }
+
+      let archivedOutOfScope = 0;
+      if (archiveIds.length > 0) {
+        const archivedRows = await sql<{ count: number }[]>`
+          WITH archived AS (
+            UPDATE public.jobs
+            SET status = 'archived', updated_at = now()
+            WHERE id = ANY(${archiveIds}::uuid[])
+              AND status = 'active'
+            RETURNING id
+          )
+          SELECT count(*)::int AS count FROM archived
+        `;
+        archivedOutOfScope = archivedRows[0]?.count ?? 0;
+      }
+
+      let updatedMetadata = 0;
+      for (let i = 0; i < metadataUpdates.length; i += DEFAULT_UPSERT_CHUNK_SIZE) {
+        const chunk = metadataUpdates.slice(i, i + DEFAULT_UPSERT_CHUNK_SIZE);
+        const payloadJson = JSON.stringify(chunk);
+        const updatedRows = await sql<{ count: number }[]>`
+          WITH updated AS (
+            UPDATE public.jobs AS j
+            SET
+              city = v.city,
+              employment_type = v."employmentType",
+              experience_level = v."experienceLevel",
+              updated_at = now()
+            FROM jsonb_to_recordset((${payloadJson}::text)::jsonb) AS v(
+              id uuid,
+              city text,
+              "employmentType" text,
+              "experienceLevel" text
+            )
+            WHERE j.id = v.id
+              AND j.status = 'active'
+            RETURNING j.id
+          )
+          SELECT count(*)::int AS count FROM updated
+        `;
+        updatedMetadata += updatedRows[0]?.count ?? 0;
+      }
+
+      return { archivedOutOfScope, updatedMetadata };
     },
   };
 }
@@ -1230,9 +1369,24 @@ export async function runScraperPipeline(
 
     let rateLimitsCleaned = 0;
     let orphanCvsDeleted = 0;
+    let legacyOutOfScopeArchived = 0;
     let revalidated = false;
 
     if (!dryRun) {
+      if (store.cleanupLegacyActiveJobs) {
+        try {
+          const legacyCleanup = await store.cleanupLegacyActiveJobs();
+          legacyOutOfScopeArchived = legacyCleanup.archivedOutOfScope;
+          if (legacyCleanup.archivedOutOfScope > 0 || legacyCleanup.updatedMetadata > 0) {
+            logger.info("Legacy active jobs cleaned", legacyCleanup);
+          }
+        } catch (err) {
+          logger.warn("Legacy active jobs cleanup failed", {
+            error: redactScraperErrorMessage(err),
+          });
+        }
+      }
+
       try {
         rateLimitsCleaned = await store.cleanupExpiredRateLimits();
       } catch (err) {
@@ -1260,7 +1414,8 @@ export async function runScraperPipeline(
       totalFound: portalSummaries.reduce((acc, p) => acc + p.jobsFound, 0),
       totalInserted: portalSummaries.reduce((acc, p) => acc + p.jobsInserted, 0),
       totalUpdated: portalSummaries.reduce((acc, p) => acc + p.jobsUpdated, 0),
-      totalArchived: portalSummaries.reduce((acc, p) => acc + p.jobsArchived, 0),
+      totalArchived:
+        portalSummaries.reduce((acc, p) => acc + p.jobsArchived, 0) + legacyOutOfScopeArchived,
       totalVectorIndexed: portalSummaries.reduce((acc, p) => acc + p.vectorIndexedCount, 0),
       rateLimitsCleaned,
       orphanCvsDeleted,
@@ -1280,7 +1435,8 @@ export interface HousekeepingOptions {
 }
 
 export interface HousekeepingDependencies {
-  store?: Pick<PipelineStore, "cleanupExpiredRateLimits" | "listReferencedCvPaths">;
+  store?: Pick<PipelineStore, "cleanupExpiredRateLimits" | "listReferencedCvPaths"> &
+    Partial<Pick<PipelineStore, "cleanupLegacyActiveJobs">>;
   fetchImpl?: typeof fetch;
   now?: () => Date;
 }
@@ -1308,6 +1464,17 @@ export async function runHousekeeping(
   const usingDefaultStore = !deps.store;
 
   try {
+    if (store.cleanupLegacyActiveJobs) {
+      try {
+        const legacyCleanup = await store.cleanupLegacyActiveJobs();
+        logger.info("Housekeeping legacy jobs cleaned", legacyCleanup);
+      } catch (err) {
+        logger.warn("Housekeeping legacy jobs cleanup failed", {
+          error: redactScraperErrorMessage(err),
+        });
+      }
+    }
+
     let rateLimitsCleaned = 0;
     try {
       rateLimitsCleaned = await store.cleanupExpiredRateLimits();

@@ -166,38 +166,41 @@ export function normalizeWorkMode(input: {
   return "onsite";
 }
 
+const INTERNSHIP_KEYWORD_REGEX =
+  /\b(?:internship|intern|internsip|magang|pkl|praktik\s+kerja|kampus\s+merdeka|msib|co-op|apprentice)\b/i;
+
 export function normalizeEmploymentType(input: {
   employmentTypeHint?: string | null;
   title?: string;
   descriptionRaw?: string;
 }): EmploymentType {
-  const headText = `${input.title ?? ""} ${input.employmentTypeHint ?? ""}`.trim().toLowerCase();
-  if (
-    headText &&
-    /\b(?:internship|intern|magang|pkl|praktik\s+kerja|kampus\s+merdeka|msib|co-op|apprentice)\b/i.test(
-      headText,
-    )
-  ) {
+  const titleText = (input.title ?? "").trim().toLowerCase();
+  if (titleText && INTERNSHIP_KEYWORD_REGEX.test(titleText)) {
     return "internship";
   }
 
-  const candidates = [
-    input.employmentTypeHint ?? "",
-    input.title ?? "",
-    (input.descriptionRaw ?? "").slice(0, 800),
-  ];
+  const hintText = (input.employmentTypeHint ?? "").trim().toLowerCase();
+  const hasMultiTagNonInternHint =
+    hintText.length > 0 &&
+    /\b(?:full_time|full-time|full\s+time|penuh\s+waktu|permanent|contract|kontrak|pkwt)\b/i.test(
+      hintText,
+    ) &&
+    INTERNSHIP_KEYWORD_REGEX.test(hintText);
 
-  for (const raw of candidates) {
-    const text = raw.trim().toLowerCase();
+  const effectiveHint = hasMultiTagNonInternHint
+    ? (hintText.split(/[,/|]/)[0]?.trim() ?? hintText)
+    : (input.employmentTypeHint ?? "");
+
+  const candidates = [effectiveHint, input.title ?? "", (input.descriptionRaw ?? "").slice(0, 800)];
+
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const text = (candidates[idx] ?? "").trim().toLowerCase();
     if (!text) {
       continue;
     }
 
-    if (
-      /\b(?:internship|intern|magang|pkl|praktik\s+kerja|kampus\s+merdeka|msib|co-op|apprentice)\b/i.test(
-        text,
-      )
-    ) {
+    const skipMixedHintIntern = idx === 0 && hasMultiTagNonInternHint;
+    if (!skipMixedHintIntern && INTERNSHIP_KEYWORD_REGEX.test(text)) {
       return "internship";
     }
 
@@ -503,6 +506,22 @@ const CITY_PATTERNS: readonly CityPattern[] = [
   { canonical: "Pontianak", pattern: /\bpontianak\b/i },
 ];
 
+export function formatCityDisplayName(city: string): string {
+  const trimmed = city.replace(/\s+/g, " ").trim();
+  if (!trimmed) {
+    return trimmed;
+  }
+  const hasMixedCase = /[a-z]/.test(trimmed) && /[A-Z]/.test(trimmed);
+  if (hasMixedCase) {
+    return trimmed;
+  }
+  return trimmed
+    .toLowerCase()
+    .split(" ")
+    .map((word) => (word.length > 0 ? `${word[0]?.toUpperCase() ?? ""}${word.slice(1)}` : ""))
+    .join(" ");
+}
+
 export function normalizeCity(
   locationRaw: string | null | undefined,
   workMode?: WorkMode,
@@ -538,7 +557,7 @@ export function normalizeCity(
     return null;
   }
 
-  return firstPart;
+  return formatCityDisplayName(firstPart);
 }
 
 const SUMMARY_SKIP_PREFIX_REGEX =
@@ -548,7 +567,7 @@ const ABBREVIATION_END_REGEX =
   /(?:^|[\s(])(?:kab|kota|kec|kel|prov|ds|jl|no|pt|cv|ud|tbk|dr|ir|prof|min|maks|dll|dsb|dkk|tsb|e\.g|i\.e|vs|approx|s\.kom|s\.si|s\.t|s\.e|s\.pd|m\.kom|st)\.$/i;
 
 const OUT_OF_SCOPE_TITLE_REGEX =
-  /\b(?:cleaning\s+service|office\s+boy|office\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\s+guard|housekeeping|maid|field\s+collection|field\s+collector|desk\s+collection|tele\s*collection|penagihan\s+lapangan|debt\s+collector|tukang|kuli|juru\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|room\s+boy|helper\s+gudang|barback|bartender|cook|chef|kasir|cashier|kepala\s+shift|call\s+center|community\s+officer|gold\s+officer|customer\s+service|greeter|crew\s+outlet|bcrew|fitness\s+consultant|sales\s+motoris|canvasser|sales\s+generalis|sales\s+mikro|sales\s+fmcg|sales\s+mala|sales\s+pla|sales\s+area|sales\s+supervisor|credit\s+marketing\s+officer|field\s+sales|direct\s+sales|telesales|telemarketing|bar\s+captain|spg|spb|promotor|tentor|guru\s+(?:bimbel|les|bahasa|mandarin|english|inggris|matematika))\b/i;
+  /\b(?:cleaning\s+service|office\s+boy|office\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\s+guard|housekeeping|maid|terapis\s+(?:refleksi|spa|pijat|massage)|spa\s+terapis|field\s+collection|field\s+collector|desk\s+collection|tele\s*collection|penagihan\s+lapangan|debt\s+collector|tukang|kuli|juru\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|room\s+boy|helper\s+gudang|barback|bartender|cook|chef|kasir|cashier|kepala\s+shift|call\s+center|community\s+officer|gold\s+officer|customer\s+service|greeter|crew\s+outlet|bcrew|fitness\s+consultant|sales\s+motoris|canvasser|sales\s+generalis|sales\s+mikro|sales\s+fmcg|sales\s+mala|sales\s+pla|sales\s+area|sales\s+supervisor|credit\s+marketing\s+officer|field\s+sales|direct\s+sales|telesales|telemarketing|bar\s+captain|spg|spb|promotor|tentor|guru\s+(?:bimbel|les|bahasa|mandarin|english|inggris|matematika))\b/i;
 
 const IN_SCOPE_ROLE_OVERRIDE_REGEX =
   /\b(?:software|developer|engineer|programmer|analyst|data|ui\s*\/?\s*ux|design(?:er)?|marketing|seo|sem|content|product|project|finance|accounting|akuntansi|audit|tax|pajak|hr|human\s+resources|admin(?:istrasi)?|coordinator)\b/i;

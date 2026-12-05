@@ -669,4 +669,44 @@ describe("portal adapters & registry", () => {
     expect(karirhubUrls[1]).toContain("keyword=magang");
     expect(karirhubRes.jobs.map((j) => j.externalId)).toEqual(["kh-int-1", "kh-mg-1", "kh-ft-1"]);
   });
+
+  it("glintsAdapter does not set internship hint on multi-tag experienced cards unless title is an internship", async () => {
+    const html = `
+      <html><body>
+        <div class="CompactJobCard_container">
+          <a href="/id/opportunities/jobs/software-developer/38f5ee6d-6409-4aa8-abe5-1327af8610a1">
+            <h2>Software Developer</h2>
+          </a>
+          <span data-cy="company_name_job_card">PT Zalmoreindo</span>
+          <span data-cy="location_job_card">Tangerang, Banten</span>
+          <span class="Tag">Penuh Waktu</span>
+          <span class="Tag">Kontrak</span>
+          <span class="Tag">Freelance</span>
+          <span class="Tag">Magang</span>
+          <span class="Tag">1–3 tahun</span>
+        </div>
+        <div class="CompactJobCard_container">
+          <a href="/id/opportunities/jobs/purchasing-intern/1179a990-574b-404e-b31c-0bda744f2011">
+            <h2>Admin Sosmed</h2>
+          </a>
+          <span data-cy="company_name_job_card">PT Karya</span>
+          <span data-cy="location_job_card">Malang</span>
+          <span class="Tag">Magang</span>
+        </div>
+      </body></html>
+    `;
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(html, { status: 200 }));
+    const res = await glintsAdapter.fetchJobs({
+      limit: 10,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(2);
+    expect(res.jobs[0]?.employmentTypeHint).toBe("Penuh Waktu");
+    expect(res.jobs[1]?.employmentTypeHint).toBe("Magang");
+  });
 });

@@ -6,6 +6,8 @@ import {
   computeJobContentHash,
   extractCanonicalSkills,
   isOutOfScopeJobListing,
+  normalizeCity,
+  normalizeEmploymentType,
   normalizeJob,
   parseSalaryRange,
   stripHtmlToText,
@@ -730,5 +732,21 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
 
     expect(job.employmentType).toBe("internship");
     expect(job.experienceLevel).toBe("intern");
+  });
+
+  it("title-cases uppercase non-major cities, filters terapis/spa, and avoids multi-tag internship false positives", () => {
+    expect(normalizeCity("SRAGEN, JAWA TENGAH")).toBe("Sragen");
+    expect(normalizeCity("KAB. KEDIRI")).toBe("Kediri");
+    expect(normalizeCity("KARANGANYAR")).toBe("Karanganyar");
+
+    expect(isOutOfScopeJobListing({ title: "Terapis refleksi dan massage wanita" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Spa Terapis (Domisili Bali)" })).toBe(true);
+
+    expect(
+      normalizeEmploymentType({
+        title: "Software Developer",
+        employmentTypeHint: "Penuh Waktu, Kontrak, Freelance, Magang",
+      }),
+    ).toBe("full_time");
   });
 });
