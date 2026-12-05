@@ -998,4 +998,37 @@ describe("scraper pipeline & deduplication", () => {
     expect(summary.portals[0]?.errorSummary).toContain("[redacted-db-url]");
     expect(summary.portals[0]?.errorSummary).toContain("?key=[redacted]");
   });
+
+  it("reembedJobs stops early when embedding quota is exhausted across chunks", async () => {
+    const rows: ReembedJobRow[] = Array.from({ length: 250 }, (_, idx) => ({
+      id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+      title: `Junior Engineer ${idx}`,
+      categoryCluster: "software-it",
+      experienceLevel: "junior",
+      employmentType: "full_time",
+      workMode: "onsite",
+      city: "Jakarta",
+      requiredSkills: ["TypeScript"],
+      preferredSkills: [],
+      summaryShort: "Role summary.",
+      descriptionRaw: "Build TypeScript apps.",
+    }));
+
+    const store = createMockStore({
+      queryJobsToReembed: vi.fn(async () => rows),
+      updateJobEmbeddings: vi.fn(async (updates) => updates.length),
+    });
+
+    const embedFn = vi.fn(async (texts: readonly string[]) => {
+      if (embedFn.mock.calls.length === 2) {
+        throw new Error("429 RESOURCE_EXHAUSTED: Embed content requests per day limit exceeded");
+      }
+      return texts.map((_, idx) => makeVector(idx + 1));
+    });
+
+    const res = await reembedJobs({ limit: 300, logger: NOOP_LOGGER }, { store, embedFn });
+
+    expect(embedFn).toHaveBeenCalledTimes(2);
+    expect(res).toEqual({ scanned: 250, updated: 100, failed: 150 });
+  });
 });

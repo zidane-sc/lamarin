@@ -1701,11 +1701,21 @@ export async function reembedJobs(
         totalUpdated += chunkUpdated;
         totalFailed += chunkFailed;
       } catch (error) {
+        const safeErr = redactScraperErrorMessage(error);
         logger.error("Reembed chunk failed", {
           chunkStart: start,
           chunkSize: rowChunk.length,
-          error: redactScraperErrorMessage(error),
+          error: safeErr,
         });
+        if (/\b(?:429|RESOURCE_EXHAUSTED|quota|per\s+day|rate\s*limit)\b/i.test(safeErr)) {
+          const remaining = rows.length - start;
+          totalFailed += remaining;
+          logger.warn("Reembed stopped early due to embedding quota exhaustion", {
+            updated: totalUpdated,
+            remainingFailed: remaining,
+          });
+          break;
+        }
         totalFailed += rowChunk.length;
       }
     }

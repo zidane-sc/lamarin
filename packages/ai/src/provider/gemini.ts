@@ -249,8 +249,11 @@ function isKeyFailoverError(err: unknown): boolean {
   if (isRetryableGeminiError(err)) {
     return true;
   }
+  if (extractHttpStatus(err) === 429) {
+    return true;
+  }
   const message = err instanceof Error ? err.message : String(err ?? "");
-  return /\bquota\b/i.test(message);
+  return /\b(?:quota|RESOURCE_EXHAUSTED)\b/i.test(message);
 }
 
 function sanitizeThrownError(err: unknown): unknown {

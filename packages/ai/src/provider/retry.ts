@@ -23,6 +23,7 @@ interface HeadersLike {
 
 export interface ErrorNodeShape {
   name?: unknown;
+  message?: unknown;
   status?: unknown;
   statusCode?: unknown;
   httpStatus?: unknown;
@@ -306,6 +307,25 @@ export function extractRetryDelayMs(err: unknown): number | null {
   return null;
 }
 
+const DAILY_QUOTA_MESSAGE_PATTERN =
+  /\b(?:per\s+day|requests\s+per\s+day|free_tier_requests|retry\s+in\s+\d+\s*h)\b/i;
+
+export function isDailyQuotaExhaustedError(err: unknown): boolean {
+  if (!err) {
+    return false;
+  }
+  const hintMs = extractRetryDelayMs(err);
+  if (hintMs !== null && hintMs > 120_000) {
+    return true;
+  }
+  for (const node of collectErrorNodes(err)) {
+    if (typeof node.message === "string" && DAILY_QUOTA_MESSAGE_PATTERN.test(node.message)) {
+      return true;
+    }
+  }
+  return err instanceof Error && DAILY_QUOTA_MESSAGE_PATTERN.test(err.message);
+}
+
 export function isRetryableGeminiError(err: unknown): boolean {
   if (!err) {
     return false;
@@ -315,6 +335,10 @@ export function isRetryableGeminiError(err: unknown): boolean {
     err instanceof Error &&
     (err.name === "InvalidEmbeddingVectorError" || err.name === "ZodError")
   ) {
+    return false;
+  }
+
+  if (isDailyQuotaExhaustedError(err)) {
     return false;
   }
 

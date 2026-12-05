@@ -726,4 +726,56 @@ describe("Gemini provider & retry resilience", () => {
       );
     });
   });
+
+  it("does not sleep-retry daily quota 429 errors on the same key while failing over immediately to other keys", async () => {
+    resetGeminiKeyCooldownsForTests();
+
+    const dailyQuotaFn = vi.fn(async () => {
+      throw Object.assign(
+        new Error(
+          '429 RESOURCE_EXHAUSTED: Embed content requests per day limit exceeded. Please retry in 14h51m. {"retryDelay":"53508s"}',
+        ),
+        { status: 429 },
+      );
+    });
+
+    await expect(
+      withRetry(dailyQuotaFn, {
+        maxRetries: 3,
+        sleepFn: async () => {
+          throw new Error("Should not sleep on daily quota exhaustion");
+        },
+      }),
+    ).rejects.toThrow(/per day/);
+    expect(dailyQuotaFn).toHaveBeenCalledTimes(1);
+
+    const triedKeys: string[] = [];
+    const vecs = await embedTexts(["software engineer"], {
+      taskType: "RETRIEVAL_DOCUMENT",
+      apiKey: "daily-exhausted-key,healthy-key",
+      maxKeyFailovers: 2,
+      maxRetries: 2,
+      createClient: (key) => ({
+        models: {
+          embedContent: vi.fn(async () => {
+            triedKeys.push(key);
+            if (triedKeys.length === 1) {
+              throw Object.assign(
+                new Error(
+                  "429 RESOURCE_EXHAUSTED: embed_content_free_tier_requests per day exceeded",
+                ),
+                { status: 429 },
+              );
+            }
+            return { embeddings: [{ values: makeUnnormalizedVector(9) }] };
+          }),
+          generateContent: vi.fn(),
+        },
+      }),
+    });
+
+    expect(triedKeys).toHaveLength(2);
+    expect(vecs).toHaveLength(1);
+    expect(vectorL2Norm(vecs[0] ?? [])).toBeCloseTo(1.0, 6);
+  });
 });
