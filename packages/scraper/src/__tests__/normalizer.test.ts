@@ -759,6 +759,16 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
     expect(isOutOfScopeJobListing({ title: "STAFF STORE" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Store Crew" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Operator Mesin Plastik Tiup" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Staff Produksi" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Setter Produksi" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Operator Bordir Komputer" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Staff Gudang (Penempatan Pekanbaru)" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Teknisi Outlet" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Crew Sales Store area Tangerang" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Staff Penagihan Penempatan Denpasar" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "MARKETING DANA TUNAI & COLLECTOR" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Credit Marketing Executive Gianyar" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Digital Marketing Specialist" })).toBe(false);
     expect(isOutOfScopeJobListing({ title: "SECURITY - BALIKPAPAN" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Cyber Security Analyst" })).toBe(false);
     expect(isOutOfScopeJobListing({ title: "Product Security Engineer" })).toBe(false);

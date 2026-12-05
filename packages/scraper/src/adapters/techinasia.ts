@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import { z } from "zod";
+import { isOutOfScopeJobListing } from "../normalizer/classifier";
 import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
@@ -7,7 +8,12 @@ import type {
   JobScraperAdapter,
   RawScrapedJob,
 } from "../types";
-import { clampAdapterLimit, firstNonEmpty, trimTrailingChar } from "./shared";
+import {
+  clampAdapterLimit,
+  firstNonEmpty,
+  MAX_PER_COMPANY_PER_PORTAL,
+  trimTrailingChar,
+} from "./shared";
 
 const CHALLENGE_MARKERS = [
   "cf-browser-verification",
@@ -319,6 +325,7 @@ export const techinasiaAdapter: JobScraperAdapter = {
     const maxPages = Math.min(25, Math.max(2, Math.ceil(limit / 15) + 2));
     const jobs: RawScrapedJob[] = [];
     const seenIds = new Set<string>();
+    const companyCounts = new Map<string, number>();
     const warnings: string[] = [];
 
     const passes: Array<{ extraQuery: string; maxPages: number; isFiltered: boolean }> = [
@@ -473,7 +480,7 @@ export const techinasiaAdapter: JobScraperAdapter = {
               [firstNonEmpty(item.description), expHintLine].filter(Boolean).join("\n\n") ||
               `Lowongan ${title} di ${companyName}.`;
 
-            jobs.push({
+            const record: RawScrapedJob = {
               sourcePortal: "techinasia",
               externalId,
               sourceUrl: `https://www.techinasia.com/jobs/${encodeURIComponent(externalId)}`,
@@ -490,7 +497,21 @@ export const techinasiaAdapter: JobScraperAdapter = {
               salaryMax,
               salaryCurrency,
               postedAt: firstNonEmpty(item.published_at),
-            });
+            };
+
+            if (limit > MAX_PER_COMPANY_PER_PORTAL && isOutOfScopeJobListing(record)) {
+              continue;
+            }
+            const compKey = companyName.trim().toLowerCase();
+            if (limit > MAX_PER_COMPANY_PER_PORTAL && compKey) {
+              const count = companyCounts.get(compKey) ?? 0;
+              if (count >= MAX_PER_COMPANY_PER_PORTAL) {
+                continue;
+              }
+              companyCounts.set(compKey, count + 1);
+            }
+
+            jobs.push(record);
           }
 
           if (pass.isFiltered) {

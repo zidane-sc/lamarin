@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { isOutOfScopeJobListing } from "../normalizer/classifier";
 import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
@@ -429,29 +430,122 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Project",
     internshipOnly: true,
   },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&page=3",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Magang&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Magang&page=3",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Intern&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Marketing&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Software&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Design&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Finance&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Data&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=HR&page=2",
+    internshipOnly: true,
+  },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Admin&page=2",
+    internshipOnly: true,
+  },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Fresh+Graduate" },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Fresh+Graduate&page=2",
+  },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior&page=2" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Management+Trainee" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Entry+Level" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Developer" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Designer" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Marketing" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Data" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Finance" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Admin" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Staff" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Staff&page=2" },
   {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=NO_EXPERIENCE",
   },
   {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=NO_EXPERIENCE&page=2",
+  },
+  {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=LESS_THAN_A_YEAR",
   },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=LESS_THAN_A_YEAR&page=2",
+  },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Software+Developer" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Frontend" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Backend" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Fullstack" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Mobile+Developer" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=QA+Engineer" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=DevOps" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Science" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Analyst" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Business+Analyst" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UI+UX+Designer" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Graphic+Design" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Video+Editor" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Content+Writer" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Copywriter" },
+  {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Social+Media+Specialist",
+  },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=SEO" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Digital+Marketing" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Accounting" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Tax" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Auditor" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Product+Manager" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Project+Manager" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Human+Resources" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Recruitment" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Supply+Chain" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Legal" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Admin" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Surabaya" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Bandung" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Yogyakarta" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Medan" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Semarang" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Bali" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Malang" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&page=2" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&page=3" },
 ];
 
 export const glintsAdapter: JobScraperAdapter = {
@@ -461,7 +555,7 @@ export const glintsAdapter: JobScraperAdapter = {
 
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
-    const internQuota = Math.min(limit, Math.max(15, Math.ceil(limit * 0.5)));
+    const internQuota = Math.min(limit, Math.max(15, Math.ceil(limit * 0.45)));
     const defaultEndpoint: { url: string; internshipOnly?: boolean } = {
       url: "https://glints.com/id/opportunities/jobs/explore?country=ID",
     };
@@ -529,12 +623,15 @@ export const glintsAdapter: JobScraperAdapter = {
           if (seenIds.has(job.externalId)) {
             continue;
           }
+          seenIds.add(job.externalId);
+          if (limit > MAX_GLINTS_PER_COMPANY && isOutOfScopeJobListing(job)) {
+            continue;
+          }
           const compKey = job.companyName.toLowerCase();
           const count = companyTotals.get(compKey) ?? 0;
           if (limit > MAX_GLINTS_PER_COMPANY && count >= MAX_GLINTS_PER_COMPANY) {
             continue;
           }
-          seenIds.add(job.externalId);
           companyTotals.set(compKey, count + 1);
           collectedJobs.push(job);
         }

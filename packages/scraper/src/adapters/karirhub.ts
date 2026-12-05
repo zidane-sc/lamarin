@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOutOfScopeJobListing } from "../normalizer/classifier";
 import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
@@ -11,6 +12,7 @@ import {
   firstFiniteNumber,
   firstIdString,
   firstNonEmpty,
+  MAX_PER_COMPANY_PER_PORTAL,
   normalizeSkillEntries,
 } from "./shared";
 
@@ -305,8 +307,8 @@ export const karirhubAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.5)));
-    const entryQuota = Math.min(limit, Math.max(internQuota, Math.ceil(limit * 0.85)));
+    const internQuota = Math.min(limit, Math.max(10, Math.ceil(limit * 0.45)));
+    const entryQuota = Math.min(limit, Math.max(internQuota, Math.ceil(limit * 0.8)));
     const internshipCap = Math.min(limit, Math.max(Math.ceil(internQuota * 0.5), 40));
     const endpoints: Array<{ url: string; cap: number; internOnly?: boolean }> = [
       {
@@ -344,12 +346,53 @@ export const karirhubAdapter: JobScraperAdapter = {
     if (internQuota > 80) {
       endpoints.push(
         {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=3&limit=40&keyword=internship",
+          cap: internQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=4&limit=40&keyword=internship",
+          cap: internQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=2&limit=40&keyword=magang",
+          cap: internQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=3&limit=40&keyword=magang",
+          cap: internQuota,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=2&limit=40&keyword=pkl",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
           url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=3&limit=40&keyword=intern",
           cap: internQuota,
           internOnly: true,
         },
         {
           url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=4&limit=40&keyword=intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=5&limit=40&keyword=intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=6&limit=40&keyword=intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=7&limit=40&keyword=intern",
+          cap: internQuota,
+          internOnly: true,
+        },
+        {
+          url: "https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=8&limit=40&keyword=intern",
           cap: internQuota,
           internOnly: true,
         },
@@ -379,7 +422,36 @@ export const karirhubAdapter: JobScraperAdapter = {
         },
       );
     }
-    const generalPages = Math.min(10, Math.max(1, Math.ceil(limit / 35)));
+    if (limit > 250) {
+      const extraKeywords = [
+        { kw: "junior", pages: [4, 5], cap: entryQuota },
+        { kw: "fresh%20graduate", pages: [2, 3], cap: entryQuota },
+        { kw: "management%20trainee", pages: [2], cap: entryQuota },
+        { kw: "software", pages: [1, 2], cap: limit },
+        { kw: "developer", pages: [1, 2], cap: limit },
+        { kw: "programmer", pages: [1], cap: limit },
+        { kw: "data", pages: [1, 2], cap: limit },
+        { kw: "analyst", pages: [1, 2], cap: limit },
+        { kw: "ui", pages: [1], cap: limit },
+        { kw: "design", pages: [1, 2], cap: limit },
+        { kw: "product", pages: [1], cap: limit },
+        { kw: "digital", pages: [1], cap: limit },
+        { kw: "marketing", pages: [1, 2], cap: limit },
+        { kw: "finance", pages: [1, 2], cap: limit },
+        { kw: "accounting", pages: [1, 2], cap: limit },
+        { kw: "hr", pages: [1], cap: limit },
+        { kw: "admin", pages: [1, 2], cap: limit },
+      ];
+      for (const { kw, pages, cap } of extraKeywords) {
+        for (const p of pages) {
+          endpoints.push({
+            url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=${p}&limit=40&keyword=${kw}`,
+            cap,
+          });
+        }
+      }
+    }
+    const generalPages = Math.min(20, Math.max(1, Math.ceil(limit / 35)));
     for (let page = 1; page <= generalPages; page += 1) {
       endpoints.push({
         url: `https://api.kemnaker.go.id/karirhub/vacancy/v2/published-industrial-vacancies?page=${page}&limit=${Math.min(limit, 40)}`,
@@ -389,6 +461,7 @@ export const karirhubAdapter: JobScraperAdapter = {
 
     const collectedItems: KarirhubVacancy[] = [];
     const seenIds = new Set<string>();
+    const companyCounts = new Map<string, number>();
     let sawAnyOk = false;
     let lastErrorStatus: string | null = null;
 
@@ -458,6 +531,19 @@ export const karirhubAdapter: JobScraperAdapter = {
             continue;
           }
           seenIds.add(externalId);
+          if (limit > MAX_PER_COMPANY_PER_PORTAL && isOutOfScopeJobListing({ title })) {
+            continue;
+          }
+          const companyKey = (
+            firstNonEmpty(item.company_name, item.company?.name, item.company?.company_name) ?? ""
+          ).toLowerCase();
+          if (limit > MAX_PER_COMPANY_PER_PORTAL && companyKey) {
+            const count = companyCounts.get(companyKey) ?? 0;
+            if (count >= MAX_PER_COMPANY_PER_PORTAL) {
+              continue;
+            }
+            companyCounts.set(companyKey, count + 1);
+          }
           collectedItems.push(item);
         }
       }

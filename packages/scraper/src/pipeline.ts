@@ -13,7 +13,12 @@ import {
   type WorkMode,
 } from "@lamarin/db";
 import { ADAPTERS } from "./adapters/index";
-import { isIndonesiaEligibleRemoteLocation, trimChar, trimTrailingChar } from "./adapters/shared";
+import {
+  isIndonesiaEligibleRemoteLocation,
+  MAX_PER_COMPANY_PER_PORTAL,
+  trimChar,
+  trimTrailingChar,
+} from "./adapters/shared";
 import {
   formatCityDisplayName,
   isOutOfScopeJobListing,
@@ -39,7 +44,7 @@ import {
 
 export { redactScraperErrorMessage } from "./polite-http";
 
-export const DEFAULT_PIPELINE_LIMIT = 400;
+export const DEFAULT_PIPELINE_LIMIT = 900;
 export const DEFAULT_ARCHIVE_STALE_DAYS = 30;
 export const DEFAULT_EMBED_BATCH_SIZE = 25;
 export const DEFAULT_UPSERT_CHUNK_SIZE = 50;
@@ -1235,7 +1240,7 @@ export async function runScraperPipeline(
 
         const normalized: NormalizedJobRecord[] = [];
         const companyCountsInBatch = new Map<string, number>();
-        const MAX_PER_COMPANY_IN_BATCH = 7;
+        const MAX_PER_COMPANY_IN_BATCH = MAX_PER_COMPANY_PER_PORTAL;
 
         for (const rawJob of fetchResult.jobs) {
           if (isOutOfScopeJobListing(rawJob)) {
@@ -1340,43 +1345,55 @@ export async function runScraperPipeline(
           }
 
           if (!skipEmbedding && jobsNeedingEmbedding.length > 0) {
-            const canonicalTexts = jobsNeedingEmbedding.map((job) =>
-              buildJobEmbeddingText({
-                title: job.title,
-                categoryCluster: job.categoryCluster,
-                experienceLevel: job.experienceLevel,
-                employmentType: job.employmentType,
-                workMode: job.workMode,
-                city: job.city,
-                requiredSkills: job.requiredSkills,
-                preferredSkills: job.preferredSkills,
-                summaryShort: job.summaryShort,
-                descriptionText: job.descriptionRaw,
-              }),
-            );
+            const EMBED_CHUNK_LIMIT = 100;
+            for (
+              let chunkStart = 0;
+              chunkStart < jobsNeedingEmbedding.length;
+              chunkStart += EMBED_CHUNK_LIMIT
+            ) {
+              const jobChunk = jobsNeedingEmbedding.slice(
+                chunkStart,
+                chunkStart + EMBED_CHUNK_LIMIT,
+              );
+              const canonicalTexts = jobChunk.map((job) =>
+                buildJobEmbeddingText({
+                  title: job.title,
+                  categoryCluster: job.categoryCluster,
+                  experienceLevel: job.experienceLevel,
+                  employmentType: job.employmentType,
+                  workMode: job.workMode,
+                  city: job.city,
+                  requiredSkills: job.requiredSkills,
+                  preferredSkills: job.preferredSkills,
+                  summaryShort: job.summaryShort,
+                  descriptionText: job.descriptionRaw,
+                }),
+              );
 
-            try {
-              const vectors = await embedFn(canonicalTexts, {
-                taskType: "RETRIEVAL_DOCUMENT",
-                batchSize: DEFAULT_EMBED_BATCH_SIZE,
-              });
-              for (let idx = 0; idx < jobsNeedingEmbedding.length; idx += 1) {
-                const vector = vectors[idx];
-                const targetJob = jobsNeedingEmbedding[idx];
-                if (targetJob && vector && vector.length > 0) {
-                  targetJob.embedding = vector;
-                  targetJob.embeddingModel = DEFAULT_EMBEDDING_MODEL;
-                  vectorIndexedCount += 1;
+              try {
+                const vectors = await embedFn(canonicalTexts, {
+                  taskType: "RETRIEVAL_DOCUMENT",
+                  batchSize: DEFAULT_EMBED_BATCH_SIZE,
+                });
+                for (let idx = 0; idx < jobChunk.length; idx += 1) {
+                  const vector = vectors[idx];
+                  const targetJob = jobChunk[idx];
+                  if (targetJob && vector && vector.length > 0) {
+                    targetJob.embedding = vector;
+                    targetJob.embeddingModel = DEFAULT_EMBEDDING_MODEL;
+                    vectorIndexedCount += 1;
+                  }
                 }
+              } catch (embedErr) {
+                const msg = redactScraperErrorMessage(embedErr);
+                warnings.push(`Embedding generation partial/skipped: ${msg}`);
+                logs.push(createLogEntry("warn", `Embedding error: ${msg}`, { portal }, now));
+                if (status === "success") {
+                  status = "partial";
+                }
+                errorSummary = errorSummary ?? `Embedding error: ${msg}`;
+                break;
               }
-            } catch (embedErr) {
-              const msg = redactScraperErrorMessage(embedErr);
-              warnings.push(`Embedding generation partial/skipped: ${msg}`);
-              logs.push(createLogEntry("warn", `Embedding error: ${msg}`, { portal }, now));
-              if (status === "success") {
-                status = "partial";
-              }
-              errorSummary = errorSummary ?? `Embedding error: ${msg}`;
             }
           }
 

@@ -787,10 +787,10 @@ describe("portal adapters & registry", () => {
     expect(res.jobs.map((j) => j.externalId)).toEqual(["3", "4"]);
   });
 
-  it("clampAdapterLimit allows scaling up to 500 and kalibrr/karirhub scale intern, junior, and fresh graduate pagination", async () => {
+  it("clampAdapterLimit allows scaling up to 1200 and kalibrr/karirhub scale intern, junior, and fresh graduate pagination", async () => {
     expect(clampAdapterLimit(250)).toBe(250);
-    expect(clampAdapterLimit(400)).toBe(400);
-    expect(clampAdapterLimit(600)).toBe(500);
+    expect(clampAdapterLimit(600)).toBe(600);
+    expect(clampAdapterLimit(1500)).toBe(1200);
 
     const kalibrrUrls: string[] = [];
     await kalibrrAdapter.fetchJobs({
@@ -993,5 +993,97 @@ describe("portal adapters & registry", () => {
     expect(urls.some((u) => u.includes("experience_max=2"))).toBe(true);
     expect(res.jobs[0]?.externalId).toBe("tia-jr-1");
     expect(res.jobs[0]?.descriptionRaw).toContain("1–2 tahun");
+  });
+
+  it("kalibrrAdapter and deallsAdapter enforce per-company cap and skip out-of-scope titles while paginating", async () => {
+    const kalibrrFlood = Array.from({ length: 15 }, (_, idx) => ({
+      id: 1000 + idx,
+      slug: `sales-trainee-${idx}`,
+      name: `Business Operations Associate #${idx}`,
+      company_info: { name: "Flood Corp", url_slug: "flood-corp" },
+    }));
+    const kalibrrRes = await kalibrrAdapter.fetchJobs({
+      limit: 50,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("offset=0") && !url.includes("text=")) {
+          return new Response(
+            JSON.stringify({
+              jobs: [
+                ...kalibrrFlood,
+                {
+                  id: 2001,
+                  slug: "staff-gudang",
+                  name: "Staff Gudang",
+                  company_info: { name: "Warehouse Co", url_slug: "warehouse-co" },
+                },
+                {
+                  id: 2002,
+                  slug: "backend-dev",
+                  name: "Junior Backend Developer",
+                  company_info: { name: "Tech Diverse", url_slug: "tech-diverse" },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+      }),
+    });
+
+    expect(kalibrrRes.jobs.filter((j) => j.companyName === "Flood Corp")).toHaveLength(10);
+    expect(kalibrrRes.jobs.some((j) => j.externalId === "2001")).toBe(false);
+    expect(kalibrrRes.jobs.some((j) => j.externalId === "2002")).toBe(true);
+
+    const deallsFlood = Array.from({ length: 14 }, (_, idx) => ({
+      id: `dl-flood-${idx}`,
+      slug: `role-${idx}`,
+      role: `Junior Analyst #${idx}`,
+      company: { name: "Dealls Flood Corp" },
+      employmentTypes: ["fullTime"],
+    }));
+    const deallsRes = await deallsAdapter.fetchJobs({
+      limit: 50,
+      requestDelayMs: 0,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+      fetchImpl: vi.fn<typeof fetch>(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("page=1") && !url.includes("search=")) {
+          return new Response(
+            JSON.stringify({
+              data: {
+                docs: [
+                  ...deallsFlood,
+                  {
+                    id: "dl-oos",
+                    slug: "credit-marketing",
+                    role: "Credit Marketing Executive",
+                    company: { name: "Finance Spam" },
+                  },
+                  {
+                    id: "dl-good",
+                    slug: "ui-intern",
+                    role: "UI/UX Intern",
+                    company: { name: "Studio Diverse" },
+                    employmentTypes: ["internship"],
+                  },
+                ],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ data: { docs: [] } }), { status: 200 });
+      }),
+    });
+
+    expect(deallsRes.jobs.filter((j) => j.companyName === "Dealls Flood Corp")).toHaveLength(10);
+    expect(deallsRes.jobs.some((j) => j.externalId === "dl-oos")).toBe(false);
+    expect(deallsRes.jobs[0]?.externalId).toBe("dl-good");
   });
 });

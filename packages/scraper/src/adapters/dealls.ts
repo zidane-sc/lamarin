@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isOutOfScopeJobListing } from "../normalizer/classifier";
 import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
@@ -11,6 +12,7 @@ import {
   firstFiniteNumber,
   firstIdString,
   firstNonEmpty,
+  MAX_PER_COMPANY_PER_PORTAL,
   normalizeSkillEntries,
   sanitizeSlugSegment,
 } from "./shared";
@@ -181,10 +183,10 @@ export const deallsAdapter: JobScraperAdapter = {
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
     const warnings: string[] = [];
-    const internTarget = Math.min(limit, Math.max(10, Math.ceil(limit * 0.5)));
-    const entryTarget = Math.min(limit, Math.max(internTarget, Math.ceil(limit * 0.85)));
+    const internTarget = Math.min(limit, Math.max(10, Math.ceil(limit * 0.45)));
+    const entryTarget = Math.min(limit, Math.max(internTarget, Math.ceil(limit * 0.8)));
     const perPage = Math.min(limit, 100);
-    const maxGeneralPages = limit <= 20 ? 1 : Math.min(14, Math.max(4, Math.ceil(limit / 30)));
+    const maxGeneralPages = limit <= 20 ? 1 : Math.min(25, Math.max(4, Math.ceil(limit / 30)));
     const endpoints: Array<{ url: string; isGeneral?: boolean }> = [
       {
         url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${perPage}&search=intern`,
@@ -200,6 +202,24 @@ export const deallsAdapter: JobScraperAdapter = {
         },
       );
     }
+    if (limit > 250) {
+      for (const kw of [
+        "fresh%20graduate",
+        "management%20trainee",
+        "developer",
+        "data",
+        "design",
+        "marketing",
+        "finance",
+        "product",
+        "analyst",
+        "admin",
+      ]) {
+        endpoints.push({
+          url: `https://api.sejutacita.id/v1/job-portal/job?page=1&limit=${perPage}&search=${kw}`,
+        });
+      }
+    }
     for (let page = 1; page <= maxGeneralPages; page += 1) {
       endpoints.push({
         url: `https://api.sejutacita.id/v1/job-portal/job?page=${page}&limit=${perPage}`,
@@ -211,16 +231,36 @@ export const deallsAdapter: JobScraperAdapter = {
     const entryJobs: RawScrapedJob[] = [];
     const generalJobs: RawScrapedJob[] = [];
     const seenIds = new Set<string>();
+    const keptPerCompany = new Map<string, number>();
     let sawAnyOk = false;
     let lastErrorStatus: string | null = null;
     let consecutiveEmptyGeneral = 0;
 
+    const countKeptIfWithinCap = (jobsToCheck: readonly RawScrapedJob[]): RawScrapedJob[] => {
+      const result: RawScrapedJob[] = [];
+      const localCompanyCounts = new Map<string, number>();
+      for (const job of jobsToCheck) {
+        const compKey = job.companyName.trim().toLowerCase();
+        if (limit > MAX_PER_COMPANY_PER_PORTAL && compKey) {
+          const count = localCompanyCounts.get(compKey) ?? 0;
+          if (count >= MAX_PER_COMPANY_PER_PORTAL) {
+            continue;
+          }
+          localCompanyCounts.set(compKey, count + 1);
+        }
+        result.push(job);
+      }
+      return result;
+    };
+
     try {
       for (const { url: endpoint, isGeneral } of endpoints) {
-        if (
-          internJobs.length >= internTarget &&
-          internJobs.length + entryJobs.length >= entryTarget
-        ) {
+        const currentKeptInternAndEntry = countKeptIfWithinCap([
+          ...internJobs,
+          ...entryJobs,
+        ]).length;
+        const currentKeptIntern = countKeptIfWithinCap(internJobs).length;
+        if (currentKeptIntern >= internTarget && currentKeptInternAndEntry >= entryTarget) {
           break;
         }
 
@@ -268,6 +308,7 @@ export const deallsAdapter: JobScraperAdapter = {
             continue;
           }
           seenIds.add(externalId);
+          addedInEndpoint += 1;
 
           const companyName =
             firstNonEmpty(item.company?.name, item.companyName) ?? "Perusahaan Mitra Dealls";
@@ -365,7 +406,10 @@ export const deallsAdapter: JobScraperAdapter = {
             postedAt: firstNonEmpty(item.publishedAt, item.createdAt),
           };
 
-          addedInEndpoint += 1;
+          if (limit > MAX_PER_COMPANY_PER_PORTAL && isOutOfScopeJobListing(record)) {
+            continue;
+          }
+
           const isIntern =
             /\binternship\b/i.test(employmentTypeHint ?? "") ||
             /\b(?:internship|intern|internsip|magang|pkl)\b/i.test(title);
@@ -393,7 +437,21 @@ export const deallsAdapter: JobScraperAdapter = {
         }
       }
 
-      const jobs = [...internJobs, ...entryJobs, ...generalJobs].slice(0, limit);
+      const jobs: RawScrapedJob[] = [];
+      for (const job of [...internJobs, ...entryJobs, ...generalJobs]) {
+        if (jobs.length >= limit) {
+          break;
+        }
+        const compKey = job.companyName.trim().toLowerCase();
+        if (limit > MAX_PER_COMPANY_PER_PORTAL && compKey) {
+          const count = keptPerCompany.get(compKey) ?? 0;
+          if (count >= MAX_PER_COMPANY_PER_PORTAL) {
+            continue;
+          }
+          keptPerCompany.set(compKey, count + 1);
+        }
+        jobs.push(job);
+      }
 
       if (!sawAnyOk && jobs.length === 0) {
         return {
