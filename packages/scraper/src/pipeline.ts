@@ -648,6 +648,7 @@ export function createPgPipelineStore(): PipelineStore {
         Array<{
           id: string;
           sourcePortal: string;
+          sourceUrl: string;
           title: string;
           city: string | null;
           employmentType: EmploymentType;
@@ -658,6 +659,7 @@ export function createPgPipelineStore(): PipelineStore {
         SELECT
           id,
           source_portal AS "sourcePortal",
+          source_url AS "sourceUrl",
           title,
           city,
           employment_type AS "employmentType",
@@ -666,6 +668,18 @@ export function createPgPipelineStore(): PipelineStore {
         FROM public.jobs
         WHERE status = 'active'
       `;
+
+      const isLegacyKarirhubBareUuidUrl = (url: string): boolean =>
+        /^https:\/\/karirhub\.kemnaker\.go\.id\/lowongan-dalam-negeri\/lowongan\/[0-9a-f-]{36}$/i.test(
+          url,
+        );
+
+      const hasValidDeallsUrls = activeRows.some(
+        (r) => r.sourcePortal === "dealls" && r.sourceUrl.includes("~"),
+      );
+      const hasValidKarirhubV2Urls = activeRows.some(
+        (r) => r.sourcePortal === "karirhub" && !isLegacyKarirhubBareUuidUrl(r.sourceUrl),
+      );
 
       const archiveIds: string[] = [];
       const metadataUpdates: Array<{
@@ -677,6 +691,18 @@ export function createPgPipelineStore(): PipelineStore {
 
       for (const row of activeRows) {
         if (isOutOfScopeJobListing({ title: row.title })) {
+          archiveIds.push(row.id);
+          continue;
+        }
+        if (hasValidDeallsUrls && row.sourcePortal === "dealls" && !row.sourceUrl.includes("~")) {
+          archiveIds.push(row.id);
+          continue;
+        }
+        if (
+          hasValidKarirhubV2Urls &&
+          row.sourcePortal === "karirhub" &&
+          isLegacyKarirhubBareUuidUrl(row.sourceUrl)
+        ) {
           archiveIds.push(row.id);
           continue;
         }

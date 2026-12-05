@@ -66,28 +66,40 @@ describe("portal adapters & registry", () => {
     );
   });
 
-  it("karirhubAdapter builds canonical URL and synthesizes description when missing", async () => {
-    const fetchMock = vi.fn<typeof fetch>(
-      async () =>
-        new Response(
+  it("karirhubAdapter builds canonical slug-id URL, resolves v2 city UUIDs, and synthesizes description when missing", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/onboarding/v2/cities")) {
+        return new Response(
           JSON.stringify({
-            data: [
-              {
-                id: "kh-777",
-                title: "Staff Akuntansi",
-                company_name: "PT Nusantara Sejahtera",
-                city_name: "Kota Bandung",
-                province_name: "Jawa Barat",
-                job_function_name: "Finance & Accounting",
-                industry_name: "Manufaktur",
-                description: null,
-                skills: [{ name: "Accounting" }, { name: "Taxation" }],
-              },
-            ],
+            data: [{ id: "city-uuid-bdg", name: "Kota Bandung" }],
+            meta: { last_page: 1 },
           }),
           { status: 200 },
-        ),
-    );
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "kh-777",
+              title: "Staff Akuntansi",
+              company_name: "PT Nusantara Sejahtera",
+              locations: ["city:city-uuid-bdg"],
+              province_name: "Jawa Barat",
+              job_function_name: "Finance & Accounting",
+              industry_name: "Manufaktur",
+              description: null,
+              show_salary: true,
+              min_salary_amount: 0,
+              max_salary_amount: 0,
+              skills: [{ name: "Accounting" }, { name: "Taxation" }],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
 
     const res = await karirhubAdapter.fetchJobs({
       limit: 5,
@@ -99,8 +111,10 @@ describe("portal adapters & registry", () => {
 
     expect(res.status).toBe("success");
     expect(res.jobs[0]?.sourceUrl).toBe(
-      "https://karirhub.kemnaker.go.id/lowongan-dalam-negeri/lowongan/kh-777",
+      "https://karirhub.kemnaker.go.id/lowongan-dalam-negeri/lowongan/staff-akuntansi-kh-777",
     );
+    expect(res.jobs[0]?.locationRaw).toBe("Kota Bandung, Jawa Barat");
+    expect(res.jobs[0]?.salaryMin).toBeNull();
     expect(res.jobs[0]?.descriptionRaw).toContain("Staff Akuntansi");
     expect(res.jobs[0]?.descriptionRaw).toContain("Bandung");
   });
@@ -213,7 +227,7 @@ describe("portal adapters & registry", () => {
     expect(res.jobs[2]?.salaryCurrency).toBe("PHP");
   });
 
-  it("deallsAdapter parses docs envelope and canonicalizes dealls.com/loker URL", async () => {
+  it("deallsAdapter parses docs envelope and canonicalizes dealls.com/loker/{slug}~{companySlug} URL", async () => {
     const fetchMock = vi.fn<typeof fetch>(
       async () =>
         new Response(
@@ -224,7 +238,7 @@ describe("portal adapters & registry", () => {
                   id: "dl-100",
                   slug: "frontend-intern-100",
                   role: "Frontend Engineer Intern",
-                  company: { name: "PT Karya Digital" },
+                  company: { name: "PT Karya Digital", slug: "pt-karya-digital" },
                   workplaceType: "Remote",
                   employmentTypes: ["internship"],
                   city: { name: "Yogyakarta" },
@@ -247,7 +261,9 @@ describe("portal adapters & registry", () => {
     });
 
     expect(res.status).toBe("success");
-    expect(res.jobs[0]?.sourceUrl).toBe("https://dealls.com/loker/frontend-intern-100");
+    expect(res.jobs[0]?.sourceUrl).toBe(
+      "https://dealls.com/loker/frontend-intern-100~pt-karya-digital",
+    );
     expect(res.jobs[0]?.rawSkills).toEqual(["React", "Next.js", "TypeScript"]);
   });
 
@@ -665,6 +681,7 @@ describe("portal adapters & registry", () => {
     });
 
     expect(karirhubRes.status).toBe("success");
+    expect(karirhubUrls[0]).toContain("/vacancy/v2/published-industrial-vacancies");
     expect(karirhubUrls[0]).toContain("keyword=internship");
     expect(karirhubUrls[1]).toContain("keyword=magang");
     expect(karirhubRes.jobs.map((j) => j.externalId)).toEqual(["kh-int-1", "kh-mg-1", "kh-ft-1"]);

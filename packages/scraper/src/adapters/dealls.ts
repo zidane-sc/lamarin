@@ -44,6 +44,7 @@ const deallsJobSchema = z
     company: z
       .object({
         name: z.string().optional().nullable(),
+        slug: z.string().optional().nullable(),
         logoUrl: z.string().optional().nullable(),
         logo: z.string().optional().nullable(),
         logo_url: z.string().optional().nullable(),
@@ -269,7 +270,11 @@ export const deallsAdapter: JobScraperAdapter = {
 
           const rawSlug = firstNonEmpty(item.slug, externalId) ?? externalId;
           const safeSlug = sanitizeSlugSegment(rawSlug) || encodeURIComponent(externalId);
-          const sourceUrl = `https://dealls.com/loker/${encodeURIComponent(safeSlug)}`;
+          const rawCompanySlug = firstNonEmpty(item.company?.slug);
+          const safeCompanySlug = rawCompanySlug ? sanitizeSlugSegment(rawCompanySlug) : "";
+          const sourceUrl = safeCompanySlug
+            ? `https://dealls.com/loker/${encodeURIComponent(safeSlug)}~${encodeURIComponent(safeCompanySlug)}`
+            : `https://dealls.com/loker/${encodeURIComponent(safeSlug)}`;
 
           const descriptionPart = firstNonEmpty(item.description);
           const responsibilitiesPart = joinTextField(item.responsibilities);
