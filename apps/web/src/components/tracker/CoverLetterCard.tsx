@@ -17,6 +17,14 @@ export interface CoverLetterCardProps {
   } | null;
   canGenerate: boolean;
   loginHref?: string;
+  className?: string;
+  embedded?: boolean;
+  onDraftGenerated?: (draft: {
+    content: string;
+    language: CoverLetterLanguage;
+    tone: CoverLetterTone;
+    savedId: string | null;
+  }) => void;
 }
 
 interface GeneratedCoverLetterPayload {
@@ -131,6 +139,9 @@ export function CoverLetterCard({
   initialDraft = null,
   canGenerate,
   loginHref = "/login",
+  className,
+  embedded = false,
+  onDraftGenerated,
 }: CoverLetterCardProps) {
   const [language, setLanguage] = useState<CoverLetterLanguage>(initialDraft?.language ?? "id");
   const [tone, setTone] = useState<CoverLetterTone>(initialDraft?.tone ?? "semi-formal");
@@ -212,6 +223,12 @@ export function CoverLetterCard({
       setVariantIndex(parsed.variantIndex);
       setTotalVariants(parsed.totalVariants);
       setUsedSkills(parsed.usedSkills);
+      onDraftGenerated?.({
+        content: parsed.content,
+        language: parsed.language,
+        tone: parsed.tone,
+        savedId: parsed.savedId,
+      });
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         return;
@@ -289,8 +306,13 @@ export function CoverLetterCard({
 
   return (
     <section
-      id="cover-letter"
-      className="scroll-mt-24 rounded-[14px] border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6"
+      id={embedded ? undefined : "cover-letter"}
+      className={cn(
+        embedded
+          ? "rounded-xl border border-[#E5E7EB] bg-white p-4"
+          : "scroll-mt-24 rounded-[14px] border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6",
+        className,
+      )}
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -50,6 +50,39 @@
   font-variant-numeric: tabular-nums;
 }
 
+::selection {
+  background-color: #ccfbf1;
+  color: #042f2e;
+}
+
+input,
+textarea {
+  caret-color: #0f766e;
+}
+
+.tracker-kanban-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.tracker-kanban-scroll::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+.tracker-kanban-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tracker-kanban-scroll::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.tracker-kanban-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #94a3b8;
+}
+
 .bg-midnight-petrol {
   background: linear-gradient(135deg, #042f2e 0%, #134e4a 100%);
 }

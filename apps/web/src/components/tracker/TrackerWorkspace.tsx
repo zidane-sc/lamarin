@@ -4,40 +4,51 @@ import type { ApplicationStatus, SavedApplicationRecordDto } from "@lamarin/db";
 import {
   AlertCircle,
   ArrowRight,
+  Award,
   Bookmark,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
-  Copy,
-  ExternalLink,
-  FileText,
+  Download,
+  GripHorizontal,
   LayoutGrid,
   List,
   Loader2,
-  MapPin,
+  MessageSquare,
+  RotateCcw,
   Search,
-  StickyNote,
-  Trash2,
+  Send,
+  SlidersHorizontal,
+  Undo2,
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
-import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
-import { Monogram } from "@/components/ui/Monogram";
-import { getPortalDisplayLabel, WORK_MODE_LABELS } from "@/lib/catalog/format";
-import { safeExternalUrl } from "@/lib/security/url";
+import { getPortalDisplayLabel, WORK_MODE_LABELS, WORK_MODES } from "@/lib/catalog/format";
+import {
+  type NoteSaveState,
+  TrackerCard,
+  type TrackerDrawerTab,
+  type TrackerViewMode,
+} from "./TrackerCard";
+import { TrackerDetailDrawer } from "./TrackerDetailDrawer";
 import {
   APPLICATION_STATUS_LABELS,
-  formatShortDateId,
+  computeTrackerPipelineMetrics,
+  filterAndSortTrackerItems,
+  formatTrackerCsv,
   parseClientApiEnvelope,
   TRACKER_COLUMNS,
+  TRACKER_SORT_OPTIONS,
+  TRACKER_STATUS_SEQUENCE,
   type TrackerApplicationItem,
-  type TrackerColumnConfig,
+  type TrackerCoverLetterFilter,
+  type TrackerSortOption,
   type TrackerStatusCounts,
+  type TrackerStatusFilter,
+  type TrackerWorkModeFilter,
 } from "./tracker-constants";
 
 export interface TrackerWorkspaceProps {
@@ -46,40 +57,9 @@ export interface TrackerWorkspaceProps {
   initialStatusCounts?: TrackerStatusCounts;
 }
 
-type ViewMode = "kanban" | "list";
-type StatusFilter = "all" | ApplicationStatus;
-type CoverLetterFilter = "all" | "with_draft";
-type SortOption = "recent" | "match_desc";
-type NoteSaveState = "idle" | "dirty" | "saving" | "saved" | "error";
-
 const TRACKER_PAGE_SIZE = 60;
-
-const STATUS_SEQUENCE: readonly ApplicationStatus[] = [
-  "saved",
-  "applied",
-  "interview",
-  "offer",
-  "rejected",
-];
-
-const DEFAULT_TRACKER_COLUMN: TrackerColumnConfig = {
-  status: "saved",
-  label: "Tersimpan",
-  shortLabel: "Tersimpan",
-  description: "Lowongan yang ingin ditinjau & disiapkan lamarannya.",
-  chipVariant: "neutral",
-  headerBgClass: "bg-[#F8FAFC]",
-  headerBorderClass: "border-[#CBD5E1]",
-  dotClass: "bg-[#64748B]",
-};
-
-const TRACKER_COLUMN_BY_STATUS: Partial<Record<ApplicationStatus, TrackerColumnConfig>> =
-  TRACKER_COLUMNS.reduce<Partial<Record<ApplicationStatus, TrackerColumnConfig>>>((acc, col) => {
-    acc[col.status] = col;
-    return acc;
-  }, {});
-
 const NOTES_DEBOUNCE_MS = 600;
+const VIEW_MODE_STORAGE_KEY = "lamarin_tracker_view_mode";
 
 function deriveStatusCountsFromItems(
   items: readonly TrackerApplicationItem[],
@@ -99,7 +79,7 @@ function deriveStatusCountsFromItems(
 
 function resolveInitialMobileStage(items: readonly TrackerApplicationItem[]): ApplicationStatus {
   const counts = deriveStatusCountsFromItems(items);
-  for (const status of STATUS_SEQUENCE) {
+  for (const status of TRACKER_STATUS_SEQUENCE) {
     if (counts[status] > 0) {
       return status;
     }
@@ -117,22 +97,33 @@ export function TrackerWorkspace({
     () => initialStatusCounts ?? deriveStatusCountsFromItems(initialItems),
   );
   const [nextCursorByFilter, setNextCursorByFilter] = useState<
-    Partial<Record<StatusFilter, string | null>>
+    Partial<Record<TrackerStatusFilter, string | null>>
   >(() => ({
     all: initialNextCursor,
   }));
-  const [viewMode, setViewMode] = useState<ViewMode>("kanban");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+
+  const [viewMode, setViewMode] = useState<TrackerViewMode>("kanban");
+  const [statusFilter, setStatusFilter] = useState<TrackerStatusFilter>("all");
   const [portalFilter, setPortalFilter] = useState<string>("all");
-  const [coverLetterFilter, setCoverLetterFilter] = useState<CoverLetterFilter>("all");
-  const [sortBy, setSortBy] = useState<SortOption>("recent");
+  const [workModeFilter, setWorkModeFilter] = useState<TrackerWorkModeFilter>("all");
+  const [coverLetterFilter, setCoverLetterFilter] = useState<TrackerCoverLetterFilter>("all");
+  const [sortBy, setSortBy] = useState<TrackerSortOption>("recent");
+  const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
   const [mobileActiveStage, setMobileActiveStage] = useState<ApplicationStatus>(() =>
     resolveInitialMobileStage(initialItems),
   );
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
+  const [csvExported, setCsvExported] = useState<boolean>(false);
   const [toastError, setToastError] = useState<string | null>(null);
+  const [moveFeedback, setMoveFeedback] = useState<{
+    applicationId: string;
+    jobTitle: string;
+    fromStatus: ApplicationStatus;
+    toStatus: ApplicationStatus;
+  } | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState<string>("");
 
   const [pendingStatusIds, setPendingStatusIds] = useState<Record<string, boolean>>({});
   const [pendingDeleteIds, setPendingDeleteIds] = useState<Record<string, boolean>>({});
@@ -147,6 +138,20 @@ export function TrackerWorkspace({
   });
   const [noteSaveStates, setNoteSaveStates] = useState<Record<string, NoteSaveState>>({});
 
+  // Kanban Drag & Drop state
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<{
+    scope: "column" | "pill";
+    status: ApplicationStatus;
+  } | null>(null);
+  const [justMovedId, setJustMovedId] = useState<string | null>(null);
+
+  // Slide-over Detail & Cover Letter Drawer state
+  const [drawerState, setDrawerState] = useState<{
+    applicationId: string;
+    tab: TrackerDrawerTab;
+  } | null>(null);
+
   const itemsRef = useRef<TrackerApplicationItem[]>(items);
   itemsRef.current = items;
 
@@ -158,129 +163,59 @@ export function TrackerWorkspace({
 
   const isMountedRef = useRef<boolean>(true);
   const deletedIdsRef = useRef<Set<string>>(new Set());
+  const confirmedItemsRef = useRef<Map<string, TrackerApplicationItem>>(
+    new Map(initialItems.map((entry) => [entry.id, entry])),
+  );
   const statusSeqRef = useRef<Record<string, number>>({});
   const noteTimersRef = useRef<Record<string, number>>({});
   const noteSeqRef = useRef<Record<string, number>>({});
   const toastTimerRef = useRef<number | undefined>(undefined);
+  const moveToastTimerRef = useRef<number | undefined>(undefined);
+  const justMovedTimerRef = useRef<number | undefined>(undefined);
+  const csvTimerRef = useRef<number | undefined>(undefined);
 
-  const [coverLetterModal, setCoverLetterModal] = useState<{
-    jobId: string;
-    jobTitle: string;
-    companyName: string;
-    loading: boolean;
-    error: string | null;
-    draft: {
-      content: string;
-      language: string;
-      tone: string;
-    } | null;
-    copied: boolean;
-  } | null>(null);
+  const draggingIdRef = useRef<string | null>(null);
+  const dragDepthRef = useRef<Record<string, number>>({});
+  const kanbanBoardScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!coverLetterModal) {
+    try {
+      const savedMode = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+      if (savedMode === "kanban" || savedMode === "list") {
+        setViewMode(savedMode);
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!draggingId) {
       return;
     }
-    const handleKeyDown = (event: KeyboardEvent) => {
+
+    const handleWindowDragCleanup = () => {
+      draggingIdRef.current = null;
+      dragDepthRef.current = {};
+      setDraggingId(null);
+      setDragOverTarget(null);
+    };
+
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setCoverLetterModal(null);
+        handleWindowDragCleanup();
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
+
+    window.addEventListener("dragend", handleWindowDragCleanup);
+    window.addEventListener("drop", handleWindowDragCleanup);
+    window.addEventListener("keydown", handleWindowKeyDown);
     return () => {
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("dragend", handleWindowDragCleanup);
+      window.removeEventListener("drop", handleWindowDragCleanup);
+      window.removeEventListener("keydown", handleWindowKeyDown);
     };
-  }, [coverLetterModal]);
-
-  async function handleOpenCoverLetterModal(item: TrackerApplicationItem) {
-    setCoverLetterModal({
-      jobId: item.jobId,
-      jobTitle: item.jobTitle,
-      companyName: item.companyName,
-      loading: true,
-      error: null,
-      draft: null,
-      copied: false,
-    });
-
-    try {
-      const response = await fetch(`/api/jobs/${encodeURIComponent(item.jobId)}`, {
-        method: "GET",
-        cache: "no-store",
-      });
-      const json = (await response.json().catch(() => null)) as {
-        data?: {
-          userContext?: {
-            latestCoverLetter?: {
-              content?: string;
-              language?: string;
-              tone?: string;
-            } | null;
-          } | null;
-        };
-        error?: { message?: string };
-      } | null;
-
-      const latest = json?.data?.userContext?.latestCoverLetter;
-      if (!response.ok || !latest?.content) {
-        setCoverLetterModal((prev) =>
-          prev && prev.jobId === item.jobId
-            ? {
-                ...prev,
-                loading: false,
-                error:
-                  json?.error?.message ??
-                  "Draf surat lamaran tidak ditemukan. Buat atau sunting langsung di halaman detail lowongan.",
-              }
-            : prev,
-        );
-        return;
-      }
-
-      setCoverLetterModal((prev) =>
-        prev && prev.jobId === item.jobId
-          ? {
-              ...prev,
-              loading: false,
-              draft: {
-                content: latest.content ?? "",
-                language: latest.language ?? "id",
-                tone: latest.tone ?? "profesional",
-              },
-            }
-          : prev,
-      );
-    } catch {
-      setCoverLetterModal((prev) =>
-        prev && prev.jobId === item.jobId
-          ? {
-              ...prev,
-              loading: false,
-              error: "Koneksi terputus saat mengambil draf surat lamaran.",
-            }
-          : prev,
-      );
-    }
-  }
-
-  async function handleCopyCoverLetterModalDraft() {
-    if (!coverLetterModal?.draft?.content) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(coverLetterModal.draft.content);
-      setCoverLetterModal((prev) => (prev ? { ...prev, copied: true } : prev));
-    } catch {
-      setCoverLetterModal((prev) =>
-        prev
-          ? {
-              ...prev,
-              error: "Izin clipboard ditolak browser. Salin teks langsung dari kotak di atas.",
-            }
-          : prev,
-      );
-    }
-  }
+  }, [draggingId]);
 
   function showToastError(message: string) {
     if (!isMountedRef.current) {
@@ -298,6 +233,34 @@ export function TrackerWorkspace({
   function dismissToastError() {
     window.clearTimeout(toastTimerRef.current);
     setToastError(null);
+  }
+
+  function showMoveFeedback(payload: {
+    applicationId: string;
+    jobTitle: string;
+    fromStatus: ApplicationStatus;
+    toStatus: ApplicationStatus;
+  }) {
+    if (!isMountedRef.current) {
+      return;
+    }
+    setMoveFeedback(payload);
+    setLiveAnnouncement(
+      `Lamaran ${payload.jobTitle} dipindahkan ke tahap ${APPLICATION_STATUS_LABELS[payload.toStatus]}.`,
+    );
+    window.clearTimeout(moveToastTimerRef.current);
+    moveToastTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) {
+        setMoveFeedback(null);
+      }
+    }, 5500);
+  }
+
+  function clearDragState() {
+    draggingIdRef.current = null;
+    dragDepthRef.current = {};
+    setDraggingId(null);
+    setDragOverTarget(null);
   }
 
   function flushPendingNotes(options: { keepalive?: boolean; unmount?: boolean } = {}) {
@@ -370,17 +333,15 @@ export function TrackerWorkspace({
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pagehide", handlePageHide);
       window.clearTimeout(toastTimerRef.current);
+      window.clearTimeout(moveToastTimerRef.current);
+      window.clearTimeout(justMovedTimerRef.current);
+      window.clearTimeout(csvTimerRef.current);
       flushPendingNotesRef.current({ keepalive: true, unmount: true });
     };
   }, []);
 
-  const totalAll = useMemo(
-    () =>
-      statusCounts.saved +
-      statusCounts.applied +
-      statusCounts.interview +
-      statusCounts.offer +
-      statusCounts.rejected,
+  const pipelineMetrics = useMemo(
+    () => computeTrackerPipelineMetrics(statusCounts),
     [statusCounts],
   );
 
@@ -399,43 +360,36 @@ export function TrackerWorkspace({
     );
   }, [items, portalFilter]);
 
-  const filteredItems = useMemo(() => {
-    const needle = searchQuery.trim().toLowerCase();
-    const matched = items.filter((item) => {
-      if (statusFilter !== "all" && item.status !== statusFilter) {
-        return false;
-      }
-      if (portalFilter !== "all" && item.sourcePortal !== portalFilter) {
-        return false;
-      }
-      if (coverLetterFilter === "with_draft" && !item.hasCoverLetter) {
-        return false;
-      }
-      if (!needle) {
-        return true;
-      }
-      const titleMatch = item.jobTitle.toLowerCase().includes(needle);
-      const companyMatch = item.companyName.toLowerCase().includes(needle);
-      const cityMatch = (item.city ?? item.locationRaw ?? "").toLowerCase().includes(needle);
-      return titleMatch || companyMatch || cityMatch;
-    });
+  const filteredItems = useMemo(
+    () =>
+      filterAndSortTrackerItems(items, {
+        searchQuery,
+        statusFilter,
+        portalFilter,
+        workModeFilter,
+        coverLetterFilter,
+        sortBy,
+        noteDrafts,
+      }),
+    [
+      coverLetterFilter,
+      items,
+      noteDrafts,
+      portalFilter,
+      searchQuery,
+      sortBy,
+      statusFilter,
+      workModeFilter,
+    ],
+  );
 
-    const sorted = [...matched];
-    sorted.sort((a, b) => {
-      if (sortBy === "match_desc") {
-        const scoreA = a.matchOverallScore ?? -1;
-        const scoreB = b.matchOverallScore ?? -1;
-        if (scoreB !== scoreA) {
-          return scoreB - scoreA;
-        }
-      }
-      const timeA = Date.parse(String(a.updatedAt)) || 0;
-      const timeB = Date.parse(String(b.updatedAt)) || 0;
-      return timeB - timeA;
-    });
+  const activeSecondaryFilterCount =
+    (portalFilter !== "all" ? 1 : 0) +
+    (workModeFilter !== "all" ? 1 : 0) +
+    (coverLetterFilter !== "all" ? 1 : 0);
 
-    return sorted;
-  }, [coverLetterFilter, items, portalFilter, searchQuery, sortBy, statusFilter]);
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 || statusFilter !== "all" || activeSecondaryFilterCount > 0;
 
   const visibleColumns = useMemo(() => {
     if (statusFilter === "all") {
@@ -458,7 +412,70 @@ export function TrackerWorkspace({
     return grouped;
   }, [filteredItems]);
 
-  async function handleStatusChange(applicationId: string, nextStatus: ApplicationStatus) {
+  const activeDrawerItem = useMemo(() => {
+    if (!drawerState) {
+      return null;
+    }
+    return items.find((entry) => entry.id === drawerState.applicationId) ?? null;
+  }, [drawerState, items]);
+
+  const drawerOrderedItems = useMemo(() => {
+    if (viewMode === "list") {
+      return filteredItems;
+    }
+    return [
+      ...itemsByStatus.saved,
+      ...itemsByStatus.applied,
+      ...itemsByStatus.interview,
+      ...itemsByStatus.offer,
+      ...itemsByStatus.rejected,
+    ];
+  }, [filteredItems, itemsByStatus, viewMode]);
+
+  const drawerNavigation = useMemo(() => {
+    if (!activeDrawerItem) {
+      return {
+        hasPrev: false,
+        hasNext: false,
+        positionLabel: undefined,
+        prevId: null as string | null,
+        nextId: null as string | null,
+      };
+    }
+    const list = drawerOrderedItems.length > 0 ? drawerOrderedItems : items;
+    const index = list.findIndex((entry) => entry.id === activeDrawerItem.id);
+    if (index === -1) {
+      return {
+        hasPrev: false,
+        hasNext: false,
+        positionLabel: undefined,
+        prevId: null as string | null,
+        nextId: null as string | null,
+      };
+    }
+    return {
+      hasPrev: index > 0,
+      hasNext: index < list.length - 1,
+      positionLabel: `${index + 1}/${list.length}`,
+      prevId: index > 0 ? (list[index - 1]?.id ?? null) : null,
+      nextId: index < list.length - 1 ? (list[index + 1]?.id ?? null) : null,
+    };
+  }, [activeDrawerItem, drawerOrderedItems, items]);
+
+  function handleDrawerNavigate(direction: "prev" | "next") {
+    const targetId = direction === "prev" ? drawerNavigation.prevId : drawerNavigation.nextId;
+    if (!targetId) {
+      return;
+    }
+    flushPendingNotes();
+    setDrawerState((prev) => (prev ? { applicationId: targetId, tab: prev.tab } : null));
+  }
+
+  async function handleStatusChange(
+    applicationId: string,
+    nextStatus: ApplicationStatus,
+    options: { showFeedback?: boolean; highlightCard?: boolean } = {},
+  ) {
     const targetItem = itemsRef.current.find((entry) => entry.id === applicationId);
     if (!targetItem || targetItem.status === nextStatus) {
       return;
@@ -493,6 +510,29 @@ export function TrackerWorkspace({
     }));
     setPendingStatusIds((prev) => ({ ...prev, [applicationId]: true }));
 
+    if (options.highlightCard) {
+      setJustMovedId(applicationId);
+      window.clearTimeout(justMovedTimerRef.current);
+      justMovedTimerRef.current = window.setTimeout(() => {
+        if (isMountedRef.current) {
+          setJustMovedId(null);
+        }
+      }, 1500);
+    }
+
+    if (options.showFeedback) {
+      showMoveFeedback({
+        applicationId,
+        jobTitle: targetItem.jobTitle,
+        fromStatus: previousItem.status,
+        toStatus: nextStatus,
+      });
+    } else {
+      setLiveAnnouncement(
+        `Lamaran ${targetItem.jobTitle} diubah ke tahap ${APPLICATION_STATUS_LABELS[nextStatus]}.`,
+      );
+    }
+
     try {
       const endpoint = ["/api/applications", encodeURIComponent(applicationId)].join("/");
       const response = await fetch(endpoint, {
@@ -515,14 +555,27 @@ export function TrackerWorkspace({
       }
 
       if (!parsed.ok) {
+        const fallbackItem = confirmedItemsRef.current.get(applicationId) ?? previousItem;
         setItems((prev) =>
-          prev.map((entry) => (entry.id === applicationId ? previousItem : entry)),
+          prev.map((entry) =>
+            entry.id === applicationId
+              ? {
+                  ...entry,
+                  status: fallbackItem.status,
+                  appliedAt: fallbackItem.appliedAt,
+                  updatedAt: fallbackItem.updatedAt,
+                }
+              : entry,
+          ),
         );
-        setStatusCounts((prev) => ({
-          ...prev,
-          [nextStatus]: Math.max(0, prev[nextStatus] - 1),
-          [previousItem.status]: prev[previousItem.status] + 1,
-        }));
+        if (fallbackItem.status !== nextStatus) {
+          setStatusCounts((prev) => ({
+            ...prev,
+            [nextStatus]: Math.max(0, prev[nextStatus] - 1),
+            [fallbackItem.status]: prev[fallbackItem.status] + 1,
+          }));
+        }
+        setMoveFeedback(null);
         showToastError(parsed.message);
         return;
       }
@@ -534,6 +587,15 @@ export function TrackerWorkspace({
           [parsed.data.status]: prev[parsed.data.status] + 1,
         }));
       }
+
+      const confirmedSnapshot: TrackerApplicationItem = {
+        ...previousItem,
+        status: parsed.data.status,
+        notes: parsed.data.notes,
+        appliedAt: parsed.data.appliedAt,
+        updatedAt: parsed.data.updatedAt,
+      };
+      confirmedItemsRef.current.set(applicationId, confirmedSnapshot);
 
       setItems((prev) =>
         prev.map((entry) =>
@@ -550,14 +612,27 @@ export function TrackerWorkspace({
       );
     } catch {
       if (statusSeqRef.current[applicationId] === nextSeq) {
+        const fallbackItem = confirmedItemsRef.current.get(applicationId) ?? previousItem;
         setItems((prev) =>
-          prev.map((entry) => (entry.id === applicationId ? previousItem : entry)),
+          prev.map((entry) =>
+            entry.id === applicationId
+              ? {
+                  ...entry,
+                  status: fallbackItem.status,
+                  appliedAt: fallbackItem.appliedAt,
+                  updatedAt: fallbackItem.updatedAt,
+                }
+              : entry,
+          ),
         );
-        setStatusCounts((prev) => ({
-          ...prev,
-          [nextStatus]: Math.max(0, prev[nextStatus] - 1),
-          [previousItem.status]: prev[previousItem.status] + 1,
-        }));
+        if (fallbackItem.status !== nextStatus) {
+          setStatusCounts((prev) => ({
+            ...prev,
+            [nextStatus]: Math.max(0, prev[nextStatus] - 1),
+            [fallbackItem.status]: prev[fallbackItem.status] + 1,
+          }));
+        }
+        setMoveFeedback(null);
         showToastError("Koneksi terputus saat memperbarui status lamaran.");
       }
     } finally {
@@ -595,6 +670,11 @@ export function TrackerWorkspace({
       ...prev,
       [removedItem.status]: Math.max(0, prev[removedItem.status] - 1),
     }));
+    setLiveAnnouncement(`Lamaran ${removedItem.jobTitle} dihapus dari pelacak.`);
+
+    if (drawerState?.applicationId === applicationId) {
+      setDrawerState(null);
+    }
 
     try {
       const endpoint = ["/api/applications", encodeURIComponent(applicationId)].join("/");
@@ -688,6 +768,15 @@ export function TrackerWorkspace({
         return;
       }
 
+      const confirmedPrev = confirmedItemsRef.current.get(applicationId);
+      if (confirmedPrev) {
+        confirmedItemsRef.current.set(applicationId, {
+          ...confirmedPrev,
+          notes: parsed.data.notes,
+          updatedAt: parsed.data.updatedAt,
+        });
+      }
+
       setItems((prev) =>
         prev.map((entry) =>
           entry.id === applicationId
@@ -737,6 +826,14 @@ export function TrackerWorkspace({
     }
   }
 
+  function handleInsertNoteTemplate(applicationId: string, snippet: string) {
+    const existing = noteDraftsRef.current[applicationId] ?? "";
+    const trimmed = existing.trim();
+    const combined = trimmed.length === 0 ? snippet : `${trimmed}\n${snippet}`;
+    const bounded = combined.slice(0, 2000);
+    handleNotesChange(applicationId, bounded);
+  }
+
   function toggleNotesExpanded(applicationId: string) {
     setExpandedNotes((prev) => ({
       ...prev,
@@ -744,14 +841,19 @@ export function TrackerWorkspace({
     }));
   }
 
-  function handleViewModeChange(nextMode: ViewMode) {
+  function handleViewModeChange(nextMode: TrackerViewMode) {
     if (nextMode !== viewMode) {
       flushPendingNotes();
       setViewMode(nextMode);
+      try {
+        window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMode);
+      } catch {
+        // Ignore storage restrictions
+      }
     }
   }
 
-  function handleStatusFilterChange(nextFilter: StatusFilter) {
+  function handleStatusFilterChange(nextFilter: TrackerStatusFilter) {
     if (nextFilter !== statusFilter) {
       flushPendingNotes();
       setStatusFilter(nextFilter);
@@ -766,6 +868,173 @@ export function TrackerWorkspace({
       flushPendingNotes();
       setMobileActiveStage(nextStage);
     }
+  }
+
+  function handleResetAllFilters() {
+    setSearchQuery("");
+    handleStatusFilterChange("all");
+    setPortalFilter("all");
+    setWorkModeFilter("all");
+    setCoverLetterFilter("all");
+  }
+
+  function handleExportCsv() {
+    const sourceItems = filteredItems.length > 0 ? filteredItems : items;
+    if (sourceItems.length === 0) {
+      return;
+    }
+    const csvContent = formatTrackerCsv(sourceItems, noteDrafts);
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const todayIso = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.setAttribute("download", `lamarin-tracker-${todayIso}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setCsvExported(true);
+    setLiveAnnouncement(`File CSV (${sourceItems.length} lamaran) berhasil diunduh.`);
+    window.clearTimeout(csvTimerRef.current);
+    csvTimerRef.current = window.setTimeout(() => {
+      if (isMountedRef.current) {
+        setCsvExported(false);
+      }
+    }, 2500);
+  }
+
+  // Drag & Drop handlers
+  function handleDragStartCard(event: DragEvent<HTMLElement>, item: TrackerApplicationItem) {
+    draggingIdRef.current = item.id;
+    dragDepthRef.current = {};
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", item.id);
+    event.dataTransfer.setData("application/x-lamarin-tracker-id", item.id);
+
+    const startedId = item.id;
+    window.requestAnimationFrame(() => {
+      if (isMountedRef.current && draggingIdRef.current === startedId) {
+        setDraggingId(startedId);
+      }
+    });
+  }
+
+  function handleDragEndCard() {
+    clearDragState();
+  }
+
+  function handleStageDragEnter(
+    event: DragEvent<HTMLElement>,
+    scope: "column" | "pill",
+    status: ApplicationStatus,
+  ) {
+    if (!draggingIdRef.current) {
+      return;
+    }
+    event.preventDefault();
+    const key = `${scope}:${status}`;
+    dragDepthRef.current[key] = (dragDepthRef.current[key] ?? 0) + 1;
+
+    const draggedItem = itemsRef.current.find((entry) => entry.id === draggingIdRef.current);
+    if (draggedItem && draggedItem.status !== status) {
+      setDragOverTarget({ scope, status });
+    }
+  }
+
+  function autoScrollKanbanOnDrag(clientX: number, clientY: number) {
+    const container = kanbanBoardScrollRef.current;
+    if (container && container.scrollWidth > container.clientWidth) {
+      const rect = container.getBoundingClientRect();
+      const edgeThreshold = 68;
+      if (clientX < rect.left + edgeThreshold) {
+        container.scrollLeft -= 16;
+      } else if (clientX > rect.right - edgeThreshold) {
+        container.scrollLeft += 16;
+      }
+    }
+
+    const verticalThreshold = 96;
+    if (clientY > 0 && clientY < verticalThreshold) {
+      window.scrollBy({ top: -14 });
+    } else if (clientY > window.innerHeight - verticalThreshold) {
+      window.scrollBy({ top: 14 });
+    }
+  }
+
+  function handleStageDragOver(
+    event: DragEvent<HTMLElement>,
+    scope: "column" | "pill",
+    status: ApplicationStatus,
+  ) {
+    if (!draggingIdRef.current) {
+      return;
+    }
+    event.preventDefault();
+    autoScrollKanbanOnDrag(event.clientX, event.clientY);
+    const draggedItem = itemsRef.current.find((entry) => entry.id === draggingIdRef.current);
+    const canDropHere = Boolean(draggedItem && draggedItem.status !== status);
+    event.dataTransfer.dropEffect = canDropHere ? "move" : "none";
+    if (canDropHere) {
+      setDragOverTarget((prev) =>
+        prev && prev.scope === scope && prev.status === status ? prev : { scope, status },
+      );
+    }
+  }
+
+  function handleStageDragLeave(
+    event: DragEvent<HTMLElement>,
+    scope: "column" | "pill",
+    status: ApplicationStatus,
+  ) {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) {
+      return;
+    }
+    const key = `${scope}:${status}`;
+    const nextCount = Math.max(0, (dragDepthRef.current[key] ?? 1) - 1);
+    dragDepthRef.current[key] = nextCount;
+    if (nextCount === 0) {
+      setDragOverTarget((prev) =>
+        prev && prev.scope === scope && prev.status === status ? null : prev,
+      );
+    }
+  }
+
+  function handleStageDrop(event: DragEvent<HTMLElement>, targetStatus: ApplicationStatus) {
+    event.preventDefault();
+    const droppedId =
+      draggingIdRef.current ||
+      event.dataTransfer.getData("application/x-lamarin-tracker-id") ||
+      event.dataTransfer.getData("text/plain");
+
+    clearDragState();
+
+    if (!droppedId) {
+      return;
+    }
+
+    const draggedItem = itemsRef.current.find((entry) => entry.id === droppedId);
+    if (!draggedItem || draggedItem.status === targetStatus) {
+      return;
+    }
+
+    if (statusFilter !== "all" && statusFilter !== targetStatus) {
+      setStatusFilter("all");
+    }
+    setMobileActiveStage(targetStatus);
+    void handleStatusChange(droppedId, targetStatus, {
+      showFeedback: true,
+      highlightCard: true,
+    });
+  }
+
+  function scrollKanbanBoardBy(deltaX: number) {
+    const container = kanbanBoardScrollRef.current;
+    if (!container) {
+      return;
+    }
+    container.scrollBy({ left: deltaX, behavior: "smooth" });
   }
 
   const activeNextCursor = useMemo(() => {
@@ -810,6 +1079,11 @@ export function TrackerWorkspace({
       }
 
       const incomingItems = parsed.data;
+      for (const row of incomingItems) {
+        if (!confirmedItemsRef.current.has(row.id)) {
+          confirmedItemsRef.current.set(row.id, row);
+        }
+      }
       setItems((prev) => {
         const seen = new Set(prev.map((entry) => entry.id));
         const merged = [...prev];
@@ -844,317 +1118,72 @@ export function TrackerWorkspace({
     }
   }
 
-  function renderTrackerCard(item: TrackerApplicationItem, mode: ViewMode) {
-    const colMeta = TRACKER_COLUMN_BY_STATUS[item.status] ?? DEFAULT_TRACKER_COLUMN;
-    const safePortalUrl = safeExternalUrl(item.sourceUrl);
-    const workModeLabel = WORK_MODE_LABELS[item.workMode] ?? item.workMode;
-    const locationLabel = item.city?.trim() || item.locationRaw?.trim() || "Indonesia";
-    const activityDateLabel = formatShortDateId(item.appliedAt ?? item.createdAt);
-    const isStatusPending = Boolean(pendingStatusIds[item.id]);
-    const isDeletePending = Boolean(pendingDeleteIds[item.id]);
-
-    const currentStatusIndex = STATUS_SEQUENCE.indexOf(item.status);
-    const prevStatus = currentStatusIndex > 0 ? STATUS_SEQUENCE[currentStatusIndex - 1] : undefined;
-    const nextStatus =
-      currentStatusIndex >= 0 && currentStatusIndex < STATUS_SEQUENCE.length - 1
-        ? STATUS_SEQUENCE[currentStatusIndex + 1]
-        : undefined;
-
-    const noteText = noteDrafts[item.id] ?? item.notes ?? "";
-    const isNotesOpen = Boolean(expandedNotes[item.id]);
-    const noteSaveState = noteSaveStates[item.id] ?? "idle";
-
-    return (
-      <article
-        key={item.id}
-        className={cn(
-          "min-w-0 rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-card transition-colors hover:border-[#CBD5E1]",
-          mode === "list" && "p-4 sm:p-5",
-        )}
-      >
-        <div
-          className={cn(
-            "flex flex-col gap-3",
-            mode === "list" && "lg:flex-row lg:items-start lg:justify-between lg:gap-5",
-          )}
-        >
-          {/* Identity + Role Info */}
-          <div className="flex min-w-0 flex-1 items-start gap-3">
-            <Monogram name={item.companyName} size={mode === "list" ? "md" : "sm"} />
-
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {mode === "list" ? (
-                  <Chip variant={colMeta.chipVariant}>{colMeta.label}</Chip>
-                ) : null}
-
-                {item.matchOverallScore !== null ? (
-                  <Chip variant="match">
-                    <span className="tnum-strict">{Math.round(item.matchOverallScore)}</span>% Cocok
-                  </Chip>
-                ) : null}
-
-                {item.hasCoverLetter ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenCoverLetterModal(item)}
-                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-3 py-0.5 text-[11px] font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[30px] sm:px-2.5"
-                  >
-                    <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>Lihat Draf Surat</span>
-                  </button>
-                ) : null}
-              </div>
-
-              <h3 className="mt-1.5 text-sm font-bold leading-snug text-[#111827] sm:text-[15px]">
-                <Link
-                  href={`/jobs/${item.jobId}`}
-                  className="line-clamp-2 transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
-                >
-                  {item.jobTitle}
-                </Link>
-              </h3>
-
-              <p className="mt-0.5 truncate text-xs font-semibold text-[#334155]">
-                {item.companyName}
-              </p>
-
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5B6779]">
-                <span className="inline-flex items-center gap-1">
-                  <MapPin className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" aria-hidden="true" />
-                  <span className="truncate">
-                    {locationLabel} · {workModeLabel}
-                  </span>
-                </span>
-                <span>{getPortalDisplayLabel(item.sourcePortal)}</span>
-                {activityDateLabel ? (
-                  <span>
-                    {item.appliedAt ? "Dilamar" : "Disimpan"} {activityDateLabel}
-                  </span>
-                ) : null}
-              </div>
-            </div>
-          </div>
-
-          {/* Controls */}
-          <div
-            className={cn(
-              "flex flex-col gap-2 border-t border-[#F1F5F9] pt-3",
-              mode === "list" && "lg:w-[320px] lg:shrink-0 lg:border-t-0 lg:pt-0",
-            )}
-          >
-            {/* Stage Selector & Quick Move */}
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!prevStatus || isStatusPending}
-                onClick={() => {
-                  if (prevStatus) {
-                    void handleStatusChange(item.id, prevStatus);
-                  }
-                }}
-                aria-label="Mundurkan tahap lamaran"
-                title={
-                  prevStatus
-                    ? `Pindah ke ${APPLICATION_STATUS_LABELS[prevStatus]}`
-                    : "Sudah di tahap awal"
-                }
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] transition-colors hover:bg-[#F1F5F9] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:h-9 sm:w-9 sm:min-h-[36px] sm:min-w-[36px]"
-              >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              </button>
-
-              <select
-                value={item.status}
-                disabled={isStatusPending}
-                onChange={(event) => {
-                  const chosen = event.target.value as ApplicationStatus;
-                  void handleStatusChange(item.id, chosen);
-                }}
-                aria-label="Ubah status lamaran"
-                className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 disabled:cursor-wait disabled:opacity-60 sm:h-9 sm:min-h-[36px]"
-              >
-                {STATUS_SEQUENCE.map((statusOption) => (
-                  <option key={statusOption} value={statusOption}>
-                    {APPLICATION_STATUS_LABELS[statusOption]}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                disabled={!nextStatus || isStatusPending}
-                onClick={() => {
-                  if (nextStatus) {
-                    void handleStatusChange(item.id, nextStatus);
-                  }
-                }}
-                aria-label="Majukan tahap lamaran"
-                title={
-                  nextStatus
-                    ? `Pindah ke ${APPLICATION_STATUS_LABELS[nextStatus]}`
-                    : "Sudah di tahap akhir"
-                }
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] transition-colors hover:bg-[#F1F5F9] disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:h-9 sm:w-9 sm:min-h-[36px] sm:min-w-[36px]"
-              >
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            {/* Action Row: Notes toggle, Detail & Cover Letter link, External Portal Link, Remove */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => toggleNotesExpanded(item.id)}
-                  aria-expanded={isNotesOpen}
-                  className={cn(
-                    "inline-flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[36px]",
-                    isNotesOpen || noteText.trim().length > 0
-                      ? "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]"
-                      : "border-[#E5E7EB] bg-white text-[#475569] hover:bg-[#F8FAFC]",
-                  )}
-                >
-                  <StickyNote className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{noteText.trim().length > 0 ? "Catatan" : "Tambah Catatan"}</span>
-                  {isNotesOpen ? (
-                    <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  )}
-                </button>
-
-                <Link
-                  href={`/jobs/${item.jobId}#cover-letter`}
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1 rounded-lg border border-[#99F6E4] bg-[#F0FDFA] px-2.5 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[36px]"
-                >
-                  <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Buka Detail &amp; Surat</span>
-                </Link>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {safePortalUrl ? (
-                  <a
-                    href={safePortalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-semibold text-[#334155] transition-colors hover:bg-[#F9FAFB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[36px]"
-                    title="Buka halaman asli lowongan"
-                  >
-                    <span>Portal</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  </a>
-                ) : null}
-
-                <button
-                  type="button"
-                  disabled={isDeletePending}
-                  onClick={() => void handleDeleteApplication(item.id)}
-                  aria-label="Hapus lamaran dari pelacak"
-                  title="Hapus dari pelacak"
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-[#FECDD3] bg-[#FFF1F2] px-2 text-xs font-semibold text-[#BE123C] transition-colors hover:bg-[#FFE4E6] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#BE123C] sm:min-h-[36px] sm:min-w-[36px]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Collapsed note snippet preview */}
-        {!isNotesOpen && noteText.trim().length > 0 ? (
-          <button
-            type="button"
-            onClick={() => toggleNotesExpanded(item.id)}
-            className="mt-2.5 flex min-h-[44px] w-full items-center gap-2 rounded-lg border border-[#F1F5F9] bg-[#F8FAFC] px-3 py-2 text-left text-xs text-[#475569] transition-colors hover:border-[#E2E8F0] sm:min-h-[36px]"
-          >
-            <StickyNote className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" aria-hidden="true" />
-            <span className="line-clamp-1">{noteText}</span>
-          </button>
-        ) : null}
-
-        {/* Expandable Inline Catatan Lamaran with 600ms Debounced Autosave */}
-        {isNotesOpen ? (
-          <div className="mt-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label htmlFor={`notes-${item.id}`} className="text-xs font-semibold text-[#334155]">
-                Catatan Lamaran
-              </label>
-
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium">
-                {noteSaveState === "saving" ? (
-                  <span className="inline-flex items-center gap-1 text-[#0F766E]">
-                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                    <span>Menyimpan...</span>
-                  </span>
-                ) : noteSaveState === "saved" ? (
-                  <span className="inline-flex items-center gap-1 text-[#15803D]">
-                    <Check className="h-3 w-3" aria-hidden="true" />
-                    <span>Tersimpan</span>
-                  </span>
-                ) : noteSaveState === "dirty" ? (
-                  <span className="text-[#64748B]">Menunggu ketikan...</span>
-                ) : noteSaveState === "error" ? (
-                  <span className="text-[#BE123C]">Gagal menyimpan</span>
-                ) : (
-                  <span className="text-[#64748B]">Simpan otomatis</span>
-                )}
-              </span>
-            </div>
-
-            <textarea
-              id={`notes-${item.id}`}
-              rows={3}
-              maxLength={2000}
-              value={noteText}
-              onChange={(event) => handleNotesChange(item.id, event.target.value)}
-              onBlur={() => handleNotesBlur(item.id)}
-              placeholder="Catat kontak rekruter, jadwal wawancara, tautan portofolio, atau evaluasi hasil..."
-              className="w-full resize-y rounded-lg border border-[#D1D5DB] bg-white px-3 py-2 text-xs leading-relaxed text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
-            />
-          </div>
-        ) : null}
-      </article>
-    );
-  }
+  const draggedItem = draggingId ? (items.find((entry) => entry.id === draggingId) ?? null) : null;
 
   return (
     <div className="min-h-[calc(100vh-144px)] bg-[#F5F7FA]">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
+
       {/* Header Band */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1200px] flex-col justify-between gap-4 px-4 py-8 sm:flex-row sm:items-end sm:px-6 lg:px-[52px]">
+        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-4 sm:flex-row sm:items-end sm:px-6 sm:py-5 lg:px-8">
           <div className="max-w-2xl">
-            <Chip variant="teal">Pelacak Progres Lamaran</Chip>
-            <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
               Pelacak Lamaran Kerja
             </h1>
-            <p className="mt-1.5 text-sm leading-relaxed text-[#5B6779]">
-              Pantau progres setiap lamaranmu dari tersimpan hingga penawaran kerja.
+            <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
+              Pantau progres setiap lamaranmu dari tersimpan hingga penawaran kerja — seret kartu di
+              papan Kanban untuk pindah tahap.
             </p>
           </div>
 
-          <Link
-            href="/jobs"
-            className={buttonVariants({
-              variant: "primary",
-              size: "md",
-              className: "min-h-[44px] w-full shrink-0 sm:w-auto",
-            })}
-          >
-            <span>Cari Lowongan Baru</span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            {items.length > 0 ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={handleExportCsv}
+                className="min-h-[44px] w-full shrink-0 sm:w-auto"
+              >
+                {csvExported ? (
+                  <>
+                    <Check className="h-4 w-4 text-[#15803D]" aria-hidden="true" />
+                    <span className="text-[#15803D]">CSV Diunduh</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    <span>Ekspor CSV</span>
+                  </>
+                )}
+              </Button>
+            ) : null}
+
+            <Link
+              href="/jobs"
+              className={buttonVariants({
+                variant: "primary",
+                size: "md",
+                className: "min-h-[44px] w-full shrink-0 sm:w-auto",
+              })}
+            >
+              <span>Cari Lowongan Baru</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1200px] space-y-6 px-4 py-7 sm:px-6 lg:px-[52px]">
+      <section className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 sm:px-6 lg:px-8">
         {/* Error Toast */}
         {toastError ? (
           <div
             role="alert"
             aria-live="polite"
-            className="flex items-center justify-between gap-3 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-2.5 text-xs font-medium text-[#BE123C] shadow-card"
+            className="flex items-center justify-between gap-3 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-2.5 text-xs font-medium text-[#BE123C]"
           >
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1164,51 +1193,126 @@ export function TrackerWorkspace({
               type="button"
               onClick={dismissToastError}
               aria-label="Tutup pemberitahuan galat"
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-[#BE123C] transition-colors hover:bg-[#FFE4E6] sm:min-h-[36px] sm:min-w-[36px]"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-md text-[#BE123C] transition-colors hover:bg-[#FFE4E6] sm:min-h-[36px] sm:min-w-[36px]"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         ) : null}
 
-        {/* 4 KPI Summary Cards */}
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-card">
-            <p className="text-xs font-semibold text-[#5B6779]">Total Lamaran</p>
-            <p className="mt-1.5 text-2xl font-extrabold text-[#111827] sm:text-3xl">
-              <span className="tnum-strict">{totalAll}</span>
+        {/* Interactive 4 KPI Summary Cards */}
+        <div className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-4">
+          <button
+            type="button"
+            aria-pressed={statusFilter === "all"}
+            onClick={() => handleStatusFilterChange("all")}
+            className={cn(
+              "group cursor-pointer rounded-[12px] border bg-white p-3.5 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+              statusFilter !== "all"
+                ? "border-[#E5E7EB] hover:border-[#0F766E]/50"
+                : "border-[#CBD5E1] hover:border-[#0F766E]/60",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#5B6779]">Total Lamaran</p>
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F1F5F9] text-[#475569]">
+                <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            </div>
+            <p className="mt-1 text-2xl font-extrabold text-[#111827] sm:text-[28px]">
+              <span className="tnum-strict">{pipelineMetrics.totalAll}</span>
             </p>
-            <p className="mt-1 text-[11px] text-[#64748B]">Semua peluang yang dipantau</p>
-          </div>
+            <p className="mt-1 text-[11px] text-[#64748B]">
+              <span className="tnum-strict">{statusCounts.saved}</span> menunggu dikirim
+            </p>
+          </button>
 
-          <div className="rounded-[12px] border border-[#99F6E4] bg-[#F0FDFA]/50 p-4 shadow-card">
-            <p className="text-xs font-semibold text-[#0F766E]">Sudah Melamar</p>
-            <p className="mt-1.5 text-2xl font-extrabold text-[#0F766E] sm:text-3xl">
+          <button
+            type="button"
+            aria-pressed={statusFilter === "applied"}
+            onClick={() => handleStatusFilterChange(statusFilter === "applied" ? "all" : "applied")}
+            className={cn(
+              "group cursor-pointer rounded-[12px] border bg-white p-3.5 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+              statusFilter === "applied"
+                ? "border-[#0F766E] bg-[#F0FDFA]/40 ring-2 ring-[#0F766E]/20"
+                : "border-[#E5E7EB] hover:border-[#99F6E4]",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#0F766E]">Sudah Melamar</p>
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F0FDFA] text-[#0F766E]">
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            </div>
+            <p className="mt-1 text-2xl font-extrabold text-[#0F766E] sm:text-[28px]">
               <span className="tnum-strict">{statusCounts.applied}</span>
             </p>
-            <p className="mt-1 text-[11px] text-[#475569]">Lamaran terkirim ke rekruter</p>
-          </div>
+            <p className="mt-1 text-[11px] text-[#5B6779]">Lamaran terkirim ke rekruter</p>
+          </button>
 
-          <div className="rounded-[12px] border border-[#FDE68A] bg-[#FFFBEB]/60 p-4 shadow-card">
-            <p className="text-xs font-semibold text-[#B45309]">Tahap Wawancara</p>
-            <p className="mt-1.5 text-2xl font-extrabold text-[#B45309] sm:text-3xl">
+          <button
+            type="button"
+            aria-pressed={statusFilter === "interview"}
+            onClick={() =>
+              handleStatusFilterChange(statusFilter === "interview" ? "all" : "interview")
+            }
+            className={cn(
+              "group cursor-pointer rounded-[12px] border bg-white p-3.5 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D97706]",
+              statusFilter === "interview"
+                ? "border-[#D97706] bg-[#FFFBEB]/45 ring-2 ring-[#D97706]/20"
+                : "border-[#E5E7EB] hover:border-[#FDE68A]",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#B45309]">Tahap Wawancara</p>
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#FFFBEB] text-[#D97706]">
+                <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            </div>
+            <p className="mt-1 text-2xl font-extrabold text-[#B45309] sm:text-[28px]">
               <span className="tnum-strict">{statusCounts.interview}</span>
             </p>
-            <p className="mt-1 text-[11px] text-[#64748B]">Sedang tes atau wawancara</p>
-          </div>
+            <p className="mt-1 text-[11px] text-[#5B6779]">
+              {pipelineMetrics.interviewRatePercent !== null ? (
+                <>
+                  Rasio lolos:{" "}
+                  <span className="tnum-strict font-semibold text-[#B45309]">
+                    {pipelineMetrics.interviewRatePercent}%
+                  </span>
+                </>
+              ) : (
+                "Sedang tes atau wawancara"
+              )}
+            </p>
+          </button>
 
-          <div className="rounded-[12px] border border-[#86EFAC] bg-[#F0FDF4]/70 p-4 shadow-card">
-            <p className="text-xs font-semibold text-[#15803D]">Penawaran Masuk</p>
-            <p className="mt-1.5 text-2xl font-extrabold text-[#15803D] sm:text-3xl">
+          <button
+            type="button"
+            aria-pressed={statusFilter === "offer"}
+            onClick={() => handleStatusFilterChange(statusFilter === "offer" ? "all" : "offer")}
+            className={cn(
+              "group cursor-pointer rounded-[12px] border bg-white p-3.5 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D]",
+              statusFilter === "offer"
+                ? "border-[#15803D] bg-[#F0FDF4]/50 ring-2 ring-[#15803D]/20"
+                : "border-[#E5E7EB] hover:border-[#86EFAC]",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#15803D]">Penawaran Masuk</p>
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F0FDF4] text-[#15803D]">
+                <Award className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            </div>
+            <p className="mt-1 text-2xl font-extrabold text-[#15803D] sm:text-[28px]">
               <span className="tnum-strict">{statusCounts.offer}</span>
             </p>
-            <p className="mt-1 text-[11px] text-[#475569]">Offering diterima</p>
-          </div>
+            <p className="mt-1 text-[11px] text-[#5B6779]">Offering diterima</p>
+          </button>
         </div>
 
         {/* Empty State vs Active Workspace */}
-        {items.length === 0 && totalAll === 0 ? (
-          <div className="rounded-[16px] border border-dashed border-[#CBD5E1] bg-white px-6 py-14 text-center shadow-card">
+        {items.length === 0 && pipelineMetrics.totalAll === 0 ? (
+          <div className="rounded-[16px] border border-dashed border-[#CBD5E1] bg-white px-6 py-14 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]">
               <Bookmark className="h-6 w-6" aria-hidden="true" />
             </div>
@@ -1217,7 +1321,7 @@ export function TrackerWorkspace({
             </h2>
             <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-[#5B6779]">
               Simpan lowongan yang menarik dari katalog agar kamu bisa melacak progres lamaran,
-              mencatat kontak rekruter, dan menyiapkan surat lamaran di satu tempat.
+              seret kartu antar tahap, mencatat kontak rekruter, dan menyusun surat lamaran instan.
             </p>
             <Link
               href="/jobs"
@@ -1233,11 +1337,56 @@ export function TrackerWorkspace({
           </div>
         ) : (
           <>
-            {/* Toolbar: Search + Portal/Draft/Sort Filters + View Switcher + Status Pills */}
-            <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-3.5 shadow-card sm:p-4">
+            {/* Interactive Pipeline Distribution Bar */}
+            <div className="rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 shadow-card">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#111827]">Alur Pipeline Lamaran</span>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#5B6779]">
+                  <span>
+                    <strong className="tnum-strict font-bold text-[#0F766E]">
+                      {pipelineMetrics.activePipelineCount}
+                    </strong>{" "}
+                    sedang aktif diproses
+                  </span>
+                  {statusCounts.rejected > 0 ? (
+                    <span>
+                      <strong className="tnum-strict font-bold text-[#BE123C]">
+                        {statusCounts.rejected}
+                      </strong>{" "}
+                      belum lolos
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="mt-2 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-[#F1F5F9]">
+                {pipelineMetrics.segments.map((seg) =>
+                  seg.count > 0 ? (
+                    <button
+                      key={seg.status}
+                      type="button"
+                      style={{ flexGrow: seg.count }}
+                      onClick={() =>
+                        handleStatusFilterChange(statusFilter === seg.status ? "all" : seg.status)
+                      }
+                      aria-label={`Filter tahap ${seg.label}: ${seg.count} lamaran (${seg.percent}%)`}
+                      title={`${seg.label}: ${seg.count} lamaran (${seg.percent}%) — klik untuk filter`}
+                      className={cn(
+                        "h-full min-w-[6px] cursor-pointer transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                        seg.barColorClass,
+                        statusFilter !== "all" && statusFilter !== seg.status && "opacity-35",
+                      )}
+                    />
+                  ) : null,
+                )}
+              </div>
+            </div>
+
+            {/* Toolbar: Search + Filters + View Switcher + Drop-Enabled Status Pills */}
+            <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-3.5 sm:p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 {/* Search input */}
-                <div className="relative min-w-0 flex-1 lg:max-w-sm">
+                <div className="relative min-w-0 flex-1 lg:min-w-[250px] xl:max-w-sm">
                   <Search
                     className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
                     aria-hidden="true"
@@ -1246,16 +1395,16 @@ export function TrackerWorkspace({
                     type="search"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="Cari posisi, perusahaan, atau kota..."
-                    aria-label="Cari posisi atau perusahaan di pelacak"
-                    className="min-h-[44px] w-full rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] pr-12 pl-9 text-sm text-[#111827] placeholder:text-[#94A3B8] transition-colors focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[40px] sm:pr-9"
+                    placeholder="Cari posisi, perusahaan, atau catatan..."
+                    aria-label="Cari posisi, perusahaan, kota, atau catatan di pelacak"
+                    className="min-h-[44px] w-full rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] pr-12 pl-9 text-sm text-[#111827] placeholder:text-[#94A3B8] transition-colors focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px] sm:pr-9"
                   />
                   {searchQuery.length > 0 ? (
                     <button
                       type="button"
                       onClick={() => setSearchQuery("")}
                       aria-label="Hapus kata kunci pencarian"
-                      className="absolute top-1/2 right-0.5 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E8F0] sm:right-1 sm:min-h-[36px] sm:min-w-[36px]"
+                      className="absolute top-1/2 right-0.5 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-[#64748B] hover:bg-[#E2E8F0] sm:right-1 sm:min-h-[32px] sm:min-w-[32px]"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -1264,12 +1413,54 @@ export function TrackerWorkspace({
 
                 {/* Filters + View Switcher */}
                 <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
-                  <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                  {/* Mobile compact row: Filter toggle + Sort select */}
+                  <div className="flex items-center gap-2 sm:hidden">
+                    <button
+                      type="button"
+                      aria-expanded={showMobileFilters}
+                      onClick={() => setShowMobileFilters((prev) => !prev)}
+                      className={cn(
+                        "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                        showMobileFilters || activeSecondaryFilterCount > 0
+                          ? "border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]"
+                          : "border-[#D1D5DB] bg-white text-[#334155]",
+                      )}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Filter</span>
+                      {activeSecondaryFilterCount > 0 ? (
+                        <span className="tnum-strict inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#0F766E] px-1 text-[10px] font-bold text-white">
+                          {activeSecondaryFilterCount}
+                        </span>
+                      ) : null}
+                    </button>
+
+                    <select
+                      value={sortBy}
+                      onChange={(event) => setSortBy(event.target.value as TrackerSortOption)}
+                      aria-label="Urutkan daftar lamaran (seluler)"
+                      className="min-h-[44px] min-w-0 flex-1 cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
+                    >
+                      {TRACKER_SORT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          Urutkan: {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Secondary filters (toggleable on mobile, always inline on >=sm) */}
+                  <div
+                    className={cn(
+                      "gap-2 sm:flex sm:flex-wrap sm:items-center",
+                      showMobileFilters ? "grid grid-cols-2" : "hidden",
+                    )}
+                  >
                     <select
                       value={portalFilter}
                       onChange={(event) => setPortalFilter(event.target.value)}
                       aria-label="Filter portal lowongan"
-                      className="min-h-[44px] rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
+                      className="min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
                     >
                       <option value="all">Semua Portal</option>
                       {availablePortals.map((portal) => (
@@ -1280,25 +1471,45 @@ export function TrackerWorkspace({
                     </select>
 
                     <select
+                      value={workModeFilter}
+                      onChange={(event) =>
+                        setWorkModeFilter(event.target.value as TrackerWorkModeFilter)
+                      }
+                      aria-label="Filter sistem kerja"
+                      className="min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
+                    >
+                      <option value="all">Semua Sistem</option>
+                      {WORK_MODES.map((wm) => (
+                        <option key={wm} value={wm}>
+                          {WORK_MODE_LABELS[wm]}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
                       value={coverLetterFilter}
                       onChange={(event) =>
-                        setCoverLetterFilter(event.target.value as CoverLetterFilter)
+                        setCoverLetterFilter(event.target.value as TrackerCoverLetterFilter)
                       }
                       aria-label="Filter status draf surat lamaran"
-                      className="min-h-[44px] rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
+                      className="col-span-2 min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:col-span-1 sm:min-h-[38px]"
                     >
-                      <option value="all">Semua Status Surat</option>
+                      <option value="all">Semua Surat</option>
                       <option value="with_draft">Ada Draf Surat</option>
+                      <option value="without_draft">Belum Ada Draf</option>
                     </select>
 
                     <select
                       value={sortBy}
-                      onChange={(event) => setSortBy(event.target.value as SortOption)}
+                      onChange={(event) => setSortBy(event.target.value as TrackerSortOption)}
                       aria-label="Urutkan daftar lamaran"
-                      className="min-h-[44px] rounded-lg border border-[#D1D5DB] bg-white px-3 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
+                      className="hidden min-h-[38px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:block"
                     >
-                      <option value="recent">Urutkan: Terbaru</option>
-                      <option value="match_desc">Urutkan: Skor Cocok</option>
+                      {TRACKER_SORT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          Urutkan: {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1310,7 +1521,7 @@ export function TrackerWorkspace({
                       aria-pressed={viewMode === "kanban"}
                       onClick={() => handleViewModeChange("kanban")}
                       className={cn(
-                        "inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[36px] sm:flex-initial",
+                        "inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[34px] sm:flex-initial",
                         viewMode === "kanban"
                           ? "bg-white text-[#0F766E] shadow-xs"
                           : "text-[#5B6779] hover:text-[#111827]",
@@ -1325,7 +1536,7 @@ export function TrackerWorkspace({
                       aria-pressed={viewMode === "list"}
                       onClick={() => handleViewModeChange("list")}
                       className={cn(
-                        "inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[36px] sm:flex-initial",
+                        "inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[34px] sm:flex-initial",
                         viewMode === "list"
                           ? "bg-white text-[#0F766E] shadow-xs"
                           : "text-[#5B6779] hover:text-[#111827]",
@@ -1338,73 +1549,172 @@ export function TrackerWorkspace({
                 </div>
               </div>
 
-              {/* 390px-safe Horizontal Status Filter Pill Row */}
-              <div className="mt-3 flex min-w-0 items-center gap-2 overflow-x-auto border-t border-[#F1F5F9] pt-3 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                <button
-                  type="button"
-                  aria-pressed={statusFilter === "all"}
-                  onClick={() => handleStatusFilterChange("all")}
-                  className={cn(
-                    "inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-colors sm:min-h-[36px]",
-                    statusFilter === "all"
-                      ? "border-[#0F766E] bg-[#0F766E] text-white"
-                      : "border-[#E5E7EB] bg-white text-[#334155] hover:bg-[#F8FAFC]",
-                  )}
-                >
-                  <span>Semua</span>
-                  <span className="tnum-strict rounded-full bg-black/10 px-1.5 py-0.2 text-[11px]">
-                    {totalAll}
-                  </span>
-                </button>
-
-                {TRACKER_COLUMNS.map((col) => {
-                  const isActive = statusFilter === col.status;
-                  return (
-                    <button
-                      key={col.status}
-                      type="button"
-                      aria-pressed={isActive}
-                      onClick={() => handleStatusFilterChange(col.status)}
+              {/* Status Filter Pills (hidden on mobile Kanban where stage tabs already sit directly above cards) */}
+              <div
+                className={cn(
+                  "mt-3 min-w-0 items-center justify-between gap-3 border-t border-[#F1F5F9] pt-3",
+                  viewMode === "kanban" ? "hidden md:flex" : "flex",
+                )}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <button
+                    type="button"
+                    aria-pressed={statusFilter === "all"}
+                    onClick={() => handleStatusFilterChange("all")}
+                    className={cn(
+                      "inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-colors sm:min-h-[34px]",
+                      statusFilter === "all"
+                        ? "border-[#0F766E] bg-[#0F766E] text-white"
+                        : "border-[#E5E7EB] bg-white text-[#334155] hover:bg-[#F8FAFC]",
+                    )}
+                  >
+                    <span>Semua</span>
+                    <span
                       className={cn(
-                        "inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-colors sm:min-h-[36px]",
-                        isActive
-                          ? "border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]"
-                          : "border-[#E5E7EB] bg-white text-[#334155] hover:bg-[#F8FAFC]",
+                        "tnum-strict rounded-full px-1.5 py-0.2 text-[11px]",
+                        statusFilter === "all"
+                          ? "bg-white/20 text-white"
+                          : "bg-[#F1F5F9] text-[#475569]",
                       )}
                     >
-                      <span
-                        aria-hidden="true"
-                        className={cn("h-2 w-2 shrink-0 rounded-full", col.dotClass)}
-                      />
-                      <span>{col.shortLabel}</span>
-                      <span className="tnum-strict rounded-full bg-[#F1F5F9] px-1.5 py-0.2 text-[11px] text-[#475569]">
-                        {statusCounts[col.status]}
-                      </span>
-                    </button>
-                  );
-                })}
+                      {pipelineMetrics.totalAll}
+                    </span>
+                  </button>
+
+                  {TRACKER_COLUMNS.map((col) => {
+                    const isActive = statusFilter === col.status;
+                    const isPillDropOver =
+                      dragOverTarget?.scope === "pill" &&
+                      dragOverTarget.status === col.status &&
+                      draggedItem?.status !== col.status;
+                    const isPillEligible =
+                      Boolean(draggingId) && draggedItem?.status !== col.status;
+
+                    return (
+                      <button
+                        key={col.status}
+                        type="button"
+                        data-status-pill={col.status}
+                        aria-pressed={isActive}
+                        onClick={() => handleStatusFilterChange(col.status)}
+                        onDragEnter={(event) => handleStageDragEnter(event, "pill", col.status)}
+                        onDragOver={(event) => handleStageDragOver(event, "pill", col.status)}
+                        onDragLeave={(event) => handleStageDragLeave(event, "pill", col.status)}
+                        onDrop={(event) => handleStageDrop(event, col.status)}
+                        className={cn(
+                          "inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-all sm:min-h-[34px]",
+                          isPillDropOver
+                            ? "scale-105 border-[#0F766E] bg-[#CCFBF1] text-[#042F2E] ring-2 ring-[#0F766E]/35"
+                            : isPillEligible
+                              ? "border-dashed border-[#0F766E]/55 bg-[#F0FDFA]/50 text-[#0F766E]"
+                              : isActive
+                                ? "border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]"
+                                : "border-[#E5E7EB] bg-white text-[#334155] hover:bg-[#F8FAFC]",
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn("h-2 w-2 shrink-0 rounded-full", col.dotClass)}
+                        />
+                        <span>{col.shortLabel}</span>
+                        <span className="tnum-strict rounded-full bg-[#F1F5F9] px-1.5 py-0.2 text-[11px] text-[#475569]">
+                          {statusCounts[col.status]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+
+              {/* Active Filter Summary Strip */}
+              {hasActiveFilters ? (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1F5F9] pt-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[#5B6779]">
+                    <span>
+                      Menampilkan{" "}
+                      <strong className="tnum-strict font-bold text-[#111827]">
+                        {filteredItems.length}
+                      </strong>{" "}
+                      dari{" "}
+                      <strong className="tnum-strict font-bold text-[#111827]">
+                        {items.length}
+                      </strong>{" "}
+                      lamaran
+                    </span>
+
+                    {searchQuery.trim() ? (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-2.5 text-[11px] font-semibold text-[#0F766E] hover:bg-[#CCFBF1]"
+                      >
+                        <span>&ldquo;{searchQuery.trim()}&rdquo;</span>
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    ) : null}
+
+                    {portalFilter !== "all" ? (
+                      <button
+                        type="button"
+                        onClick={() => setPortalFilter("all")}
+                        className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                      >
+                        <span>Portal: {getPortalDisplayLabel(portalFilter)}</span>
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    ) : null}
+
+                    {workModeFilter !== "all" ? (
+                      <button
+                        type="button"
+                        onClick={() => setWorkModeFilter("all")}
+                        className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                      >
+                        <span>Sistem: {WORK_MODE_LABELS[workModeFilter]}</span>
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    ) : null}
+
+                    {coverLetterFilter !== "all" ? (
+                      <button
+                        type="button"
+                        onClick={() => setCoverLetterFilter("all")}
+                        className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                      >
+                        <span>
+                          {coverLetterFilter === "with_draft" ? "Ada Draf Surat" : "Belum Ada Draf"}
+                        </span>
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleResetAllFilters}
+                    className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset Filter</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             {/* Filtered Empty Result */}
             {filteredItems.length === 0 ? (
-              <div className="rounded-[14px] border border-[#E5E7EB] bg-white px-6 py-12 text-center shadow-card">
+              <div className="rounded-[14px] border border-[#E5E7EB] bg-white px-6 py-12 text-center">
                 <p className="text-sm font-bold text-[#111827]">
                   Tidak ada lamaran yang sesuai filter saat ini
                 </p>
                 <p className="mt-1 text-xs text-[#5B6779]">
-                  Coba ubah kata kunci pencarian, portal, atau tahap status lainnya.
+                  Coba ubah kata kunci pencarian, portal, sistem kerja, atau tahap status lainnya.
                 </p>
                 <Button
                   variant="secondary"
                   size="sm"
                   className="mt-4 h-auto min-h-[44px] sm:min-h-[36px]"
-                  onClick={() => {
-                    setSearchQuery("");
-                    handleStatusFilterChange("all");
-                    setPortalFilter("all");
-                    setCoverLetterFilter("all");
-                  }}
+                  onClick={handleResetAllFilters}
                 >
                   Tampilkan Semua Lamaran
                 </Button>
@@ -1428,10 +1738,14 @@ export function TrackerWorkspace({
                           role="tab"
                           aria-selected={isTabActive}
                           onClick={() => handleMobileStageChange(col.status)}
+                          onDragEnter={(event) => handleStageDragEnter(event, "pill", col.status)}
+                          onDragOver={(event) => handleStageDragOver(event, "pill", col.status)}
+                          onDragLeave={(event) => handleStageDragLeave(event, "pill", col.status)}
+                          onDrop={(event) => handleStageDrop(event, col.status)}
                           className={cn(
-                            "inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors",
+                            "inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors",
                             isTabActive
-                              ? "border-[#0F766E] bg-[#0F766E] text-white shadow-xs"
+                              ? "border-[#0F766E] bg-[#0F766E] text-white"
                               : "border-[#E5E7EB] bg-white text-[#334155] hover:bg-[#F8FAFC]",
                           )}
                         >
@@ -1459,59 +1773,242 @@ export function TrackerWorkspace({
                   </div>
                 ) : null}
 
-                {/* Kanban Columns (single active stage on <768px when statusFilter === "all"; scrollable columns on lg+) */}
+                {/* Subtle Drag & Drop Hint Strip on Desktop */}
+                {visibleColumns.length > 1 ? (
+                  <div className="hidden items-center justify-between gap-3 text-[11.5px] text-[#5B6779] md:flex">
+                    <span className="inline-flex items-center gap-1.5">
+                      <GripHorizontal className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                      <span>
+                        Tip: Seret dan lepas kartu antar kolom (atau gunakan panah kiri/kanan pada
+                        ikon grip) untuk pindah tahap.
+                      </span>
+                    </span>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {draggingId && draggedItem ? (
+                        <span className="rounded-full bg-[#CCFBF1] px-2.5 py-0.5 font-semibold text-[#042F2E]">
+                          Memindahkan: {draggedItem.jobTitle} · Esc batal
+                        </span>
+                      ) : null}
+
+                      {/* Horizontal Board Scroll Controls for 1024px–1279px only */}
+                      <div className="hidden items-center gap-1 lg:flex xl:hidden">
+                        <button
+                          type="button"
+                          onClick={() => scrollKanbanBoardBy(-280)}
+                          aria-label="Geser papan Kanban ke kiri"
+                          className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#E5E7EB] bg-white text-[#475569] shadow-xs hover:bg-[#F8FAFC]"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => scrollKanbanBoardBy(280)}
+                          aria-label="Geser papan Kanban ke kanan"
+                          className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-[#E5E7EB] bg-white text-[#475569] shadow-xs hover:bg-[#F8FAFC]"
+                        >
+                          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : statusFilter !== "all" ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5B6779]">
+                    <span>
+                      Menampilkan hanya tahap{" "}
+                      <strong className="font-semibold text-[#111827]">
+                        {APPLICATION_STATUS_LABELS[statusFilter]}
+                      </strong>
+                      .
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleStatusFilterChange("all")}
+                      className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-[#99F6E4] bg-[#F0FDFA] px-2.5 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]"
+                    >
+                      <span>Tampilkan Semua 5 Kolom</span>
+                    </button>
+                  </div>
+                ) : null}
+
+                {/* Kanban Columns: 5-col grid at >=1280px (xl), scrollable lane on lg (1024–1279px), 2-col on md, single tab on <md */}
                 <div
+                  ref={kanbanBoardScrollRef}
                   className={cn(
-                    "gap-4",
+                    "tracker-kanban-scroll gap-3.5 xl:gap-2.5 min-[1380px]:gap-3.5",
+                    draggingId && "cursor-grabbing",
                     visibleColumns.length === 1
                       ? "grid grid-cols-1"
-                      : "grid grid-cols-1 md:grid-cols-2 lg:flex lg:items-start lg:overflow-x-auto lg:pb-3",
+                      : "grid grid-cols-1 md:grid-cols-2 md:items-stretch lg:flex lg:items-stretch lg:overflow-x-auto lg:pb-2 xl:grid xl:grid-cols-5 xl:items-stretch xl:overflow-visible xl:pb-0",
                   )}
                 >
                   {visibleColumns.map((column) => {
                     const columnItems = itemsByStatus[column.status];
                     const hideOnMobile =
                       statusFilter === "all" && column.status !== mobileActiveStage;
+                    const isColumnDropTarget =
+                      dragOverTarget?.scope === "column" &&
+                      dragOverTarget.status === column.status &&
+                      draggedItem?.status !== column.status;
+                    const isEligibleTarget =
+                      Boolean(draggingId) && draggedItem?.status !== column.status;
+
                     return (
                       <section
                         key={column.status}
+                        data-kanban-column={column.status}
                         aria-label={`Kolom ${column.label}`}
+                        onDragEnter={(event) =>
+                          handleStageDragEnter(event, "column", column.status)
+                        }
+                        onDragOver={(event) => handleStageDragOver(event, "column", column.status)}
+                        onDragLeave={(event) =>
+                          handleStageDragLeave(event, "column", column.status)
+                        }
+                        onDrop={(event) => handleStageDrop(event, column.status)}
                         className={cn(
-                          "flex min-w-0 flex-col rounded-[14px] border border-[#E5E7EB] bg-[#F8FAFC] p-3",
-                          visibleColumns.length > 1 && "lg:w-[292px] lg:min-w-[292px] lg:shrink-0",
+                          "flex min-w-0 flex-col self-stretch overflow-hidden rounded-[14px] border transition-all duration-150",
+                          visibleColumns.length > 1 &&
+                            "md:min-h-[340px] lg:w-[258px] lg:min-w-[258px] lg:shrink-0 xl:w-auto xl:min-w-0",
                           hideOnMobile && "hidden md:flex",
+                          isColumnDropTarget
+                            ? column.dropHighlightClass
+                            : isEligibleTarget
+                              ? "border-dashed border-[#94A3B8] bg-[#EEF2F6]/90"
+                              : "border-[#E2E8F0] bg-[#EEF2F6]/75",
                         )}
                       >
+                        {/* 3px Color-Coded Top Accent Strip (DESIGN.md) */}
                         <div
-                          className={cn(
-                            "mb-3 flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5",
-                            column.headerBgClass,
-                            column.headerBorderClass,
-                          )}
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span
-                              aria-hidden="true"
-                              className={cn("h-2.5 w-2.5 shrink-0 rounded-full", column.dotClass)}
-                            />
-                            <h2 className="truncate text-xs font-bold text-[#111827]">
-                              {column.label}
-                            </h2>
-                          </div>
-                          <span className="tnum-strict shrink-0 rounded-full bg-white px-2 py-0.5 text-xs font-bold text-[#334155] shadow-2xs">
-                            {columnItems.length}
-                          </span>
-                        </div>
+                          className={cn("h-[3px] w-full shrink-0", column.topStripClass)}
+                          aria-hidden="true"
+                        />
 
-                        {columnItems.length === 0 ? (
-                          <div className="flex min-h-[120px] items-center justify-center rounded-xl border border-dashed border-[#CBD5E1] bg-white/60 p-4 text-center text-xs text-[#64748B]">
-                            Belum ada lamaran di tahap {column.shortLabel.toLowerCase()}.
+                        <div className="flex flex-1 flex-col p-2.5 xl:p-2 min-[1380px]:p-2.5">
+                          {/* Flat Column Header (no nested box) */}
+                          <div className="mb-3 flex items-start justify-between gap-2 px-0.5">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  aria-hidden="true"
+                                  className={cn(
+                                    "h-2.5 w-2.5 shrink-0 rounded-full",
+                                    column.dotClass,
+                                  )}
+                                />
+                                <h2 className="truncate text-xs font-extrabold text-[#111827]">
+                                  {column.label}
+                                </h2>
+                              </div>
+                              <p className="mt-0.5 truncate pl-4.5 text-[11px] text-[#5B6779]">
+                                {column.description}
+                              </p>
+                            </div>
+
+                            {isColumnDropTarget ? (
+                              <span className="shrink-0 rounded-full border border-[#0F766E] bg-[#0F766E] px-2 py-0.5 text-[10.5px] font-bold text-white">
+                                Lepas →
+                              </span>
+                            ) : (
+                              <span className="tnum-strict shrink-0 rounded-full border border-[#E2E8F0] bg-white px-2 py-0.5 text-xs font-bold text-[#334155]">
+                                {columnItems.length}
+                              </span>
+                            )}
                           </div>
-                        ) : (
-                          <div className="space-y-3">
-                            {columnItems.map((item) => renderTrackerCard(item, "kanban"))}
-                          </div>
-                        )}
+
+                          {columnItems.length === 0 ? (
+                            <div
+                              className={cn(
+                                "flex min-h-[132px] flex-1 flex-col items-center justify-center rounded-xl border border-dashed p-4 text-center text-xs transition-colors",
+                                isColumnDropTarget
+                                  ? cn(
+                                      column.headerBorderClass,
+                                      column.headerBgClass,
+                                      "font-semibold text-[#111827]",
+                                    )
+                                  : "border-[#CBD5E1] bg-white/60 text-[#64748B]",
+                              )}
+                            >
+                              {isColumnDropTarget ? (
+                                <p className="inline-flex items-center gap-1.5 font-bold text-[#0F766E]">
+                                  <span
+                                    aria-hidden="true"
+                                    className={cn("h-2 w-2 rounded-full", column.dotClass)}
+                                  />
+                                  <span>Lepas di sini → {column.shortLabel}</span>
+                                </p>
+                              ) : (
+                                <>
+                                  <p>
+                                    Belum ada lamaran di tahap {column.shortLabel.toLowerCase()}.
+                                  </p>
+                                  {draggingId ? (
+                                    <p className="mt-1 text-[11px] font-medium text-[#0F766E]">
+                                      Jatuhkan kartu di kolom ini
+                                    </p>
+                                  ) : null}
+                                </>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex flex-1 flex-col">
+                              <div
+                                className={cn(
+                                  visibleColumns.length === 1
+                                    ? "grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
+                                    : "space-y-2.5",
+                                )}
+                              >
+                                {columnItems.map((item) => (
+                                  <TrackerCard
+                                    key={item.id}
+                                    item={item}
+                                    mode="kanban"
+                                    noteText={noteDrafts[item.id] ?? item.notes ?? ""}
+                                    isNotesOpen={Boolean(expandedNotes[item.id])}
+                                    noteSaveState={noteSaveStates[item.id] ?? "idle"}
+                                    isStatusPending={Boolean(pendingStatusIds[item.id])}
+                                    isDeletePending={Boolean(pendingDeleteIds[item.id])}
+                                    isDragging={draggingId === item.id}
+                                    isJustMoved={justMovedId === item.id}
+                                    onDragStartCard={handleDragStartCard}
+                                    onDragEndCard={handleDragEndCard}
+                                    onStatusChange={(id, next) =>
+                                      void handleStatusChange(id, next, {
+                                        showFeedback: true,
+                                        highlightCard: true,
+                                      })
+                                    }
+                                    onDeleteConfirm={(id) => void handleDeleteApplication(id)}
+                                    onToggleNotes={toggleNotesExpanded}
+                                    onNotesChange={handleNotesChange}
+                                    onNotesBlur={handleNotesBlur}
+                                    onInsertNoteTemplate={handleInsertNoteTemplate}
+                                    onOpenDrawer={(targetItem, tab = "notes") =>
+                                      setDrawerState({ applicationId: targetItem.id, tab })
+                                    }
+                                  />
+                                ))}
+                              </div>
+
+                              {isColumnDropTarget ? (
+                                <div
+                                  className={cn(
+                                    "mt-2.5 flex items-center justify-center gap-1.5 rounded-xl border-2 border-dashed px-3 py-2.5 text-center text-xs font-bold text-[#111827]",
+                                    column.headerBorderClass,
+                                    column.headerBgClass,
+                                  )}
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className={cn("h-2 w-2 shrink-0 rounded-full", column.dotClass)}
+                                  />
+                                  <span className="truncate">Lepas ke {column.shortLabel}</span>
+                                </div>
+                              ) : null}
+                            </div>
+                          )}
+                        </div>
                       </section>
                     );
                   })}
@@ -1520,7 +2017,47 @@ export function TrackerWorkspace({
             ) : (
               /* List View */
               <div className="space-y-3">
-                {filteredItems.map((item) => renderTrackerCard(item, "list"))}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[#5B6779]">
+                  <span>
+                    Menampilkan{" "}
+                    <strong className="tnum-strict font-bold text-[#111827]">
+                      {filteredItems.length}
+                    </strong>{" "}
+                    lamaran dalam tampilan daftar.
+                  </span>
+                  <span className="hidden sm:inline">
+                    Klik <strong className="font-semibold text-[#0F766E]">Detail &amp; Surat</strong>{" "}
+                    untuk catatan lengkap &amp; draf surat lamaran.
+                  </span>
+                </div>
+
+                {filteredItems.map((item) => (
+                  <TrackerCard
+                    key={item.id}
+                    item={item}
+                    mode="list"
+                    noteText={noteDrafts[item.id] ?? item.notes ?? ""}
+                    isNotesOpen={Boolean(expandedNotes[item.id])}
+                    noteSaveState={noteSaveStates[item.id] ?? "idle"}
+                    isStatusPending={Boolean(pendingStatusIds[item.id])}
+                    isDeletePending={Boolean(pendingDeleteIds[item.id])}
+                    isJustMoved={justMovedId === item.id}
+                    onStatusChange={(id, next) =>
+                      void handleStatusChange(id, next, {
+                        showFeedback: true,
+                        highlightCard: true,
+                      })
+                    }
+                    onDeleteConfirm={(id) => void handleDeleteApplication(id)}
+                    onToggleNotes={toggleNotesExpanded}
+                    onNotesChange={handleNotesChange}
+                    onNotesBlur={handleNotesBlur}
+                    onInsertNoteTemplate={handleInsertNoteTemplate}
+                    onOpenDrawer={(targetItem, tab = "notes") =>
+                      setDrawerState({ applicationId: targetItem.id, tab })
+                    }
+                  />
+                ))}
               </div>
             )}
 
@@ -1539,6 +2076,10 @@ export function TrackerWorkspace({
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                       <span>Memuat Lamaran...</span>
                     </>
+                  ) : statusFilter === "all" && pipelineMetrics.totalAll > items.length ? (
+                    <span>
+                      Muat Lebih Banyak ({items.length} dari {pipelineMetrics.totalAll} dimuat)
+                    </span>
                   ) : (
                     <span>Muat Lebih Banyak</span>
                   )}
@@ -1549,113 +2090,126 @@ export function TrackerWorkspace({
         )}
       </section>
 
-      {coverLetterModal ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Tutup dialog pratinjau surat lamaran"
-            onClick={() => setCoverLetterModal(null)}
-            className="fixed inset-0 bg-[#0F172A]/50"
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="tracker-cover-letter-title"
-            className="relative z-10 flex max-h-[88vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[#E5E7EB] bg-white shadow-2xl sm:max-w-[640px] sm:rounded-2xl"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-[#E5E7EB] px-5 py-4">
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wide text-[#0F766E]">
-                  Pratinjau Surat Lamaran
-                </p>
-                <h2
-                  id="tracker-cover-letter-title"
-                  className="mt-0.5 truncate text-base font-bold text-[#111827]"
-                >
-                  {coverLetterModal.jobTitle}
-                </h2>
-                <p className="truncate text-xs text-[#5B6779]">{coverLetterModal.companyName}</p>
-              </div>
+      {/* Floating Stage-Move Undo Toast */}
+      {moveFeedback ? (
+        <div
+          role="status"
+          className="fixed right-4 bottom-4 left-4 z-30 flex items-center justify-between gap-3 rounded-xl border border-[#134E4A] bg-[#042F2E] px-4 py-3 text-xs text-white shadow-proof sm:left-auto sm:max-w-md"
+        >
+          <div className="min-w-0">
+            <p className="truncate font-bold text-white">{moveFeedback.jobTitle}</p>
+            <p className="mt-0.5 text-[#CCFBF1]">
+              Dipindahkan ke{" "}
+              <strong className="font-semibold text-[#2DD4BF]">
+                {APPLICATION_STATUS_LABELS[moveFeedback.toStatus]}
+              </strong>
+            </p>
+          </div>
 
+          <div className="flex shrink-0 items-center gap-1.5">
+            {viewMode === "kanban" &&
+            statusFilter === "all" &&
+            mobileActiveStage !== moveFeedback.toStatus ? (
               <button
                 type="button"
-                aria-label="Tutup pratinjau surat lamaran"
-                onClick={() => setCoverLetterModal(null)}
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:bg-[#F1F5F9]"
+                onClick={() => {
+                  const targetStatus = moveFeedback.toStatus;
+                  setMobileActiveStage(targetStatus);
+                  setMoveFeedback(null);
+                  window.clearTimeout(moveToastTimerRef.current);
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white transition-colors hover:bg-white/20 md:hidden"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <span>Lihat</span>
               </button>
-            </div>
+            ) : null}
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              {coverLetterModal.loading ? (
-                <div className="flex items-center justify-center gap-2 py-12 text-sm text-[#5B6779]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" aria-hidden="true" />
-                  <span>Memuat draf surat lamaran...</span>
-                </div>
-              ) : coverLetterModal.error ? (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-4 text-xs font-medium text-[#BE123C]"
-                >
-                  {coverLetterModal.error}
-                </div>
-              ) : coverLetterModal.draft ? (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Chip variant="teal">
-                      <span>
-                        {coverLetterModal.draft.language === "en" ? "Inggris" : "Indonesia"}
-                      </span>
-                    </Chip>
-                    <Chip variant="neutral">
-                      <span className="capitalize">{coverLetterModal.draft.tone}</span>
-                    </Chip>
-                  </div>
-                  <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
-                    <pre className="whitespace-pre-wrap break-words font-sans text-xs leading-relaxed text-[#111827] sm:text-[13px]">
-                      {coverLetterModal.draft.content}
-                    </pre>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] bg-[#F9FAFB] px-5 py-3.5">
-              {coverLetterModal.draft ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  onClick={() => void handleCopyCoverLetterModalDraft()}
-                  className="min-h-[44px]"
-                >
-                  {coverLetterModal.copied ? (
-                    <Check className="h-4 w-4 text-[#15803D]" aria-hidden="true" />
-                  ) : (
-                    <Copy className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <span>{coverLetterModal.copied ? "Teks Tersalin" : "Salin Draf"}</span>
-                </Button>
-              ) : (
-                <span />
-              )}
-
-              <Link
-                href={`/jobs/${coverLetterModal.jobId}#cover-letter`}
-                className={buttonVariants({
-                  variant: "primary",
-                  size: "md",
-                  className: "min-h-[44px]",
-                })}
+            {statusFilter !== "all" && statusFilter !== moveFeedback.toStatus ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetStatus = moveFeedback.toStatus;
+                  handleStatusFilterChange(targetStatus);
+                  setMoveFeedback(null);
+                  window.clearTimeout(moveToastTimerRef.current);
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-lg border border-white/20 bg-white/10 px-2.5 text-xs font-bold text-white transition-colors hover:bg-white/20 sm:min-h-[36px]"
               >
-                <span>Sunting di Halaman Lowongan →</span>
-              </Link>
-            </div>
+                <span>Lihat</span>
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => {
+                const target = moveFeedback;
+                setMoveFeedback(null);
+                window.clearTimeout(moveToastTimerRef.current);
+                setMobileActiveStage(target.fromStatus);
+                if (statusFilter !== "all" && statusFilter !== target.fromStatus) {
+                  setStatusFilter(target.fromStatus);
+                }
+                void handleStatusChange(target.applicationId, target.fromStatus, {
+                  highlightCard: true,
+                });
+              }}
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-lg border border-[#2DD4BF]/40 bg-[#134E4A] px-3 text-xs font-bold text-[#2DD4BF] transition-colors hover:bg-[#0F766E] hover:text-white sm:min-h-[36px] sm:px-2.5"
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Urungkan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                window.clearTimeout(moveToastTimerRef.current);
+                setMoveFeedback(null);
+              }}
+              aria-label="Tutup pemberitahuan"
+              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg text-[#99F6E4] hover:bg-white/10 sm:min-h-[36px] sm:min-w-[36px]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
           </div>
         </div>
       ) : null}
+
+      {/* Slide-over Quick Detail, Notes & Cover Letter Drawer */}
+      <TrackerDetailDrawer
+        item={activeDrawerItem}
+        activeTab={drawerState?.tab ?? "notes"}
+        onTabChange={(nextTab) =>
+          setDrawerState((prev) => (prev ? { ...prev, tab: nextTab } : null))
+        }
+        onClose={() => {
+          flushPendingNotes();
+          setDrawerState(null);
+        }}
+        noteText={
+          activeDrawerItem ? (noteDrafts[activeDrawerItem.id] ?? activeDrawerItem.notes ?? "") : ""
+        }
+        noteSaveState={activeDrawerItem ? (noteSaveStates[activeDrawerItem.id] ?? "idle") : "idle"}
+        isStatusPending={activeDrawerItem ? Boolean(pendingStatusIds[activeDrawerItem.id]) : false}
+        isDeletePending={activeDrawerItem ? Boolean(pendingDeleteIds[activeDrawerItem.id]) : false}
+        hasPrev={drawerNavigation.hasPrev}
+        hasNext={drawerNavigation.hasNext}
+        positionLabel={drawerNavigation.positionLabel}
+        onNavigate={handleDrawerNavigate}
+        onStatusChange={(id, next) =>
+          void handleStatusChange(id, next, { showFeedback: true, highlightCard: true })
+        }
+        onNotesChange={handleNotesChange}
+        onNotesBlur={handleNotesBlur}
+        onInsertNoteTemplate={handleInsertNoteTemplate}
+        onDeleteConfirm={(id) => void handleDeleteApplication(id)}
+        onCoverLetterReady={(readyJobId) => {
+          setItems((prev) =>
+            prev.map((entry) =>
+              entry.jobId === readyJobId ? { ...entry, hasCoverLetter: true } : entry,
+            ),
+          );
+        }}
+      />
     </div>
   );
 }
