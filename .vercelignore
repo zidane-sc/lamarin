@@ -1,0 +1,35 @@
+# Dependencies & package stores
+node_modules/
+**/node_modules/
+.pnpm-store/
+**/.pnpm-store/
+
+# Build & Runtime Outputs
+.next/
+**/.next/
+out/
+dist/
+**/dist/
+build/
+*.tsbuildinfo
+**/*.tsbuildinfo
+
+# Environment & Secrets (never upload local secrets to Vercel)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+
+# Testing, Coverage, & Local Tooling
+coverage/
+playwright-report/
+test-results/
+blob-report/
+.vercel
+.git
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
