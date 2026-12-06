@@ -1,6 +1,5 @@
 "use client";
 
-import { CV_PRESETS, type CvPresetKey } from "@lamarin/ai/presets";
 import type { CvProfileClientDto, CvReviewSectionDto, SavedJobMatchDto } from "@lamarin/db";
 import {
   AlertCircle,
@@ -8,7 +7,6 @@ import {
   Briefcase,
   Check,
   CheckCircle2,
-  ClipboardPaste,
   Compass,
   Edit3,
   Eye,
@@ -224,9 +222,6 @@ function SectionReviewCard({
   );
 }
 
-type IntakeMode = "pdf" | "text" | "preset";
-const MIN_TEXT_CV_CHARS = 120;
-
 export function CvReviewStudio({
   initialCv,
   userEmail,
@@ -237,12 +232,7 @@ export function CvReviewStudio({
   const [cv, setCv] = useState<CvProfileClientDto | null>(initialCv);
   const [savedJobMap, setSavedJobMap] =
     useState<Record<string, SavedBookmarkRef>>(initialSavedJobMap);
-  const [intakeMode, setIntakeMode] = useState<IntakeMode>("pdf");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [pastedRawText, setPastedRawText] = useState<string>("");
-  const [selectedPresetKey, setSelectedPresetKey] = useState<CvPresetKey>(
-    CV_PRESETS[0]?.key ?? "frontend-intern",
-  );
   const [targetRoleInput, setTargetRoleInput] = useState<string>(initialCv?.targetRole ?? "");
   const [isDragActive, setIsDragActive] = useState(false);
 
@@ -378,62 +368,30 @@ export function CvReviewStudio({
 
     const cleanedTarget = targetRoleInput.trim();
 
-    if (intakeMode === "pdf") {
-      if (!selectedFile) {
-        setUploadError("Pilih file PDF CV terlebih dahulu sebelum memulai AI CV Review.");
-        return;
-      }
+    if (!selectedFile) {
+      setUploadError("Pilih file PDF CV terlebih dahulu sebelum memulai AI CV Review.");
+      return;
+    }
 
-      const validationError = validateSelectedPdf(selectedFile);
-      if (validationError) {
-        setUploadError(validationError);
-        return;
-      }
-    } else if (intakeMode === "text") {
-      if (pastedRawText.trim().length < MIN_TEXT_CV_CHARS) {
-        setUploadError(
-          `Tempel teks CV minimal ${MIN_TEXT_CV_CHARS} karakter agar AI bisa menilai pengalaman dan skill dengan akurat.`,
-        );
-        return;
-      }
+    const validationError = validateSelectedPdf(selectedFile);
+    if (validationError) {
+      setUploadError(validationError);
+      return;
     }
 
     setIsAnalyzing(true);
 
     try {
-      let res: Response;
-
-      if (intakeMode === "pdf" && selectedFile) {
-        const formData = new FormData();
-        formData.append("file", selectedFile);
-        if (cleanedTarget.length > 0) {
-          formData.append("targetRole", cleanedTarget);
-        }
-        res = await fetch("/api/cv/analyze", {
-          method: "POST",
-          body: formData,
-        });
-      } else if (intakeMode === "text") {
-        res = await fetch("/api/cv/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: "text",
-            rawText: pastedRawText,
-            ...(cleanedTarget.length > 0 ? { targetRole: cleanedTarget } : {}),
-          }),
-        });
-      } else {
-        res = await fetch("/api/cv/analyze", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: "preset",
-            presetKey: selectedPresetKey,
-            ...(cleanedTarget.length > 0 ? { targetRole: cleanedTarget } : {}),
-          }),
-        });
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+      if (cleanedTarget.length > 0) {
+        formData.append("targetRole", cleanedTarget);
       }
+
+      const res = await fetch("/api/cv/analyze", {
+        method: "POST",
+        body: formData,
+      });
 
       const json = (await res.json().catch(() => null)) as AnalyzeApiResponse | null;
 
@@ -454,9 +412,7 @@ export function CvReviewStudio({
         if (res.status === 400 || res.status === 422) {
           setUploadError(
             json?.error?.message ??
-              (intakeMode === "pdf"
-                ? "PDF tidak dapat dibaca. Pastikan PDF berisi teks (bukan hasil scan gambar polos) dan maksimal 3 MB."
-                : "Isi teks CV belum mencukupi untuk dianalisis. Lengkapi pengalaman, pendidikan, atau skill."),
+              "PDF tidak dapat dibaca. Pastikan PDF berisi teks (atau hasil ekspor Canva yang terbaca) dan maksimal 3 MB.",
           );
           return;
         }
@@ -484,10 +440,6 @@ export function CvReviewStudio({
 
       if (json.data.cached) {
         setUploadNotice("CV yang sama ditemukan — hasil review dimuat instan tanpa kuota ulang.");
-      } else if (intakeMode === "preset") {
-        setUploadNotice(
-          "Contoh CV siap dipakai! Lihat skor, catatan perbaikan, dan 30 lowongan paling cocok.",
-        );
       } else if (json.data.usedFallbackAnalysis) {
         setUploadNotice(
           "Review dasar berhasil disusun. Kamu tetap dapat meninjau skor dan mengedit profil.",
@@ -620,28 +572,13 @@ export function CvReviewStudio({
     [selectedFile?.size],
   );
 
-  const pipelineSteps = useMemo(() => {
-    const firstStep =
-      intakeMode === "pdf"
-        ? {
-            step: 1 as const,
-            label: "1. PDF → Teks Mentah",
-            hint: "Ekstrak isi PDF hingga 3 MB",
-          }
-        : intakeMode === "text"
-          ? {
-              step: 1 as const,
-              label: "1. Bersihkan Teks CV",
-              hint: `Tempel minimal ${MIN_TEXT_CV_CHARS} karakter`,
-            }
-          : {
-              step: 1 as const,
-              label: "1. Muat Contoh CV",
-              hint: "Instan 0 token LLM · siap uji coba",
-            };
-
-    return [
-      firstStep,
+  const pipelineSteps = useMemo(
+    () => [
+      {
+        step: 1 as const,
+        label: "1. PDF → Teks Mentah",
+        hint: "Ekstrak isi PDF hingga 3 MB",
+      },
       {
         step: 2 as const,
         label: "2. Profil Terstruktur",
@@ -652,8 +589,9 @@ export function CvReviewStudio({
         label: "3. Review & 30 Loker",
         hint: "Skor 4 bagian & kecocokan langsung terbuka",
       },
-    ];
-  }, [intakeMode]);
+    ],
+    [],
+  );
 
   const overallScoreRounded = cv ? Math.max(0, Math.min(100, Math.round(cv.overallScore))) : 0;
   const ringCircumference = 2 * Math.PI * 44;
@@ -694,8 +632,8 @@ export function CvReviewStudio({
               AI CV Review
             </h1>
             <p className="mt-1.5 max-w-[680px] text-sm leading-relaxed text-[#5B6779]">
-              Unggah PDF CV, tempel teks dari HP, atau coba contoh CV siap pakai. Skor lengkap 4
-              bagian, saran perbaikan kalimat, dan 30 lowongan paling cocok langsung terbuka.
+              Unggah file CV berformat PDF (maks. 3 MB). Skor lengkap 4 bagian, saran perbaikan
+              kalimat, dan 30 lowongan paling cocok langsung terbuka.
             </p>
           </div>
 
@@ -795,228 +733,104 @@ export function CvReviewStudio({
 
       {/* Main 2-Column Workspace */}
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left Column: 3-Mode CV Intake + Active File + Privacy */}
+        {/* Left Column: PDF File Intake + Active File + Privacy */}
         <div className="min-w-0 space-y-4 lg:col-span-5">
           <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
-            <h2 className="text-base font-bold text-[#111827]">1. Pilih Sumber CV</h2>
+            <h2 className="text-base font-bold text-[#111827]">1. Unggah File CV (PDF)</h2>
             <p className="mt-1 text-xs leading-relaxed text-[#5B6779]">
-              Unggah file PDF, tempel teks langsung dari ponsel, atau pilih contoh profil agar{" "}
-              <span className="font-semibold text-[#111827]">AI CV Review</span> bekerja instan.
+              Unggah file CV PDF kamu (mendukung PDF teks maupun ekspor Canva/pindai) agar{" "}
+              <span className="font-semibold text-[#111827]">AI CV Review</span> dapat menilai
+              kelayakan dan kecocokan lowongan.
             </p>
 
-            {/* 3-Tab Intake Switcher */}
-            <div
-              role="tablist"
-              aria-label="Pilih cara memasukkan CV"
-              className="mt-4 grid grid-cols-3 gap-1 rounded-xl border border-[#E5E7EB] bg-[#F1F5F9] p-1"
-            >
-              {[
-                { key: "pdf" as const, label: "Unggah PDF", icon: FileUp },
-                { key: "text" as const, label: "Tempel Teks", icon: ClipboardPaste },
-                { key: "preset" as const, label: "Contoh CV", icon: Sparkles },
-              ].map((tab) => {
-                const Icon = tab.icon;
-                const active = intakeMode === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setIntakeMode(tab.key);
-                      setUploadError(null);
-                      setUploadNotice(null);
-                    }}
-                    className={cn(
-                      "inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold transition-colors",
-                      active
-                        ? "bg-white text-[#0F766E] shadow-xs"
-                        : "text-[#5B6779] hover:text-[#111827]",
-                    )}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
             <form onSubmit={handleAnalyzeSubmit} className="mt-4 space-y-4">
-              {intakeMode === "pdf" ? (
-                <section
-                  aria-label="Area unggah file PDF CV"
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setIsDragActive(true);
+              <section
+                aria-label="Area unggah file PDF CV"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragActive(true);
+                }}
+                onDragLeave={() => setIsDragActive(false)}
+                onDrop={handleDrop}
+                className={cn(
+                  "rounded-xl border-2 border-dashed p-5 text-center transition-colors",
+                  isDragActive
+                    ? "border-[#0F766E] bg-[#F0FDFA]"
+                    : selectedFile
+                      ? "border-[#86EFAC] bg-[#DCFCE7]/35"
+                      : "border-[#CBD5E1] bg-[#F9FAFB] hover:border-[#0F766E]/60",
+                )}
+              >
+                <input
+                  ref={fileInputRef}
+                  id="cv-pdf-input"
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] ?? null;
+                    handleFilePicked(picked);
                   }}
-                  onDragLeave={() => setIsDragActive(false)}
-                  onDrop={handleDrop}
-                  className={cn(
-                    "rounded-xl border-2 border-dashed p-5 text-center transition-colors",
-                    isDragActive
-                      ? "border-[#0F766E] bg-[#F0FDFA]"
-                      : selectedFile
-                        ? "border-[#86EFAC] bg-[#DCFCE7]/35"
-                        : "border-[#CBD5E1] bg-[#F9FAFB] hover:border-[#0F766E]/60",
-                  )}
-                >
-                  <input
-                    ref={fileInputRef}
-                    id="cv-pdf-input"
-                    type="file"
-                    accept="application/pdf,.pdf"
-                    className="sr-only"
-                    onChange={(e) => {
-                      const picked = e.target.files?.[0] ?? null;
-                      handleFilePicked(picked);
-                    }}
-                  />
+                />
 
-                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
-                    <FileUp className="h-5 w-5" aria-hidden="true" />
-                  </div>
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
+                  <FileUp className="h-5 w-5" aria-hidden="true" />
+                </div>
 
-                  {selectedFile ? (
-                    <div className="mt-3 space-y-1">
-                      <p className="break-all text-sm font-bold text-[#111827]">
-                        {selectedFile.name}
+                {selectedFile ? (
+                  <div className="mt-3 space-y-1">
+                    <p className="break-all text-sm font-bold text-[#111827]">
+                      {selectedFile.name}
+                    </p>
+                    {selectedFileSize ? (
+                      <p className="text-xs font-medium text-[#15803D]">
+                        Siap dianalisis ·{" "}
+                        <span className="tnum-strict">{selectedFileSize.value}</span>{" "}
+                        {selectedFileSize.unit}
                       </p>
-                      {selectedFileSize ? (
-                        <p className="text-xs font-medium text-[#15803D]">
-                          Siap dianalisis ·{" "}
-                          <span className="tnum-strict">{selectedFileSize.value}</span>{" "}
-                          {selectedFileSize.unit}
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <div className="mt-3 space-y-1">
-                      <p className="text-sm font-semibold text-[#111827]">
-                        Tarik file PDF ke sini atau pilih dari perangkat
-                      </p>
-                      <p className="text-xs text-[#5B6779]">
-                        Khusus format .pdf · Maksimal 3 MB. Pakai dari HP tanpa file PDF? Pilih tab{" "}
-                        <button
-                          type="button"
-                          onClick={() => setIntakeMode("text")}
-                          className="cursor-pointer font-semibold text-[#0F766E] underline decoration-[#99F6E4] underline-offset-2"
-                        >
-                          Tempel Teks
-                        </button>{" "}
-                        atau{" "}
-                        <button
-                          type="button"
-                          onClick={() => setIntakeMode("preset")}
-                          className="cursor-pointer font-semibold text-[#0F766E] underline decoration-[#99F6E4] underline-offset-2"
-                        >
-                          Contoh CV
-                        </button>
-                        .
-                      </p>
-                    </div>
-                  )}
-
-                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                    <label
-                      htmlFor="cv-pdf-input"
-                      className={buttonVariants({
-                        variant: selectedFile ? "secondary" : "soft",
-                        size: "sm",
-                        className: "min-h-[44px] cursor-pointer sm:min-h-[38px]",
-                      })}
-                    >
-                      <span>{selectedFile ? "Ganti File PDF" : "Pilih File PDF"}</span>
-                    </label>
-                    {selectedFile ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="min-h-[44px] sm:min-h-[38px]"
-                        onClick={() => {
-                          setSelectedFile(null);
-                          if (fileInputRef.current) {
-                            fileInputRef.current.value = "";
-                          }
-                        }}
-                      >
-                        <X className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Batal</span>
-                      </Button>
                     ) : null}
                   </div>
-                </section>
-              ) : intakeMode === "text" ? (
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="cv-raw-textarea"
-                      className="block text-xs font-semibold text-[#111827]"
-                    >
-                      Tempel Teks CV
-                    </label>
-                    <span className="text-[11px] font-medium text-[#5B6779]">
-                      <span
-                        className={cn(
-                          "tnum-strict font-bold",
-                          pastedRawText.trim().length >= MIN_TEXT_CV_CHARS
-                            ? "text-[#15803D]"
-                            : "text-[#334155]",
-                        )}
-                      >
-                        {pastedRawText.trim().length}
-                      </span>
-                      /<span className="tnum-strict">{MIN_TEXT_CV_CHARS}</span> min
-                    </span>
+                ) : (
+                  <div className="mt-3 space-y-1">
+                    <p className="text-sm font-semibold text-[#111827]">
+                      Tarik file PDF ke sini atau pilih dari perangkat
+                    </p>
+                    <p className="text-xs text-[#5B6779]">
+                      Khusus format .pdf · Maksimal 3 MB · Mendukung PDF ekspor Canva &amp; hasil
+                      pindai.
+                    </p>
                   </div>
-                  <textarea
-                    id="cv-raw-textarea"
-                    rows={7}
-                    maxLength={12_000}
-                    value={pastedRawText}
-                    onChange={(e) => setPastedRawText(e.target.value)}
-                    placeholder="Salin lalu tempel ringkasan, pengalaman magang/proyek, pendidikan, dan daftar keahlian dari dokumenmu..."
-                    className="mt-1.5 w-full rounded-xl border border-[#CBD5E1] bg-white p-3 text-xs leading-relaxed text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none sm:text-sm"
-                  />
-                </div>
-              ) : (
-                <fieldset className="space-y-2">
-                  <legend className="text-xs font-semibold text-[#111827]">
-                    Pilih Profil Contoh Siap Pakai (Hemat Kuota)
-                  </legend>
-                  <div className="space-y-2">
-                    {CV_PRESETS.map((preset) => {
-                      const isPicked = selectedPresetKey === preset.key;
-                      return (
-                        <button
-                          key={preset.key}
-                          type="button"
-                          onClick={() => setSelectedPresetKey(preset.key)}
-                          className={cn(
-                            "w-full min-h-[44px] cursor-pointer rounded-xl border p-3 text-left transition-colors",
-                            isPicked
-                              ? "border-[#0F766E] bg-[#F0FDFA] shadow-2xs"
-                              : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#CBD5E1]",
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-xs font-bold text-[#111827] sm:text-[13px]">
-                              {preset.title}
-                            </p>
-                            <Chip variant={isPicked ? "teal" : "neutral"} className="shrink-0">
-                              Skor{" "}
-                              <span className="tnum-strict font-bold">
-                                {preset.review.overall_score}
-                              </span>
-                            </Chip>
-                          </div>
-                          <p className="mt-1 text-[11px] text-[#5B6779]">{preset.subtitle}</p>
-                        </button>
-                      );
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <label
+                    htmlFor="cv-pdf-input"
+                    className={buttonVariants({
+                      variant: selectedFile ? "secondary" : "soft",
+                      size: "sm",
+                      className: "min-h-[44px] cursor-pointer sm:min-h-[38px]",
                     })}
-                  </div>
-                </fieldset>
-              )}
+                  >
+                    <span>{selectedFile ? "Ganti File PDF" : "Pilih File PDF"}</span>
+                  </label>
+                  {selectedFile ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="min-h-[44px] sm:min-h-[38px]"
+                      onClick={() => {
+                        setSelectedFile(null);
+                        if (fileInputRef.current) {
+                          fileInputRef.current.value = "";
+                        }
+                      }}
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Batal</span>
+                    </Button>
+                  ) : null}
+                </div>
+              </section>
 
               {/* Optional Target Role + Quick Pills */}
               <div>
@@ -1084,21 +898,11 @@ export function CvReviewStudio({
                 type="submit"
                 variant="primary"
                 size="lg"
-                disabled={
-                  isAnalyzing ||
-                  (intakeMode === "pdf" && !selectedFile) ||
-                  (intakeMode === "text" && pastedRawText.trim().length < MIN_TEXT_CV_CHARS)
-                }
+                disabled={isAnalyzing || !selectedFile}
                 className="min-h-[44px] w-full"
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  {isAnalyzing
-                    ? "Sedang Menganalisis CV..."
-                    : intakeMode === "preset"
-                      ? "Pakai Contoh CV Ini"
-                      : "Mulai AI CV Review"}
-                </span>
+                <span>{isAnalyzing ? "Sedang Menganalisis CV..." : "Mulai AI CV Review"}</span>
               </Button>
             </form>
           </section>
@@ -1126,13 +930,7 @@ export function CvReviewStudio({
                         </Chip>
                       ) : null}
                       <Chip variant="teal">
-                        <span>
-                          {cv.sourceType === "preset"
-                            ? "Contoh CV"
-                            : cv.sourceType === "text"
-                              ? "Teks Tempel"
-                              : "PDF"}
-                        </span>
+                        <span>{cv.sourceType === "pdf" ? "PDF" : "Arsip CV"}</span>
                       </Chip>
                       <Chip variant="match">
                         <span>Review Lengkap Aktif</span>
@@ -1155,7 +953,7 @@ export function CvReviewStudio({
                   className="min-h-[44px] sm:min-h-[38px]"
                 >
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Lihat Teks Mentah</span>
+                  <span>Lihat Teks PDF</span>
                 </Button>
 
                 {!confirmDeleteOpen ? (
@@ -1235,11 +1033,7 @@ export function CvReviewStudio({
                   <Sparkles className="h-4 w-4 motion-safe:animate-pulse" aria-hidden="true" />
                   <span>
                     {analyzeStep === 1
-                      ? intakeMode === "pdf"
-                        ? "Langkah 1/3: Mengekstrak teks dari file PDF..."
-                        : intakeMode === "text"
-                          ? "Langkah 1/3: Merapikan teks CV..."
-                          : "Langkah 1/3: Menyiapkan profil contoh CV..."
+                      ? "Langkah 1/3: Mengekstrak teks dari file PDF..."
                       : analyzeStep === 2
                         ? "Langkah 2/3: Menyusun profil pengalaman, pendidikan & skill..."
                         : "Langkah 3/3: Menghitung skor kesiapan & saran perbaikan AI..."}
@@ -1275,45 +1069,18 @@ export function CvReviewStudio({
                   Cek Skor Kesiapan CV-mu dalam Hitungan Detik
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-[#CCFBF1]">
-                  AI akan mengekstrak profilmu dari PDF atau teks tempel, menilai 4 pilar utama di
-                  bawah ini, lalu mencocokkannya dengan lowongan kerja pemula &amp; magang aktif.
+                  AI akan mengekstrak profilmu dari file PDF CV, menilai 4 pilar utama di bawah ini,
+                  lalu mencocokkannya dengan lowongan kerja pemula &amp; magang aktif.
                 </p>
                 <div className="mt-5 flex flex-wrap gap-2.5">
                   <Button
                     variant="soft"
                     size="lg"
-                    onClick={() => {
-                      setIntakeMode("pdf");
-                      fileInputRef.current?.click();
-                    }}
+                    onClick={() => fileInputRef.current?.click()}
                     className="min-h-[44px]"
                   >
                     <FileUp className="h-4 w-4" aria-hidden="true" />
                     <span>Pilih File PDF CV</span>
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    onClick={() => {
-                      setIntakeMode("text");
-                      window.setTimeout(
-                        () => document.getElementById("cv-raw-textarea")?.focus(),
-                        50,
-                      );
-                    }}
-                    className="min-h-[44px] border-white/25 bg-white/10 text-white hover:bg-white/20"
-                  >
-                    <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
-                    <span>Tempel Teks CV</span>
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    onClick={() => setIntakeMode("preset")}
-                    className="min-h-[44px] border-white/25 bg-white/10 text-white hover:bg-white/20"
-                  >
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    <span>Coba Contoh CV</span>
                   </Button>
                 </div>
               </div>
@@ -1569,11 +1336,7 @@ export function CvReviewStudio({
                   <div className="mt-4">
                     <div className="mb-2 flex items-center justify-between text-xs text-[#5B6779]">
                       <span>
-                        {cv.sourceType === "preset"
-                          ? "Teks profil contoh CV"
-                          : cv.sourceType === "text"
-                            ? "Teks CV yang ditempel"
-                            : "Hasil konversi teks PDF"}
+                        {cv.sourceType === "pdf" ? "Hasil konversi teks PDF" : "Arsip teks CV"}
                       </span>
                       <span>
                         <span className="tnum-strict font-semibold text-[#111827]">

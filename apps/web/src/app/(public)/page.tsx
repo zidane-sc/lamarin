@@ -41,9 +41,9 @@ const SCORE_BREAKDOWN = [
 const HOW_IT_WORKS_STEPS = [
   {
     step: "01",
-    title: "Unggah PDF, Tempel Teks, atau Pilih Contoh",
+    title: "Unggah File PDF CV",
     description:
-      "Mulai dalam 15 detik dari HP maupun laptop—mendukung unggah PDF, tempel teks CV, atau coba langsung dengan contoh CV mahasiswa.",
+      "Unggah dokumen CV berformat PDF hingga 3 MB (mendukung hasil ekspor Canva maupun pindai). Sistem mengekstrak teks bersih secara aman.",
     icon: FileSearch,
   },
   {

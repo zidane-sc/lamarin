@@ -69,7 +69,7 @@ export function DeepAdviceClientCard({
         if (response.status === 403) {
           setErrorMessage(
             json?.error?.message ??
-              "Unggah atau pilih profil CV di Studio CV terlebih dahulu untuk membuat Saran Taktis AI.",
+              "Unggah file PDF CV di Studio CV terlebih dahulu untuk membuat Saran Taktis AI.",
           );
           return;
         }
@@ -122,8 +122,8 @@ export function DeepAdviceClientCard({
             </h3>
             <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
               {isAuthRedirect
-                ? "Masuk dengan akun terverifikasi lalu siapkan CV-mu (unggah PDF, tempel teks, atau pilih contoh CV) untuk melihat alasan kecocokan, celah utama, dan prediksi wawancara."
-                : "Siapkan CV di Studio CV (unggah PDF, tempel teks, atau pakai contoh CV) agar AI dapat memetakan kecocokan, celah skill, dan pertanyaan wawancara untuk posisi ini."}
+                ? "Masuk dengan akun terverifikasi lalu unggah file PDF CV untuk melihat alasan kecocokan, celah utama, dan prediksi wawancara."
+                : "Unggah file PDF CV di Studio CV agar AI dapat memetakan kecocokan, celah skill, dan pertanyaan wawancara untuk posisi ini."}
             </p>
             <div className="mt-4">
               <Link
@@ -134,7 +134,7 @@ export function DeepAdviceClientCard({
                   className: "min-h-[44px]",
                 })}
               >
-                <span>{isAuthRedirect ? "Masuk & Cek CV" : "Siapkan CV Sekarang"}</span>
+                <span>{isAuthRedirect ? "Masuk & Unggah CV" : "Unggah PDF CV Sekarang"}</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
             </div>

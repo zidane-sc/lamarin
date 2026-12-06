@@ -129,8 +129,6 @@ vi.mock("@lamarin/ai", () => {
   }
   return {
     MAX_CV_PDF_BYTES: 3 * 1024 * 1024,
-    MAX_CV_ANALYSIS_CHARS: 12_000,
-    MIN_EXTRACTED_PDF_CHARS: 120,
     InvalidPdfError,
     UnreadablePdfError,
     PdfOcrUnavailableError,
@@ -142,26 +140,6 @@ vi.mock("@lamarin/ai", () => {
     embedSingleText: mocks.embedSingleText,
     computeJobMatchScore: mocks.computeJobMatchScore,
     generateDeepMatchAdvice: mocks.generateDeepMatchAdvice,
-    sanitizeExtractedCvText: (raw: string) => raw.trim(),
-    getCvPresetByKey: (key: string) =>
-      key === "frontend-intern"
-        ? {
-            key: "frontend-intern",
-            title: "Mahasiswa IT · Frontend & Web Intern",
-            subtitle: "React, Next.js, TypeScript",
-            targetRole: "Frontend Engineer Intern",
-            targetRoleSource: "auto_detected",
-            rawText: "Rafii Pratama Frontend Intern React Next.js TypeScript",
-            parsedProfile: makeLockedCvDto().parsedProfile,
-            review: {
-              overall_score: 82,
-              readiness_label: "Siap Melamar",
-              general_review: ["Struktur baik."],
-              sections: makeUnlockedCvDto().sections,
-              rewrite_suggestions: makeUnlockedCvDto().rewrites,
-            },
-          }
-        : null,
   };
 });
 
@@ -879,48 +857,34 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(mocks.findTopVectorJobCandidatesForCv).toHaveBeenCalledTimes(1);
   });
 
-  it("POST /api/cv/analyze supports zero-LLM preset CVs without consuming daily Flash quota", async () => {
-    mocks.saveAnalyzedCvProfile.mockResolvedValue(makeUnlockedCvDto({ sourceType: "preset" }));
-
-    const req = new Request("http://localhost:3000/api/cv/analyze", {
+  it("POST /api/cv/analyze rejects JSON preset and pasted-text payloads and enforces PDF file upload only", async () => {
+    const presetReq = new Request("http://localhost:3000/api/cv/analyze", {
       method: "POST",
       headers: makeSameOriginHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ mode: "preset", presetKey: "frontend-intern" }),
     });
+    const presetRes = await postAnalyzeCv(presetReq);
+    const presetJson = (await presetRes.json()) as { error: { code: string } };
+    expect(presetRes.status).toBe(400);
+    expect(presetJson.error.code).toBe("VALIDATION_ERROR");
 
-    const res = await postAnalyzeCv(req);
-    expect(res.status).toBe(201);
-    expect(mocks.getAiUsageQuotaStatus).not.toHaveBeenCalled();
+    const textReq = new Request("http://localhost:3000/api/cv/analyze", {
+      method: "POST",
+      headers: makeSameOriginHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        mode: "text",
+        rawText:
+          "Budi Santoso - Frontend Engineer berpengalaman React, Next.js, TypeScript, Tailwind CSS, serta REST API.",
+      }),
+    });
+    const textRes = await postAnalyzeCv(textReq);
+    const textJson = (await textRes.json()) as { error: { code: string } };
+    expect(textRes.status).toBe(400);
+    expect(textJson.error.code).toBe("VALIDATION_ERROR");
+
     expect(mocks.analyzeCvWithGemini).not.toHaveBeenCalled();
-    expect(mocks.embedSingleText).toHaveBeenCalledTimes(1);
-    expect(mocks.saveAnalyzedCvProfile).toHaveBeenCalledWith(
-      expect.objectContaining({ sourceType: "preset", presetKey: "frontend-intern" }),
-    );
-  });
-
-  it("POST /api/cv/analyze supports pasted text mode with min-length validation", async () => {
-    const shortReq = new Request("http://localhost:3000/api/cv/analyze", {
-      method: "POST",
-      headers: makeSameOriginHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ mode: "text", rawText: "Terlalu pendek" }),
-    });
-    const shortRes = await postAnalyzeCv(shortReq);
-    expect(shortRes.status).toBe(400);
-
-    mocks.saveAnalyzedCvProfile.mockResolvedValue(makeUnlockedCvDto({ sourceType: "text" }));
-    const validText =
-      "Budi Santoso - Frontend Engineer berpengalaman React, Next.js, TypeScript, Tailwind CSS, serta REST API pada beberapa proyek pengembangan aplikasi web mahasiswa dan magang industri.";
-    const validReq = new Request("http://localhost:3000/api/cv/analyze", {
-      method: "POST",
-      headers: makeSameOriginHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ mode: "text", rawText: validText, targetRole: "Frontend Intern" }),
-    });
-    const validRes = await postAnalyzeCv(validReq);
-    expect(validRes.status).toBe(201);
-    expect(mocks.analyzeCvWithGemini).toHaveBeenCalledTimes(1);
-    expect(mocks.saveAnalyzedCvProfile).toHaveBeenCalledWith(
-      expect.objectContaining({ sourceType: "text", targetRole: "Frontend Intern" }),
-    );
+    expect(mocks.embedSingleText).not.toHaveBeenCalled();
+    expect(mocks.saveAnalyzedCvProfile).not.toHaveBeenCalled();
   });
 
   it("GET /api/matches scores vector candidates and batch-upserts once when unlocked", async () => {

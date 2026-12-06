@@ -245,7 +245,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
           <p className="mt-1.5 text-xs leading-relaxed text-white/80">
             {activeCvRef
               ? "Buka studio CV untuk menyegarkan peringkat kecocokan terhadap lowongan terbaru."
-              : "Unggah PDF, tempel teks, atau pilih contoh CV agar sistem langsung menghitung kecocokan untuk posisi ini."}
+              : "Unggah file PDF CV agar sistem langsung menghitung kecocokan untuk posisi ini."}
           </p>
 
           <Link

@@ -6,13 +6,9 @@ import {
   type ExtractedPdfTextResult,
   embedSingleText,
   extractTextFromPdfBuffer,
-  getCvPresetByKey,
   InvalidPdfError,
-  MAX_CV_ANALYSIS_CHARS,
   MAX_CV_PDF_BYTES,
-  MIN_EXTRACTED_PDF_CHARS,
   PdfOcrUnavailableError,
-  sanitizeExtractedCvText,
   UnreadablePdfError,
   validatePdfMagicBytes,
 } from "@lamarin/ai";
@@ -24,15 +20,8 @@ import {
   recordAiUsageLog,
   saveAnalyzedCvProfile,
 } from "@lamarin/db";
-import { z } from "zod";
 import { requireVerifiedUser } from "@/lib/auth";
-import {
-  apiError,
-  apiSuccess,
-  generateRequestId,
-  parseJsonBody,
-  ServerTiming,
-} from "@/lib/http/response";
+import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import {
   acquireInFlightLock,
   type CheckRateLimitResult,
@@ -129,432 +118,6 @@ function buildDailyQuotaHeaders(
   return headers;
 }
 
-const jsonAnalyzeSchema = z.discriminatedUnion("mode", [
-  z
-    .object({
-      mode: z.literal("preset"),
-      presetKey: z.string().trim().min(1).max(60),
-      targetRole: z.string().trim().max(120).optional().nullable(),
-    })
-    .strict(),
-  z
-    .object({
-      mode: z.literal("text"),
-      rawText: z.string().max(MAX_CV_ANALYSIS_CHARS * 2),
-      targetRole: z.string().trim().max(120).optional().nullable(),
-    })
-    .strict(),
-]);
-
-async function handleJsonCvAnalyze(
-  req: Request,
-  userId: string,
-  requestId: string,
-  timing: ServerTiming,
-) {
-  const parsedBody = await parseJsonBody(req, jsonAnalyzeSchema, {
-    maxBytes: 65_536,
-    requestId,
-  });
-  if (!parsedBody.ok) {
-    return parsedBody.response;
-  }
-
-  const body = parsedBody.data;
-  const rawTargetRole = body.targetRole?.trim() ?? "";
-  if (rawTargetRole && hasControlCharacters(rawTargetRole)) {
-    return apiError({
-      code: "VALIDATION_ERROR",
-      status: 400,
-      message: "Target peran mengandung karakter tidak valid.",
-      requestId,
-      timing,
-    });
-  }
-  const targetRole = rawTargetRole.length > 0 ? rawTargetRole : undefined;
-
-  let burstRl: CheckRateLimitResult;
-  try {
-    burstRl = await timing.measure("ratelimit", () =>
-      checkRateLimit({
-        bucketKey: `api:cv:analyze:burst:${userId}`,
-        limit: CV_REVIEW_BURST_LIMIT,
-        windowSeconds: CV_REVIEW_BURST_WINDOW_SECONDS,
-      }),
-    );
-  } catch {
-    return apiError({
-      code: "INTERNAL_ERROR",
-      status: 503,
-      message: "Layanan pembatas permintaan sementara tidak tersedia. Silakan coba lagi.",
-      requestId,
-      timing,
-    });
-  }
-
-  if (!burstRl.allowed) {
-    return rateLimitExceededResponse(
-      burstRl,
-      "Terlalu banyak permintaan analisis CV dalam waktu singkat. Silakan tunggu sebentar.",
-      requestId,
-    );
-  }
-
-  const lockBucketKey = `inflight:cv:${userId}`;
-  let lockToken: string | null;
-  try {
-    lockToken = await acquireInFlightLock(lockBucketKey, CV_INFLIGHT_LOCK_SECONDS);
-  } catch {
-    return apiError({
-      code: "INTERNAL_ERROR",
-      status: 503,
-      message: "Layanan analisis CV sementara tidak tersedia. Silakan coba lagi.",
-      requestId,
-      timing,
-    });
-  }
-
-  if (!lockToken) {
-    return apiError({
-      code: "ANALYSIS_IN_PROGRESS",
-      status: 409,
-      message: "Analisis CV sedang diproses. Mohon tunggu hingga proses sebelumnya selesai.",
-      requestId,
-      timing,
-    });
-  }
-
-  try {
-    if (body.mode === "preset") {
-      const preset = getCvPresetByKey(body.presetKey);
-      if (!preset) {
-        return apiError({
-          code: "VALIDATION_ERROR",
-          status: 400,
-          message: "Contoh CV tidak dikenali.",
-          requestId,
-          timing,
-        });
-      }
-
-      const resolvedTargetRole = targetRole ?? preset.targetRole;
-      const presetSha256 = computeBufferSha256(new TextEncoder().encode(`preset:${preset.key}`));
-      const cached = await timing.measure("db.cv.sha256", () =>
-        findCvBySha256ForUser(userId, presetSha256, targetRole),
-      );
-      if (cached) {
-        return apiSuccess(
-          {
-            cv: cached,
-            cached: true,
-            usedOcrFallback: false,
-            usedFallbackAnalysis: false,
-          },
-          {
-            status: 200,
-            requestId,
-            timing,
-            headers: { "Cache-Control": "no-store" },
-          },
-        );
-      }
-
-      const parsedProfile = targetRole
-        ? {
-            ...preset.parsedProfile,
-            target_role_used: targetRole,
-            target_role_source: "user" as const,
-          }
-        : preset.parsedProfile;
-
-      const embeddingText = buildCvEmbeddingText(parsedProfile, resolvedTargetRole);
-      let embedding: number[];
-      try {
-        embedding = await timing.measure("ai.cv.embed", () =>
-          embedSingleText(embeddingText, { taskType: "RETRIEVAL_QUERY" }),
-        );
-        if (
-          !Array.isArray(embedding) ||
-          embedding.length === 0 ||
-          embedding.every((val) => val === 0)
-        ) {
-          throw new Error("Invalid empty or zero embedding vector");
-        }
-      } catch {
-        return apiError({
-          code: "AI_UNAVAILABLE",
-          status: 503,
-          message:
-            "Layanan AI untuk pencocokan contoh CV sedang tidak tersedia. Silakan coba lagi sebentar lagi.",
-          requestId,
-          timing,
-        });
-      }
-
-      const saved = await timing.measure("db.cv.save", () =>
-        saveAnalyzedCvProfile({
-          userId,
-          label: preset.title,
-          targetRole: resolvedTargetRole,
-          targetRoleSource: targetRole ? "user" : preset.targetRoleSource,
-          sourceType: "preset",
-          presetKey: preset.key,
-          storagePath: null,
-          fileName: `${preset.key}.preset`,
-          fileSizeBytes: new TextEncoder().encode(preset.rawText).byteLength,
-          fileSha256: presetSha256,
-          rawText: preset.rawText,
-          parsedJson: parsedProfile,
-          reviewJson: preset.review,
-          embedding,
-        }),
-      );
-
-      return apiSuccess(
-        {
-          cv: saved,
-          cached: false,
-          usedOcrFallback: false,
-          usedFallbackAnalysis: false,
-        },
-        {
-          status: 201,
-          requestId,
-          timing,
-          headers: { "Cache-Control": "no-store" },
-        },
-      );
-    }
-
-    // mode === "text"
-    const sanitizedText = sanitizeExtractedCvText(body.rawText, MAX_CV_ANALYSIS_CHARS);
-    if (sanitizedText.length < MIN_EXTRACTED_PDF_CHARS) {
-      return apiError({
-        code: "VALIDATION_ERROR",
-        status: 400,
-        message: `Teks CV minimal ${MIN_EXTRACTED_PDF_CHARS} karakter agar profil dan kecocokan dapat dianalisis akurat.`,
-        requestId,
-        timing,
-      });
-    }
-
-    const textBytes = new TextEncoder().encode(sanitizedText);
-    const textSha256 = computeBufferSha256(new TextEncoder().encode(`text:${sanitizedText}`));
-    const cached = await timing.measure("db.cv.sha256", () =>
-      findCvBySha256ForUser(userId, textSha256, targetRole),
-    );
-    if (cached) {
-      return apiSuccess(
-        {
-          cv: cached,
-          cached: true,
-          usedOcrFallback: false,
-          usedFallbackAnalysis: false,
-        },
-        {
-          status: 200,
-          requestId,
-          timing,
-          headers: { "Cache-Control": "no-store" },
-        },
-      );
-    }
-
-    const quota = await timing.measure("db.cv.quota", () =>
-      getAiUsageQuotaStatus({
-        userId,
-        actionType: "cv_review",
-        limit: CV_REVIEW_DAILY_LIMIT,
-        windowSeconds: CV_REVIEW_WINDOW_SECONDS,
-      }),
-    );
-
-    if (quota.remaining <= 0) {
-      return apiError({
-        code: "RATE_LIMITED",
-        status: 429,
-        message: "Batas analisis CV harian tercapai (maksimal 10 kali per hari). Coba lagi besok.",
-        requestId,
-        timing,
-        headers: buildDailyQuotaHeaders(quota, {
-          remainingOverride: 0,
-          includeRetryAfter: true,
-        }),
-      });
-    }
-
-    const attemptQuota = await timing.measure("db.cv.attemptQuota", () =>
-      getAiUsageQuotaStatus({
-        userId,
-        actionType: "cv_review",
-        limit: CV_REVIEW_DAILY_ATTEMPT_LIMIT,
-        windowSeconds: CV_REVIEW_WINDOW_SECONDS,
-        includeStatuses: ["success", "error"],
-      }),
-    );
-
-    if (attemptQuota.remaining <= 0) {
-      return apiError({
-        code: "RATE_LIMITED",
-        status: 429,
-        message: "Batas percobaan analisis CV harian tercapai. Coba lagi besok.",
-        requestId,
-        timing,
-        headers: buildDailyQuotaHeaders(attemptQuota, {
-          remainingOverride: 0,
-          includeRetryAfter: true,
-        }),
-      });
-    }
-
-    const startedAt = Date.now();
-    let analysis: AnalyzeCvResult;
-    try {
-      analysis = await timing.measure("ai.cv.analyze", () =>
-        analyzeCvWithGemini({
-          rawText: sanitizedText,
-          targetRole,
-          allowFallback: false,
-        }),
-      );
-      if (analysis.usedFallback) {
-        throw new Error("Fallback CV analysis cannot be cached");
-      }
-    } catch {
-      try {
-        await recordAiUsageLog({
-          userId,
-          actionType: "cv_review",
-          status: "error",
-          latencyMs: Date.now() - startedAt,
-          metadataJson: {
-            reason: "cv_analysis_failed",
-            sourceType: "text",
-            fileSha256: textSha256,
-          },
-        });
-      } catch {
-        // Best-effort log
-      }
-      return apiError({
-        code: "AI_UNAVAILABLE",
-        status: 503,
-        message:
-          "Layanan AI CV Review sedang tidak tersedia sementara. Silakan coba lagi sebentar lagi.",
-        requestId,
-        timing,
-      });
-    }
-
-    const resolvedTargetRole = targetRole ?? analysis.resolvedTargetRole;
-    const embeddingText = buildCvEmbeddingText(analysis.parsedProfile, resolvedTargetRole);
-    let embedding: number[];
-    try {
-      embedding = await timing.measure("ai.cv.embed", () =>
-        embedSingleText(embeddingText, { taskType: "RETRIEVAL_QUERY" }),
-      );
-      if (
-        !Array.isArray(embedding) ||
-        embedding.length === 0 ||
-        embedding.every((val) => val === 0)
-      ) {
-        throw new Error("Invalid empty or zero embedding vector");
-      }
-    } catch {
-      try {
-        await recordAiUsageLog({
-          userId,
-          actionType: "cv_review",
-          status: "error",
-          latencyMs: Date.now() - startedAt,
-          metadataJson: {
-            reason: "cv_embedding_failed",
-            sourceType: "text",
-            fileSha256: textSha256,
-          },
-        });
-      } catch {
-        // Best-effort log
-      }
-      return apiError({
-        code: "AI_UNAVAILABLE",
-        status: 503,
-        message:
-          "Layanan AI untuk pencocokan CV sedang tidak tersedia. Silakan coba lagi sebentar lagi.",
-        requestId,
-        timing,
-      });
-    }
-
-    const saved = await timing.measure("db.cv.save", () =>
-      saveAnalyzedCvProfile({
-        userId,
-        targetRole: resolvedTargetRole,
-        targetRoleSource: targetRole ? "user" : analysis.targetRoleSource,
-        sourceType: "text",
-        storagePath: null,
-        fileName: "cv-tempel-teks.txt",
-        fileSizeBytes: textBytes.byteLength,
-        fileSha256: textSha256,
-        rawText: sanitizedText,
-        parsedJson: analysis.parsedProfile,
-        reviewJson: analysis.review,
-        embedding,
-      }),
-    );
-
-    const latencyMs = Date.now() - startedAt;
-    try {
-      await recordAiUsageLog({
-        userId,
-        actionType: "cv_review",
-        status: "success",
-        latencyMs,
-        metadataJson: {
-          sourceType: "text",
-          fileSha256: textSha256,
-        },
-      });
-    } catch {
-      // Best-effort usage log
-    }
-
-    return apiSuccess(
-      {
-        cv: saved,
-        cached: false,
-        usedOcrFallback: false,
-        usedFallbackAnalysis: false,
-      },
-      {
-        status: 201,
-        requestId,
-        timing,
-        headers: {
-          "Cache-Control": "no-store",
-          ...buildDailyQuotaHeaders(quota, {
-            remainingOverride: Math.max(0, quota.remaining - 1),
-          }),
-        },
-      },
-    );
-  } catch {
-    return apiError({
-      code: "INTERNAL_ERROR",
-      status: 500,
-      message: "Gagal memproses analisis CV. Silakan coba lagi.",
-      requestId,
-      timing,
-    });
-  } finally {
-    try {
-      await releaseInFlightLock(lockBucketKey, lockToken);
-    } catch {
-      // Ignore lock release failure during cleanup
-    }
-  }
-}
-
 export async function POST(req: Request) {
   const requestId = generateRequestId();
   const timing = new ServerTiming();
@@ -571,11 +134,6 @@ export async function POST(req: Request) {
 
   const userId = auth.user.userId;
 
-  const contentType = (req.headers.get("content-type") ?? "").toLowerCase();
-  if (contentType.includes("application/json")) {
-    return handleJsonCvAnalyze(req, userId, requestId, timing);
-  }
-
   const rawContentLength = req.headers.get("content-length");
   if (rawContentLength) {
     const parsedLength = Number(rawContentLength);
@@ -588,6 +146,17 @@ export async function POST(req: Request) {
         timing,
       });
     }
+  }
+
+  const contentType = (req.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.length > 0 && !contentType.includes("multipart/form-data")) {
+    return apiError({
+      code: "VALIDATION_ERROR",
+      status: 400,
+      message: "AI CV Review hanya mendukung unggah file CV berformat PDF (multipart/form-data).",
+      requestId,
+      timing,
+    });
   }
 
   let formData: FormData;

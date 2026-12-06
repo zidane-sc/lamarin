@@ -1096,8 +1096,8 @@ export function CatalogExplorer({
           <div className="flex items-center gap-2 text-[#115E59]">
             <Sparkles className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
             <span>
-              Ingin melihat persentase kecocokan AI di setiap kartu lowongan? Unggah PDF atau coba
-              contoh CV di studio analisis.
+              Ingin melihat persentase kecocokan AI di setiap kartu lowongan? Unggah file PDF CV di
+              studio analisis.
             </span>
           </div>
           <Link
