@@ -48,7 +48,8 @@ function resolvePostAuthDestination(type: string | null, nextParam: string | nul
   if (type === "recovery") {
     return "/reset-password";
   }
-  return safeRedirectPath(nextParam, "/cv");
+  const fallback = type === "email_change" ? "/profile" : "/cv";
+  return safeRedirectPath(nextParam, fallback);
 }
 
 function attachRecoveryProofCookie(
@@ -137,6 +138,9 @@ export async function GET(request: NextRequest) {
       const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
       if (error) {
+        if (searchParams.get("flow") === "email_change") {
+          return redirectNoStore(new URL("/profile?email_change=error", appOrigin));
+        }
         return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
       }
 
@@ -156,6 +160,13 @@ export async function GET(request: NextRequest) {
     } catch {
       return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));
     }
+  }
+
+  if (searchParams.get("flow") === "email_change") {
+    if (searchParams.get("error") || searchParams.get("error_code")) {
+      return redirectNoStore(new URL("/profile?email_change=error", appOrigin));
+    }
+    return redirectNoStore(new URL("/profile?email_change=step1", appOrigin));
   }
 
   return redirectNoStore(new URL("/login?error=verify_failed", appOrigin));

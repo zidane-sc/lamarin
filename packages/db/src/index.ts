@@ -40,9 +40,11 @@ export {
   JOB_CARD_COLUMNS,
   JOB_DETAIL_COLUMNS,
   PROFILE_AUTH_COLUMNS,
+  PROFILE_SETTINGS_COLUMNS,
   PUBLIC_SCRAPE_RUN_COLUMNS,
   SCRAPE_RUN_SUMMARY_COLUMNS,
   TRACKER_BOARD_COLUMNS,
+  USER_JOB_PREFERENCES_COLUMNS,
 } from "./projections/index";
 export {
   type AdminFeedbackItemDto,
@@ -193,10 +195,16 @@ export {
   type VectorJobCandidateDto,
 } from "./repositories/matches";
 export {
+  getUserJobPreferences,
   getUserProfileAuth,
   getUserProfileRole,
+  getUserProfileSettings,
+  type UpdateUserProfileSettingsInput,
+  type UserJobPreferencesRecord,
   type UserProfileAuthRecord,
   type UserProfileRoleRecord,
+  type UserProfileSettingsRecord,
+  updateUserProfileSettings,
 } from "./repositories/profiles";
 export {
   acquireInFlightLock,

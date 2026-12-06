@@ -167,3 +167,29 @@ export const PROFILE_AUTH_COLUMNS = {
   emailVerifiedAt: profiles.emailVerifiedAt,
   role: profiles.role,
 } as const;
+
+/**
+ * Full safe account & job preference projection for `/profile` and `/api/profile`.
+ */
+export const PROFILE_SETTINGS_COLUMNS = {
+  id: profiles.id,
+  email: profiles.email,
+  fullName: profiles.fullName,
+  avatarUrl: profiles.avatarUrl,
+  emailVerifiedAt: profiles.emailVerifiedAt,
+  role: profiles.role,
+  preferredCity: profiles.preferredCity,
+  preferredWorkMode: profiles.preferredWorkMode,
+  preferredClusters: profiles.preferredClusters,
+  createdAt: profiles.createdAt,
+  updatedAt: profiles.updatedAt,
+} as const;
+
+/**
+ * Lightweight user job preferences projection for match scoring and catalog personalization.
+ */
+export const USER_JOB_PREFERENCES_COLUMNS = {
+  preferredCity: profiles.preferredCity,
+  preferredWorkMode: profiles.preferredWorkMode,
+  preferredClusters: profiles.preferredClusters,
+} as const;

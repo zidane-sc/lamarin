@@ -3,11 +3,13 @@ import {
   batchUpsertJobMatchReviews,
   findTopVectorJobCandidatesForCv,
   getActiveCvProfileForUser,
+  getUserJobPreferences,
   listSavedMatchesForCv,
 } from "@lamarin/db";
 import { z } from "zod";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
+import { resolveMatchPreferences } from "@/lib/matches/preferences";
 import {
   acquireInFlightLock,
   type CheckRateLimitResult,
@@ -195,16 +197,18 @@ export async function GET(req: Request) {
       }
 
       try {
-        const candidateResult = await timing.measure("db.matches.vector", () =>
-          findTopVectorJobCandidatesForCv({
-            cvId: cv.id,
-            userId,
-            limit: 60,
-          }),
-        );
+        const [candidateResult, userPrefs] = await Promise.all([
+          timing.measure("db.matches.vector", () =>
+            findTopVectorJobCandidatesForCv({
+              cvId: cv.id,
+              userId,
+              limit: 60,
+            }),
+          ),
+          timing.measure("db.profile.prefs", () => getUserJobPreferences(userId).catch(() => null)),
+        ]);
 
-        const cvCity =
-          cv.parsedProfile.preferred_city ?? cv.parsedProfile.identity?.location ?? null;
+        const matchPrefs = resolveMatchPreferences(cv.parsedProfile, userPrefs);
 
         const scoredRows = candidateResult.candidates
           .map((candidate) => {
@@ -213,12 +217,13 @@ export async function GET(req: Request) {
               cvSkills: cv.parsedProfile.skills,
               jobRequiredSkills: candidate.requiredSkills,
               jobPreferredSkills: candidate.preferredSkills,
-              cvCluster: cv.parsedProfile.inferred_clusters?.[0] ?? null,
-              cvClusters: cv.parsedProfile.inferred_clusters,
+              cvCluster: matchPrefs.clusters[0] ?? null,
+              cvClusters: matchPrefs.clusters,
               jobCluster: candidate.categoryCluster,
-              cvCity,
+              cvCity: matchPrefs.city,
               jobCity: candidate.city,
               jobWorkMode: candidate.workMode,
+              cvPreferredWorkMode: matchPrefs.preferredWorkMode,
               cvYearsOfExperience: cv.parsedProfile.years_of_experience,
               jobExperienceLevel: candidate.experienceLevel,
             });

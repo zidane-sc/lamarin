@@ -421,4 +421,39 @@ describe("GET & POST /auth/confirm (CSRF-safe OTP confirmation & recovery pinnin
       expect(signOutMock).toHaveBeenCalledWith({ scope: "others" });
     });
   });
+
+  describe("GET /auth/confirm email_change flow", () => {
+    it("redirects step1 confirmation (without code/token_hash) cleanly to /profile?email_change=step1", async () => {
+      const req = new NextRequest(
+        "https://app.lamarin.id/auth/confirm?flow=email_change&message=Confirmation+link+accepted",
+      );
+      const res = await GET(req);
+
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location")).toBe("https://app.lamarin.id/profile?email_change=step1");
+    });
+
+    it("exchanges PKCE code for email_change and redirects to /profile?email_change=updated", async () => {
+      const req = new NextRequest(
+        "https://app.lamarin.id/auth/confirm?code=pkce-email-1&type=email_change&flow=email_change&next=%2Fprofile%3Femail_change%3Dupdated",
+      );
+      const res = await GET(req);
+
+      expect(exchangeCodeForSessionMock).toHaveBeenCalledWith("pkce-email-1");
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location")).toBe(
+        "https://app.lamarin.id/profile?email_change=updated",
+      );
+    });
+
+    it("redirects email_change errors to /profile?email_change=error", async () => {
+      const req = new NextRequest(
+        "https://app.lamarin.id/auth/confirm?flow=email_change&error=access_denied&error_code=otp_expired",
+      );
+      const res = await GET(req);
+
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location")).toBe("https://app.lamarin.id/profile?email_change=error");
+    });
+  });
 });

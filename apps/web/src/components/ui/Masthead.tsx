@@ -19,6 +19,7 @@ export function Masthead({ session }: MastheadProps) {
   const pathname = usePathname();
   const displayName = session ? getDisplayName(session) : "";
   const isAdminRoute = pathname.startsWith("/admin");
+  const isProfileRoute = pathname === "/profile" || pathname.startsWith("/profile/");
 
   return (
     <header className="sticky top-0 z-40 h-16 w-full border-b border-[#E5E7EB] bg-[#FFFFFF]">
@@ -93,9 +94,16 @@ export function Masthead({ session }: MastheadProps) {
               ) : null}
 
               <Link
-                href="/cv"
-                title={displayName}
-                className="inline-flex h-9 items-center gap-2 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] py-1 pl-1 pr-3 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F1F5F9]"
+                href="/profile"
+                title={`Profil & Pengaturan — ${displayName}`}
+                aria-label={`Buka profil dan pengaturan akun ${displayName}`}
+                aria-current={isProfileRoute ? "page" : undefined}
+                className={cn(
+                  "inline-flex h-9 items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                  isProfileRoute
+                    ? "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]"
+                    : "border-[#E5E7EB] bg-[#F9FAFB] text-[#111827] hover:bg-[#F1F5F9]",
+                )}
               >
                 <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0F766E] text-[11px] font-bold text-white">
                   {extractInitials(displayName)}

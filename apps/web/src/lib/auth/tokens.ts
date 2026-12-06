@@ -6,7 +6,7 @@ import { getRateLimitSalt, hashValueWithSalt } from "@/lib/security";
 import { safeRedirectPath } from "@/lib/security/url";
 import { createServerSupabaseClient, hasSupabasePublicEnv } from "@/lib/supabase/server";
 
-export const ALLOWED_OTP_TYPES = ["signup", "recovery", "email"] as const;
+export const ALLOWED_OTP_TYPES = ["signup", "recovery", "email", "email_change"] as const;
 export type AllowedOtpType = (typeof ALLOWED_OTP_TYPES)[number];
 
 export const OTP_PENDING_COOKIE_NAME = "lamarin_otp_pending" as const;
@@ -64,8 +64,9 @@ export function createPendingOtpCookieValue(input: {
   nowSec?: number;
 }): { cookieValue: string; payload: PendingOtpPayload } {
   const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000);
+  const defaultNext = input.type === "email_change" ? "/profile" : "/cv";
   const pinnedNext =
-    input.type === "recovery" ? "/reset-password" : safeRedirectPath(input.next, "/cv");
+    input.type === "recovery" ? "/reset-password" : safeRedirectPath(input.next, defaultNext);
   const payload: PendingOtpPayload = {
     tokenHash: input.tokenHash,
     type: input.type,
@@ -129,10 +130,11 @@ export function parsePendingOtpCookieValue(
     }
 
     const otpType = parsed.type as AllowedOtpType;
+    const defaultNext = otpType === "email_change" ? "/profile" : "/cv";
     return {
       tokenHash: parsed.tokenHash.trim(),
       type: otpType,
-      next: otpType === "recovery" ? "/reset-password" : safeRedirectPath(parsed.next, "/cv"),
+      next: otpType === "recovery" ? "/reset-password" : safeRedirectPath(parsed.next, defaultNext),
       csrf: parsed.csrf,
       exp: parsed.exp,
     };

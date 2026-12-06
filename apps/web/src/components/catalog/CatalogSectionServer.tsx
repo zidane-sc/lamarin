@@ -2,6 +2,7 @@ import {
   type CatalogFacetsDto,
   getActiveCvRefForUser,
   getSavedApplicationsByJobIds,
+  getUserJobPreferences,
   listActiveJobs,
 } from "@lamarin/db";
 import { getAuthSessionContext } from "@/lib/auth";
@@ -63,9 +64,12 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
   const parsedQuery = parseCatalogSearchParams(urlParams, { strict: false });
 
   const session = await getAuthSessionContext().catch(() => null);
-  const activeCvRef = session?.isVerified
-    ? await getActiveCvRefForUser(session.userId).catch(() => null)
-    : null;
+  const [activeCvRef, userJobPreferences] = session?.isVerified
+    ? await Promise.all([
+        getActiveCvRefForUser(session.userId).catch(() => null),
+        getUserJobPreferences(session.userId).catch(() => null),
+      ])
+    : [null, null];
   const activeCvId = activeCvRef?.id ?? null;
 
   const [jobsResult, facetsResult] = await Promise.allSettled([
@@ -118,6 +122,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       isAuthenticated={Boolean(session)}
       isVerifiedUser={Boolean(session?.isVerified)}
       initialPersonalized={Boolean(activeCvId)}
+      userJobPreferences={userJobPreferences}
       initialSavedJobMap={initialSavedJobMap}
       initialLoadError={initialLoadError}
       initialNowMs={Date.now()}

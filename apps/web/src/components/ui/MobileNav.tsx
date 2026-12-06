@@ -1,6 +1,6 @@
 "use client";
 
-import { Menu, ShieldCheck, Sparkles, X } from "lucide-react";
+import { ChevronRight, Menu, ShieldCheck, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -204,15 +204,40 @@ export function MobileNav({ session }: MobileNavProps) {
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="flex min-h-[44px] items-center gap-3 rounded-lg border border-[#E5E7EB] bg-white p-2.5">
-                    <Monogram name={getDisplayName(session)} size="sm" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-[#111827]">
-                        {getDisplayName(session)}
-                      </p>
-                      <p className="truncate text-xs text-[#5B6779]">{session.email}</p>
-                    </div>
-                  </div>
+                  {(() => {
+                    const isProfileRoute =
+                      pathname === "/profile" || pathname.startsWith("/profile/");
+                    return (
+                      <Link
+                        href="/profile"
+                        onClick={() => setOpen(false)}
+                        aria-current={isProfileRoute ? "page" : undefined}
+                        className={cn(
+                          "flex min-h-[44px] items-center gap-3 rounded-lg border p-2.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                          isProfileRoute
+                            ? "border-[#99F6E4] bg-[#F0FDFA]"
+                            : "border-[#E5E7EB] bg-white hover:bg-[#F9FAFB]",
+                        )}
+                      >
+                        <Monogram name={getDisplayName(session)} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-[#111827]">
+                            {getDisplayName(session)}
+                          </p>
+                          <p className="truncate text-xs text-[#5B6779]">
+                            Profil &amp; Pengaturan Akun
+                          </p>
+                        </div>
+                        <ChevronRight
+                          className={cn(
+                            "h-4 w-4 shrink-0",
+                            isProfileRoute ? "text-[#0F766E]" : "text-[#5B6779]",
+                          )}
+                          aria-hidden="true"
+                        />
+                      </Link>
+                    );
+                  })()}
 
                   {session.role === "admin" ? (
                     <Link

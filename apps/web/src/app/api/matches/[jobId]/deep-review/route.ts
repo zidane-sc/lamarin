@@ -7,12 +7,14 @@ import {
   getJobDetailById,
   getJobMatchReviewForUser,
   getJobVectorSimilarityForCv,
+  getUserJobPreferences,
   isValidUuid,
   recordAiUsageLog,
   saveDeepMatchAdvice,
 } from "@lamarin/db";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
+import { resolveMatchPreferences } from "@/lib/matches/preferences";
 import {
   acquireInFlightLock,
   type CheckRateLimitResult,
@@ -257,16 +259,24 @@ export async function POST(req: Request, context: RouteContext) {
         });
       }
 
-      const cvCity = cv.parsedProfile.preferred_city ?? cv.parsedProfile.identity?.location ?? null;
-      const vectorSimilarity = activeExisting
-        ? null
-        : await timing.measure("db.match.similarity", () =>
-            getJobVectorSimilarityForCv({
-              userId,
-              cvProfileId: cv.id,
-              jobId,
-            }),
-          );
+      const [userPrefs, vectorSimilarity] = await Promise.all([
+        activeExisting
+          ? Promise.resolve(null)
+          : timing.measure("db.profile.prefs", () =>
+              getUserJobPreferences(userId).catch(() => null),
+            ),
+        activeExisting
+          ? Promise.resolve(null)
+          : timing.measure("db.match.similarity", () =>
+              getJobVectorSimilarityForCv({
+                userId,
+                cvProfileId: cv.id,
+                jobId,
+              }),
+            ),
+      ]);
+
+      const matchPrefs = resolveMatchPreferences(cv.parsedProfile, userPrefs);
 
       const scores = activeExisting
         ? {
@@ -282,12 +292,13 @@ export async function POST(req: Request, context: RouteContext) {
             cvSkills: cv.parsedProfile.skills,
             jobRequiredSkills: job.requiredSkills,
             jobPreferredSkills: job.preferredSkills,
-            cvCluster: cv.parsedProfile.inferred_clusters?.[0] ?? null,
-            cvClusters: cv.parsedProfile.inferred_clusters,
+            cvCluster: matchPrefs.clusters[0] ?? null,
+            cvClusters: matchPrefs.clusters,
             jobCluster: job.categoryCluster,
-            cvCity,
+            cvCity: matchPrefs.city,
             jobCity: job.city,
             jobWorkMode: job.workMode,
+            cvPreferredWorkMode: matchPrefs.preferredWorkMode,
             cvYearsOfExperience: cv.parsedProfile.years_of_experience,
             jobExperienceLevel: job.experienceLevel,
           });

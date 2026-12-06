@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse, type ProxyConfig } from "next/server";
 import { safeRedirectPath } from "@/lib/security/url";
 
-const PROTECTED_PAGE_PREFIXES = ["/cv", "/tracker", "/ai-search", "/admin"] as const;
+const PROTECTED_PAGE_PREFIXES = ["/cv", "/tracker", "/ai-search", "/profile", "/admin"] as const;
 
 const PUBLIC_STATELESS_API_PATHS: Readonly<Record<string, true>> = {
   "/api/status": true,

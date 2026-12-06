@@ -88,6 +88,13 @@ describe("proxy fail-closed protection when Supabase env is missing", () => {
       "https://app.lamarin.id/login?next=%2Fcv%3Ftab%3Dreview",
     );
 
+    const profileReq = new NextRequest("http://127.0.0.1:3000/profile?tab=preferensi");
+    const profileRes = await proxy(profileReq);
+    expect(profileRes.status).toBe(307);
+    expect(profileRes.headers.get("location")).toBe(
+      "https://app.lamarin.id/login?next=%2Fprofile%3Ftab%3Dpreferensi",
+    );
+
     const publicReq = new NextRequest("http://127.0.0.1:3000/");
     const publicRes = await proxy(publicReq);
     expect(publicRes.status).toBe(200);

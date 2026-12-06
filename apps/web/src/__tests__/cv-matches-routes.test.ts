@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   listSavedMatchesForCv: vi.fn(),
   getJobMatchReviewForUser: vi.fn(),
   getJobVectorSimilarityForCv: vi.fn(),
+  getUserJobPreferences: vi.fn(),
   saveDeepMatchAdvice: vi.fn(),
   getJobDetailById: vi.fn(),
   getAiUsageQuotaStatus: vi.fn(),
@@ -99,6 +100,7 @@ vi.mock("@lamarin/db", () => ({
   listSavedMatchesForCv: mocks.listSavedMatchesForCv,
   getJobMatchReviewForUser: mocks.getJobMatchReviewForUser,
   getJobVectorSimilarityForCv: mocks.getJobVectorSimilarityForCv,
+  getUserJobPreferences: mocks.getUserJobPreferences,
   saveDeepMatchAdvice: mocks.saveDeepMatchAdvice,
   getJobDetailById: mocks.getJobDetailById,
   getAiUsageQuotaStatus: mocks.getAiUsageQuotaStatus,
@@ -340,6 +342,7 @@ describe("M4 CV & Job Matches API routes", () => {
       resetAt: new Date(Date.now() + 86_400_000).toISOString(),
     }));
     mocks.getJobVectorSimilarityForCv.mockResolvedValue(0.76);
+    mocks.getUserJobPreferences.mockResolvedValue(null);
     mocks.listUserCvStoragePaths.mockResolvedValue([]);
     mocks.acquireInFlightLock.mockResolvedValue("lock-token-1");
     mocks.releaseInFlightLock.mockResolvedValue(undefined);
@@ -1732,5 +1735,67 @@ describe("M4 CV & Job Matches API routes", () => {
       }),
     );
     expect(lockedRes.status).toBe(409);
+  });
+
+  it("GET /api/matches?refresh=1 applies saved user job preferences (city, workMode, clusters) over CV defaults", async () => {
+    mocks.getActiveCvProfileForUser.mockResolvedValue(makeUnlockedCvDto());
+    mocks.getUserJobPreferences.mockResolvedValue({
+      preferredCity: "Bandung",
+      preferredWorkMode: "remote",
+      preferredClusters: ["uiux-design"],
+    });
+    mocks.findTopVectorJobCandidatesForCv.mockResolvedValue({
+      locked: false,
+      cvFound: true,
+      usedVectorSearch: true,
+      candidates: [
+        {
+          id: JOB_ID_1,
+          sourcePortal: "glints",
+          sourceUrl: "https://glints.com/id/jobs/uiux-bandung",
+          title: "Product Designer",
+          companyName: "Studio Desain",
+          companyLogoUrl: null,
+          locationRaw: "Bandung",
+          city: "Bandung",
+          workMode: "remote",
+          employmentType: "full_time",
+          categoryCluster: "uiux-design",
+          experienceLevel: "junior",
+          salaryMin: 7_000_000,
+          salaryMax: 10_000_000,
+          salaryCurrency: "IDR",
+          summaryShort: "Mendesain antarmuka produk web.",
+          requiredSkills: ["React", "TypeScript"],
+          preferredSkills: [],
+          isFeatured: false,
+          status: "active",
+          postedAt: new Date("2026-12-01T00:00:00.000Z"),
+          lastSeenAt: new Date("2026-12-01T00:00:00.000Z"),
+          vectorDistance: 0.25,
+        },
+      ],
+    });
+    mocks.batchUpsertJobMatchReviews.mockResolvedValue([
+      {
+        id: "review-pref-1",
+        jobId: JOB_ID_1,
+      },
+    ]);
+    mocks.listSavedMatchesForCv.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    const res = await getMatches(new Request("http://localhost:3000/api/matches?refresh=1"));
+
+    expect(res.status).toBe(200);
+    expect(mocks.getUserJobPreferences).toHaveBeenCalledWith(USER_ID);
+    expect(mocks.computeJobMatchScore).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cvCity: "Bandung",
+        cvPreferredWorkMode: "remote",
+        cvCluster: "uiux-design",
+        cvClusters: ["uiux-design"],
+      }),
+    );
+    expect(mocks.batchUpsertJobMatchReviews).toHaveBeenCalledTimes(1);
   });
 });

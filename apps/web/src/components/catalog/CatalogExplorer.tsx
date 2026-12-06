@@ -6,11 +6,13 @@ import type {
   CategoryCluster,
   EmploymentType,
   ExperienceLevel,
+  UserJobPreferencesRecord,
   WorkMode,
 } from "@lamarin/db";
 import {
   AlertTriangle,
   CalendarClock,
+  Check,
   Loader2,
   MapPin,
   RotateCcw,
@@ -145,6 +147,7 @@ export interface CatalogExplorerProps {
   isAuthenticated: boolean;
   isVerifiedUser?: boolean;
   initialPersonalized?: boolean;
+  userJobPreferences?: UserJobPreferencesRecord | null;
   initialSavedJobMap?: Record<string, SavedBookmarkRef>;
   initialLoadError?: string | null;
   initialNowMs: number;
@@ -159,6 +162,7 @@ export function CatalogExplorer({
   isAuthenticated,
   isVerifiedUser = false,
   initialPersonalized = false,
+  userJobPreferences = null,
   initialSavedJobMap = {},
   initialLoadError = null,
   initialNowMs,
@@ -1089,6 +1093,89 @@ export function CatalogExplorer({
           </div>
         </div>
       </div>
+
+      {/* Saved job preferences quick-apply bar */}
+      {isVerifiedUser &&
+      userJobPreferences &&
+      (userJobPreferences.preferredCity ||
+        userJobPreferences.preferredWorkMode ||
+        userJobPreferences.preferredClusters.length > 0)
+        ? (() => {
+            const targetCluster = userJobPreferences.preferredClusters[0] ?? "all";
+            const targetCity = userJobPreferences.preferredCity?.trim() ?? "";
+            const targetWorkModes = userJobPreferences.preferredWorkMode
+              ? [userJobPreferences.preferredWorkMode]
+              : [];
+
+            const isPreferenceActive =
+              query.cluster === targetCluster &&
+              query.city.trim().toLowerCase() === targetCity.toLowerCase() &&
+              query.workModes.length === targetWorkModes.length &&
+              targetWorkModes.every((mode) => query.workModes.includes(mode));
+
+            const summaryParts: string[] = [];
+            if (targetCluster !== "all") {
+              summaryParts.push(CLUSTER_META[targetCluster].label);
+            }
+            if (userJobPreferences.preferredWorkMode) {
+              summaryParts.push(WORK_MODE_LABELS[userJobPreferences.preferredWorkMode]);
+            }
+            if (targetCity) {
+              summaryParts.push(targetCity);
+            }
+
+            return (
+              <div className="flex flex-col justify-between gap-2.5 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 text-xs shadow-card sm:flex-row sm:items-center">
+                <div className="flex min-w-0 items-center gap-2 text-[#334155]">
+                  <MapPin className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                  <p className="min-w-0 truncate">
+                    <span className="font-semibold text-[#111827]">Preferensi kamu:</span>{" "}
+                    <span className="text-[#5B6779]">{summaryParts.join(" · ")}</span>
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isRefreshing || isPreferenceActive}
+                    onClick={() => {
+                      const nextQuery: CatalogFilterQuery = {
+                        ...DEFAULT_CATALOG_FILTER_QUERY,
+                        sort: query.sort,
+                        cluster: targetCluster,
+                        city: targetCity,
+                        workModes: targetWorkModes,
+                      };
+                      void runCatalogFetch(nextQuery);
+                    }}
+                    className={cn(
+                      "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[34px]",
+                      isPreferenceActive
+                        ? "border-[#86EFAC] bg-[#DCFCE7] text-[#15803D] cursor-default"
+                        : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]",
+                    )}
+                  >
+                    {isPreferenceActive ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Preferensi Aktif</span>
+                      </>
+                    ) : (
+                      <span>Terapkan Preferensi</span>
+                    )}
+                  </button>
+
+                  <Link
+                    href="/profile?tab=preferensi"
+                    className="inline-flex min-h-[44px] items-center px-2 text-xs font-semibold text-[#5B6779] hover:text-[#111827] hover:underline lg:min-h-[34px]"
+                  >
+                    Atur
+                  </Link>
+                </div>
+              </div>
+            );
+          })()
+        : null}
 
       {/* Helpful prompt for verified users without CV yet */}
       {isVerifiedUser && !personalized ? (

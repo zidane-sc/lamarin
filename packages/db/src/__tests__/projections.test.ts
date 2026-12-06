@@ -5,9 +5,11 @@ import {
   JOB_CARD_COLUMNS,
   JOB_DETAIL_COLUMNS,
   PROFILE_AUTH_COLUMNS,
+  PROFILE_SETTINGS_COLUMNS,
   PUBLIC_SCRAPE_RUN_COLUMNS,
   SCRAPE_RUN_SUMMARY_COLUMNS,
   TRACKER_BOARD_COLUMNS,
+  USER_JOB_PREFERENCES_COLUMNS,
 } from "../projections/index";
 
 function getColumnNames(projection: Record<string, { name: string }>): string[] {
@@ -25,6 +27,8 @@ describe("explicit database projections", () => {
       SCRAPE_RUN_SUMMARY_COLUMNS,
       PUBLIC_SCRAPE_RUN_COLUMNS,
       PROFILE_AUTH_COLUMNS,
+      PROFILE_SETTINGS_COLUMNS,
+      USER_JOB_PREFERENCES_COLUMNS,
     ];
 
     for (const projection of allProjections) {
@@ -92,6 +96,27 @@ describe("explicit database projections", () => {
       "avatarUrl",
       "emailVerifiedAt",
       "role",
+    ]);
+  });
+
+  it("includes safe account and job preference columns in PROFILE_SETTINGS_COLUMNS and USER_JOB_PREFERENCES_COLUMNS", () => {
+    expect(Object.keys(PROFILE_SETTINGS_COLUMNS)).toEqual([
+      "id",
+      "email",
+      "fullName",
+      "avatarUrl",
+      "emailVerifiedAt",
+      "role",
+      "preferredCity",
+      "preferredWorkMode",
+      "preferredClusters",
+      "createdAt",
+      "updatedAt",
+    ]);
+    expect(Object.keys(USER_JOB_PREFERENCES_COLUMNS)).toEqual([
+      "preferredCity",
+      "preferredWorkMode",
+      "preferredClusters",
     ]);
   });
 });

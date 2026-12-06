@@ -35,10 +35,12 @@ export async function getAuthSessionContext(): Promise<AuthSessionContext | null
 
     const user = data.user;
     let role: ProfileRole = "user";
+    let profileFullName: string | null | undefined;
     try {
       const profile = await getUserProfileRole(user.id);
       if (profile) {
         role = profile.role;
+        profileFullName = profile.fullName;
       }
     } catch {
       // Allow public SSR pages to render with default "user" role if local DB is unavailable.
@@ -49,7 +51,8 @@ export async function getAuthSessionContext(): Promise<AuthSessionContext | null
       user.user_metadata && typeof user.user_metadata === "object"
         ? (user.user_metadata as Record<string, unknown>)
         : null;
-    const rawFullName = metadata?.full_name ?? metadata?.name;
+    const rawFullName =
+      profileFullName !== undefined ? profileFullName : (metadata?.full_name ?? metadata?.name);
     const rawAvatarUrl = metadata?.avatar_url ?? metadata?.picture;
 
     return {
