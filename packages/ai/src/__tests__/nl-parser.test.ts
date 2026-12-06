@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  computeQueryEmbeddingCacheHash,
   DEFAULT_EMBEDDING_MODEL,
   defaultQueryEmbeddingCache,
   embedSearchQueryWithCache,
   normalizeQueryCacheKey,
   parseNaturalLanguageQuery,
   QueryEmbeddingCache,
+  type SharedQueryEmbeddingCache,
 } from "../index";
 
 describe("parseNaturalLanguageQuery", () => {
@@ -711,6 +713,94 @@ describe("embedSearchQueryWithCache", () => {
     const after = await embedSearchQueryWithCache({ query: "fail query", cache, embedFn: retry });
     expect(retry).toHaveBeenCalledTimes(1);
     expect(after.embedding).toEqual([0.2, 0.3]);
+  });
+
+  it("reads/populates L2 sharedCache via SHA-256 hash, promotes to L1, and tolerates L2 failures", async () => {
+    const hashA = computeQueryEmbeddingCacheHash("Backend Golang!!", "gemini-embedding-001:768:v1");
+    const hashB = computeQueryEmbeddingCacheHash(
+      "  backend   golang ",
+      "gemini-embedding-001:768:v1",
+    );
+    expect(hashA).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashA).toBe(hashB);
+    expect(hashA).not.toContain("backend");
+
+    const l2Store = new Map<string, number[]>();
+    const sharedCache: SharedQueryEmbeddingCache = {
+      get: vi.fn(async (key, model) => l2Store.get(`${model}:${key}`) ?? null),
+      set: vi.fn(async (key, vec, model) => {
+        l2Store.set(`${model}:${key}`, vec);
+      }),
+    };
+
+    const instance1Cache = new QueryEmbeddingCache({ ttlMs: 60_000, maxEntries: 10 });
+    const embedInstance1 = vi.fn(async () => [0.6, 0.8]);
+    const missRes = await embedSearchQueryWithCache({
+      query: "Backend Golang!",
+      cache: instance1Cache,
+      sharedCache,
+      embedFn: embedInstance1,
+    });
+    expect(missRes).toEqual({
+      embedding: [0.6, 0.8],
+      cacheHit: false,
+      usedVectorSearch: true,
+      degradedReason: null,
+    });
+    expect(embedInstance1).toHaveBeenCalledTimes(1);
+    expect(sharedCache.get).toHaveBeenCalledTimes(1);
+    expect(sharedCache.set).toHaveBeenCalledWith(hashA, [0.6, 0.8], "gemini-embedding-001:768:v1");
+
+    // Cold instance 2 hits L2 without calling Gemini, then warms its own L1 cache
+    const instance2Cache = new QueryEmbeddingCache({ ttlMs: 60_000, maxEntries: 10 });
+    const embedInstance2 = vi.fn(async () => [0.1, 0.2]);
+    const l2HitRes = await embedSearchQueryWithCache({
+      query: "  backend   golang ",
+      cache: instance2Cache,
+      sharedCache,
+      embedFn: embedInstance2,
+    });
+    expect(l2HitRes).toEqual({
+      embedding: [0.6, 0.8],
+      cacheHit: true,
+      usedVectorSearch: true,
+      degradedReason: null,
+    });
+    expect(embedInstance2).not.toHaveBeenCalled();
+    expect(sharedCache.get).toHaveBeenCalledTimes(2);
+
+    const l1HitRes = await embedSearchQueryWithCache({
+      query: "backend golang",
+      cache: instance2Cache,
+      sharedCache,
+      embedFn: embedInstance2,
+    });
+    expect(l1HitRes.cacheHit).toBe(true);
+    expect(sharedCache.get).toHaveBeenCalledTimes(2);
+
+    // L2 errors never break search
+    const brokenSharedCache: SharedQueryEmbeddingCache = {
+      get: vi.fn(async () => {
+        throw new Error("db unavailable");
+      }),
+      set: vi.fn(async () => {
+        throw new Error("db write timeout");
+      }),
+    };
+    const instance3Cache = new QueryEmbeddingCache({ ttlMs: 60_000, maxEntries: 10 });
+    const fallbackEmbed = vi.fn(async () => [0.3, 0.4]);
+    const resilientRes = await embedSearchQueryWithCache({
+      query: "frontend react",
+      cache: instance3Cache,
+      sharedCache: brokenSharedCache,
+      embedFn: fallbackEmbed,
+    });
+    expect(resilientRes).toEqual({
+      embedding: [0.3, 0.4],
+      cacheHit: false,
+      usedVectorSearch: true,
+      degradedReason: null,
+    });
   });
 
   it("handles empty queries, rate-limit/timeout errors, and missing GEMINI_API_KEY cleanly without leaking secrets", async () => {

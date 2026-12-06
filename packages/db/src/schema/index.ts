@@ -42,6 +42,7 @@ export type CoverLetterLanguage = "id" | "en";
 export type ApplicationStatus = "saved" | "applied" | "interview" | "offer" | "rejected";
 export type AiActionType = "cv_review" | "nl_search" | "deep_match";
 export type AiUsageStatus = "success" | "fallback" | "rate_limited" | "error";
+export type GeminiKeyEventType = "ok" | "429_daily" | "429_rate" | "auth_error" | "error";
 
 export type JobRequirementsJson = Record<string, unknown>;
 
@@ -438,6 +439,7 @@ export const aiUsageLogs = pgTable(
       sql`${table.status} IN ('success', 'fallback', 'rate_limited', 'error')`,
     ),
     index("idx_ai_usage_quota_lookup").on(table.userId, table.actionType, table.createdAt.desc()),
+    index("idx_ai_usage_logs_created_at").on(table.createdAt.desc()),
   ],
 );
 
@@ -476,6 +478,46 @@ export const rateLimitBuckets = pgTable(
   (table) => [index("idx_rate_limit_buckets_expires_at").on(table.expiresAt)],
 );
 
+export const queryEmbeddingCache = pgTable(
+  "query_embedding_cache",
+  {
+    cacheKey: text("cache_key").primaryKey(),
+    embedding: vector("embedding", { dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+    embeddingModel: text("embedding_model").notNull().default(DEFAULT_EMBEDDING_MODEL),
+    hitCount: integer("hit_count").notNull().default(0),
+    lastHitAt: timestamp("last_hit_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    check("chk_query_embedding_cache_hit_count", sql`${table.hitCount} >= 0`),
+    index("idx_query_embedding_cache_expires_at").on(table.expiresAt),
+    index("idx_query_embedding_cache_lru").on(table.lastHitAt, table.createdAt),
+  ],
+);
+
+export const geminiKeyEvents = pgTable(
+  "gemini_key_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    keySha8: text("key_sha8").notNull(),
+    eventType: text("event_type").$type<GeminiKeyEventType>().notNull(),
+    model: text("model").notNull(),
+    operation: text("operation").notNull().default("unknown"),
+    httpStatus: smallint("http_status"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("chk_gemini_key_events_key_sha8", sql`${table.keySha8} ~ '^[0-9a-f]{8}$'`),
+    check(
+      "chk_gemini_key_events_event_type",
+      sql`${table.eventType} IN ('ok', '429_daily', '429_rate', 'auth_error', 'error')`,
+    ),
+    index("idx_gemini_key_events_created_at").on(table.createdAt.desc()),
+    index("idx_gemini_key_events_key_created").on(table.keySha8, table.createdAt.desc()),
+  ],
+);
+
 export const schema = {
   profiles,
   jobs,
@@ -487,6 +529,8 @@ export const schema = {
   aiUsageLogs,
   exhibitionFeedback,
   rateLimitBuckets,
+  queryEmbeddingCache,
+  geminiKeyEvents,
 };
 
 export type Profile = typeof profiles.$inferSelect;
@@ -509,3 +553,7 @@ export type ExhibitionFeedback = typeof exhibitionFeedback.$inferSelect;
 export type NewExhibitionFeedback = typeof exhibitionFeedback.$inferInsert;
 export type RateLimitBucket = typeof rateLimitBuckets.$inferSelect;
 export type NewRateLimitBucket = typeof rateLimitBuckets.$inferInsert;
+export type QueryEmbeddingCacheRow = typeof queryEmbeddingCache.$inferSelect;
+export type NewQueryEmbeddingCacheRow = typeof queryEmbeddingCache.$inferInsert;
+export type GeminiKeyEvent = typeof geminiKeyEvents.$inferSelect;
+export type NewGeminiKeyEvent = typeof geminiKeyEvents.$inferInsert;

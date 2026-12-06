@@ -131,6 +131,35 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("WHEN insufficient_privilege THEN");
   });
 
+  it("0003_query_cache_and_key_monitoring.sql locks query_embedding_cache & gemini_key_events with RLS and key_sha8 constraint", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(
+      currentDir,
+      "../../drizzle/0003_query_cache_and_key_monitoring.sql",
+    );
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS public.query_embedding_cache");
+    expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS public.gemini_key_events");
+    expect(sqlText).toContain("key_sha8 ~ '^[0-9a-f]{8}$'");
+    expect(sqlText).toContain(
+      "ALTER TABLE public.query_embedding_cache ENABLE ROW LEVEL SECURITY;",
+    );
+    expect(sqlText).toContain("ALTER TABLE public.gemini_key_events ENABLE ROW LEVEL SECURITY;");
+    expect(sqlText).toContain(
+      "REVOKE ALL ON public.query_embedding_cache, public.gemini_key_events FROM PUBLIC;",
+    );
+    expect(sqlText).toContain(
+      "REVOKE ALL ON public.query_embedding_cache, public.gemini_key_events FROM anon;",
+    );
+    expect(sqlText).toContain(
+      "REVOKE ALL ON public.query_embedding_cache, public.gemini_key_events FROM authenticated;",
+    );
+    expect(sqlText).toContain(
+      "GRANT ALL ON public.query_embedding_cache, public.gemini_key_events TO service_role;",
+    );
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -138,6 +167,7 @@ describe("security hardening migration & migration runner", () => {
       "0000_initial_tables.sql",
       "0001_extensions_indexes_rls.sql",
       "0002_security_hardening_rls.sql",
+      "0003_query_cache_and_key_monitoring.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

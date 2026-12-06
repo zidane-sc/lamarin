@@ -787,15 +787,20 @@ export async function extractPdfTextViaGeminiOcr(
     return "";
   }
 
+  const ocrModel = getGeminiFlashModel();
   const response = await executeWithGeminiClient(
     {
       client,
       maxRetries: 1,
       maxKeyFailovers: 2,
+      telemetryContext: {
+        model: ocrModel,
+        operation: "ocr",
+      },
     },
     (resolvedClient) =>
       resolvedClient.models.generateContent({
-        model: getGeminiFlashModel(),
+        model: ocrModel,
         contents: [
           {
             role: "user",

@@ -3,6 +3,8 @@ import { buildJobEmbeddingText, DEFAULT_EMBEDDING_MODEL, embedTexts } from "@lam
 import {
   type CategoryCluster,
   cleanupExpiredRateLimits,
+  cleanupOldGeminiKeyEvents,
+  cleanupQueryEmbeddingCache,
   closeDbClients,
   type EmploymentType,
   type ExperienceLevel,
@@ -107,6 +109,11 @@ export interface PipelineStore {
   countActiveJobs(portal: PortalKey): Promise<number>;
   archiveStaleJobs(portal: PortalKey, olderThanDays: number): Promise<number>;
   cleanupExpiredRateLimits(): Promise<number>;
+  cleanupAiCacheAndTelemetry?: () => Promise<{
+    expiredCacheDeleted: number;
+    lruCacheEvicted: number;
+    keyEventsDeleted: number;
+  }>;
   listReferencedCvPaths(): Promise<string[]>;
   queryJobsToReembed(options: {
     limit: number;
@@ -563,6 +570,18 @@ export function createPgPipelineStore(): PipelineStore {
 
     async cleanupExpiredRateLimits() {
       return cleanupExpiredRateLimits();
+    },
+
+    async cleanupAiCacheAndTelemetry() {
+      const [cacheCleanup, keyEventsDeleted] = await Promise.all([
+        cleanupQueryEmbeddingCache(),
+        cleanupOldGeminiKeyEvents(),
+      ]);
+      return {
+        expiredCacheDeleted: cacheCleanup.expiredDeleted,
+        lruCacheEvicted: cacheCleanup.lruEvicted,
+        keyEventsDeleted,
+      };
     },
 
     async listReferencedCvPaths() {
@@ -1497,6 +1516,17 @@ export async function runScraperPipeline(
         logger.warn("Expired rate limit cleanup failed", {
           error: redactScraperErrorMessage(err),
         });
+      }
+
+      if (store.cleanupAiCacheAndTelemetry) {
+        try {
+          const aiCleanup = await store.cleanupAiCacheAndTelemetry();
+          logger.info("AI query cache & key telemetry cleaned", aiCleanup);
+        } catch (err) {
+          logger.warn("AI query cache & key telemetry cleanup failed", {
+            error: redactScraperErrorMessage(err),
+          });
+        }
       }
 
       orphanCvsDeleted = await cleanupOrphanCvFiles({

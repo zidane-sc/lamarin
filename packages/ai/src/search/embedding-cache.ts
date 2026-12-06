@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DEFAULT_EMBEDDING_MODEL } from "@lamarin/db";
 import { embedSingleText } from "../provider/gemini";
 
@@ -17,6 +18,11 @@ export interface QueryEmbeddingCacheOptions {
   nowFn?: () => number;
 }
 
+export interface SharedQueryEmbeddingCache {
+  get(cacheKey: string, embeddingModel: string): Promise<number[] | null>;
+  set(cacheKey: string, vector: number[], embeddingModel: string): Promise<void>;
+}
+
 export interface EmbedSearchQueryResult {
   embedding: number[] | null;
   cacheHit: boolean;
@@ -28,6 +34,7 @@ export interface EmbedSearchQueryInput {
   query: string;
   embeddingModel?: string;
   cache?: QueryEmbeddingCache;
+  sharedCache?: SharedQueryEmbeddingCache;
   embedFn?: (text: string) => Promise<number[]>;
 }
 
@@ -248,6 +255,21 @@ function isValidFiniteVector(values: unknown): values is number[] {
   return true;
 }
 
+/**
+ * Computes a deterministic SHA-256 cache key for cross-instance shared L2 storage.
+ * Raw search query text is never persisted to shared storage.
+ */
+export function computeQueryEmbeddingCacheHash(
+  query: string,
+  embeddingModel: string = DEFAULT_EMBEDDING_MODEL,
+): string {
+  const normalizedKey = normalizeQueryCacheKey(query, embeddingModel);
+  if (!normalizedKey) {
+    return "";
+  }
+  return createHash("sha256").update(normalizedKey).digest("hex");
+}
+
 export async function embedSearchQueryWithCache(
   input: EmbedSearchQueryInput,
 ): Promise<EmbedSearchQueryResult> {
@@ -274,7 +296,7 @@ export async function embedSearchQueryWithCache(
     };
   }
 
-  // Single-flight: identical concurrent queries share one Gemini call instead of
+  // Single-flight: identical concurrent queries share one L2/Gemini call instead of
   // each burning embedding quota. Joiners did not call the API, so they report
   // cacheHit (and are therefore not charged against the user's AI quota).
   let inFlightForCache = inFlightQueryEmbeddings.get(activeCache);
@@ -291,8 +313,27 @@ export async function embedSearchQueryWithCache(
   }
 
   const trimmedQuery = input.query.trim();
+  const sharedCache = input.sharedCache;
+  const cacheHash = sharedCache ? computeQueryEmbeddingCacheHash(input.query, embeddingModel) : "";
 
   const compute = async (): Promise<EmbedSearchQueryResult> => {
+    if (sharedCache && cacheHash) {
+      try {
+        const l2Vector = await sharedCache.get(cacheHash, embeddingModel);
+        if (isValidFiniteVector(l2Vector)) {
+          activeCache.set(input.query, l2Vector, embeddingModel);
+          return {
+            embedding: [...l2Vector],
+            cacheHit: true,
+            usedVectorSearch: true,
+            degradedReason: null,
+          };
+        }
+      } catch {
+        // Best-effort L2 lookup: treat cache outage as miss and fall through to Gemini.
+      }
+    }
+
     try {
       const vector = input.embedFn
         ? await input.embedFn(trimmedQuery)
@@ -312,6 +353,14 @@ export async function embedSearchQueryWithCache(
       }
 
       activeCache.set(input.query, vector, embeddingModel);
+
+      if (sharedCache && cacheHash) {
+        try {
+          await sharedCache.set(cacheHash, [...vector], embeddingModel);
+        } catch {
+          // Best-effort L2 populate: search still succeeds if shared cache write fails.
+        }
+      }
 
       return {
         embedding: [...vector],

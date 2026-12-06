@@ -89,16 +89,22 @@ export {
   type GeminiEmbedContentParams,
   type GeminiEmbedContentResponse,
   type GeminiExecutionOptions,
+  type GeminiExecutionTelemetryContext,
   type GeminiGenerateContentConfig,
   type GeminiGenerateContentParams,
   type GeminiGenerateContentResponse,
+  type GeminiKeyEventPayload,
+  type GeminiKeyEventReporter,
   type GenerateStructuredJsonOptions,
   generateStructuredJson,
   getGeminiFlashModel,
+  getGeminiKeyPoolFingerprints,
   isAuthKeyError,
   isTimeoutOrAbortError,
   resetGeminiKeyCooldownsForTests,
+  resetGeminiKeyEventReporterForTests,
   resolveGeminiApiKeys,
+  setGeminiKeyEventReporter,
 } from "./provider/gemini";
 export {
   createTokenPacer,
@@ -110,6 +116,7 @@ export {
   withRetry,
 } from "./provider/retry";
 export {
+  computeQueryEmbeddingCacheHash,
   defaultQueryEmbeddingCache,
   type EmbedSearchQueryInput,
   type EmbedSearchQueryResult,
@@ -117,6 +124,7 @@ export {
   normalizeQueryCacheKey,
   QueryEmbeddingCache,
   type QueryEmbeddingCacheOptions,
+  type SharedQueryEmbeddingCache,
 } from "./search/embedding-cache";
 export {
   type DetectedFilterChip,

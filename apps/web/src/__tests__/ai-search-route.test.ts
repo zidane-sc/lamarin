@@ -605,6 +605,14 @@ describe("GET & POST /api/search/ai", () => {
           queryEmbedding: null,
         }),
       );
+      expect(embedSearchQueryWithCacheMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sharedCache: expect.objectContaining({
+            get: expect.any(Function),
+            set: expect.any(Function),
+          }),
+        }),
+      );
       expect(recordAiUsageLogMock).toHaveBeenCalledWith(
         expect.objectContaining({
           status: "fallback",
@@ -613,6 +621,7 @@ describe("GET & POST /api/search/ai", () => {
             cacheHit: false,
             relaxed: true,
             resultCount: 1,
+            degradedReason: "gemini_timeout",
           },
         }),
       );

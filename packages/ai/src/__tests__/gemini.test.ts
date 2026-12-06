@@ -12,13 +12,17 @@ import {
   type GeminiClientLike,
   type GeminiEmbedContentParams,
   type GeminiGenerateContentParams,
+  type GeminiKeyEventPayload,
   generateStructuredJson,
   getGeminiFlashModel,
+  getGeminiKeyPoolFingerprints,
   isAuthKeyError,
   isTimeoutOrAbortError,
   resetGeminiKeyCooldownsForTests,
+  resetGeminiKeyEventReporterForTests,
   resolveGeminiApiKeys,
   sanitizeErrorMessage,
+  setGeminiKeyEventReporter,
 } from "../provider/gemini";
 import { createTokenPacer, isRetryableGeminiError, withRetry } from "../provider/retry";
 
@@ -34,6 +38,7 @@ describe("Gemini provider & retry resilience", () => {
   afterEach(() => {
     vi.useRealTimers();
     resetGeminiKeyCooldownsForTests();
+    resetGeminiKeyEventReporterForTests();
     if (originalApiKey === undefined) {
       delete process.env.GEMINI_API_KEY;
     } else {
@@ -802,5 +807,79 @@ describe("Gemini provider & retry resilience", () => {
     expect(sanitizeErrorMessage(new Error(`Request failed with ${fakeAqKey}`))).not.toContain(
       fakeAqKey,
     );
+  });
+
+  it("emits sha8-only key telemetry events on failover/success and returns safe pool fingerprints", async () => {
+    resetGeminiKeyCooldownsForTests();
+    const events: GeminiKeyEventPayload[] = [];
+    setGeminiKeyEventReporter(async (ev) => {
+      events.push(ev);
+    });
+
+    const key1 = "secret-key-alpha-1";
+    const key2 = "secret-key-beta-2";
+    process.env.GEMINI_API_KEY = `${key1},${key2}`;
+    const fingerprints = getGeminiKeyPoolFingerprints();
+    expect(fingerprints).toHaveLength(2);
+    for (const fp of fingerprints) {
+      expect(fp).toMatch(/^[0-9a-f]{8}$/);
+      expect(fp).not.toContain("secret");
+    }
+
+    let attempt = 0;
+    await embedTexts(["software engineer"], {
+      taskType: "RETRIEVAL_QUERY",
+      maxKeyFailovers: 2,
+      maxRetries: 0,
+      createClient: () => ({
+        models: {
+          embedContent: vi.fn(async () => {
+            attempt += 1;
+            if (attempt === 1) {
+              throw Object.assign(
+                new Error("429 RESOURCE_EXHAUSTED: free_tier_requests per day exceeded"),
+                { status: 429 },
+              );
+            }
+            return { embeddings: [{ values: makeUnnormalizedVector(5) }] };
+          }),
+          generateContent: vi.fn(),
+        },
+      }),
+    });
+
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      keySha8: fingerprints[0],
+      eventType: "429_daily",
+      model: GEMINI_EMBEDDING_MODEL,
+      operation: "embed",
+      httpStatus: 429,
+    });
+    expect(events[1]).toMatchObject({
+      keySha8: fingerprints[1],
+      eventType: "ok",
+      model: GEMINI_EMBEDDING_MODEL,
+      operation: "embed",
+      httpStatus: 200,
+    });
+
+    // Broken reporter must never break Gemini execution
+    setGeminiKeyEventReporter(async () => {
+      throw new Error("telemetry insert failed");
+    });
+    const vecs = await embedTexts(["data analyst"], {
+      taskType: "RETRIEVAL_QUERY",
+      apiKey: "resilient-key",
+      createClient: () => ({
+        models: {
+          embedContent: vi.fn(async () => ({
+            embeddings: [{ values: makeUnnormalizedVector(2) }],
+          })),
+          generateContent: vi.fn(),
+        },
+      }),
+    });
+    expect(vecs).toHaveLength(1);
   });
 });

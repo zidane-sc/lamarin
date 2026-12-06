@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { type ContentListUnion, type ContentUnion, GoogleGenAI } from "@google/genai";
-import { EMBEDDING_DIMENSIONS } from "@lamarin/db";
+import { EMBEDDING_DIMENSIONS, type GeminiKeyEventType, recordGeminiKeyEvent } from "@lamarin/db";
 import type { z } from "zod";
 import { InvalidEmbeddingVectorError, normalizeEmbeddingVector } from "../embedding/normalize";
 import {
@@ -61,6 +61,53 @@ function filterActiveGeminiKeys(keys: readonly string[], now = Date.now()): stri
 export function resetGeminiKeyCooldownsForTests(): void {
   invalidKeyCooldownUntil.clear();
   keyPoolCursor = 0;
+}
+
+export interface GeminiKeyEventPayload {
+  keySha8: string;
+  eventType: GeminiKeyEventType;
+  model: string;
+  operation: string;
+  httpStatus: number | null;
+}
+
+export type GeminiKeyEventReporter = (event: GeminiKeyEventPayload) => void | Promise<void>;
+
+const KEY_TELEMETRY_TIMEOUT_MS = 1_500;
+let customKeyEventReporter: GeminiKeyEventReporter | null | undefined;
+
+export function setGeminiKeyEventReporter(reporter: GeminiKeyEventReporter | null): void {
+  customKeyEventReporter = reporter;
+}
+
+export function resetGeminiKeyEventReporterForTests(): void {
+  customKeyEventReporter = undefined;
+}
+
+function resolveActiveKeyEventReporter(): GeminiKeyEventReporter | null {
+  if (customKeyEventReporter !== undefined) {
+    return customKeyEventReporter;
+  }
+  if (process.env.VITEST || process.env.NODE_ENV === "test") {
+    return null;
+  }
+  const hasDb =
+    (typeof process.env.DATABASE_URL === "string" && process.env.DATABASE_URL.trim().length > 0) ||
+    (typeof process.env.DIRECT_URL === "string" && process.env.DIRECT_URL.trim().length > 0);
+  if (!hasDb) {
+    return null;
+  }
+  return (event) => recordGeminiKeyEvent(event);
+}
+
+export function getGeminiKeyPoolFingerprints(apiKey?: string): string[] {
+  try {
+    return resolveGeminiApiKeys(apiKey).map((key) =>
+      createHash("sha256").update(key).digest("hex").slice(0, 8),
+    );
+  } catch {
+    return [];
+  }
 }
 
 export function getGeminiFlashModel(): string {
@@ -179,12 +226,18 @@ export interface GenerateStructuredJsonOptions<T> {
   maxKeyFailovers?: number;
 }
 
+export interface GeminiExecutionTelemetryContext {
+  model?: string;
+  operation?: string;
+}
+
 export interface GeminiExecutionOptions {
   client?: GeminiClientLike;
   apiKey?: string;
   createClient?: (apiKey: string) => GeminiClientLike;
   maxRetries?: number;
   maxKeyFailovers?: number;
+  telemetryContext?: GeminiExecutionTelemetryContext;
 }
 
 export function isTimeoutOrAbortError(err: unknown): boolean {
@@ -300,6 +353,76 @@ function recordKeyCooldownIfNeeded(key: string, err: unknown): void {
   }
 }
 
+function classifyGeminiKeyFailure(err: unknown): {
+  eventType: GeminiKeyEventType;
+  httpStatus: number | null;
+} {
+  const httpStatus = extractHttpStatus(err);
+  if (isAuthKeyError(err)) {
+    return { eventType: "auth_error", httpStatus };
+  }
+  if (isDailyQuotaExhaustedError(err)) {
+    return { eventType: "429_daily", httpStatus };
+  }
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  if (
+    httpStatus === 429 ||
+    /\b(?:429|RESOURCE_EXHAUSTED|rate\s*limit|too many requests)\b/i.test(message)
+  ) {
+    return { eventType: "429_rate", httpStatus };
+  }
+  return { eventType: "error", httpStatus };
+}
+
+function queueKeyTelemetryEvent(
+  pending: Promise<void>[],
+  reporter: GeminiKeyEventReporter | null,
+  key: string,
+  eventType: GeminiKeyEventType,
+  httpStatus: number | null,
+  telemetryContext?: GeminiExecutionTelemetryContext,
+): void {
+  if (!reporter) {
+    return;
+  }
+  const keySha8 = createHash("sha256").update(key).digest("hex").slice(0, 8);
+  const model = telemetryContext?.model?.trim() || "unknown";
+  const operation = telemetryContext?.operation?.trim() || "unknown";
+
+  const promise = Promise.resolve()
+    .then(() =>
+      reporter({
+        keySha8,
+        eventType,
+        model,
+        operation,
+        httpStatus,
+      }),
+    )
+    .catch(() => undefined);
+
+  pending.push(promise);
+}
+
+async function flushKeyTelemetry(pending: readonly Promise<void>[]): Promise<void> {
+  if (pending.length === 0) {
+    return;
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    // Promise.withResolvers is unavailable: package tsconfig lib predates es2024.
+    await Promise.race([
+      Promise.allSettled(pending),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, KEY_TELEMETRY_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function executeWithGeminiClient<T>(
   options: GeminiExecutionOptions,
   operation: (client: GeminiClientLike) => Promise<T>,
@@ -316,6 +439,8 @@ export async function executeWithGeminiClient<T>(
   const allKeys = resolveGeminiApiKeys(options.apiKey);
   const candidateKeys = filterActiveGeminiKeys(allKeys);
   const clientFactory = options.createClient ?? ((key: string) => new GoogleGenAI({ apiKey: key }));
+  const reporter = resolveActiveKeyEventReporter();
+  const pendingTelemetry: Promise<void>[] = [];
 
   if (candidateKeys.length === 1) {
     const onlyKey = candidateKeys[0];
@@ -326,9 +451,31 @@ export async function executeWithGeminiClient<T>(
     }
     const singleClient = clientFactory(onlyKey);
     try {
-      return await withRetry(() => operation(singleClient), { maxRetries: options.maxRetries });
+      const result = await withRetry(() => operation(singleClient), {
+        maxRetries: options.maxRetries,
+      });
+      queueKeyTelemetryEvent(
+        pendingTelemetry,
+        reporter,
+        onlyKey,
+        "ok",
+        200,
+        options.telemetryContext,
+      );
+      await flushKeyTelemetry(pendingTelemetry);
+      return result;
     } catch (err) {
       recordKeyCooldownIfNeeded(onlyKey, err);
+      const failure = classifyGeminiKeyFailure(err);
+      queueKeyTelemetryEvent(
+        pendingTelemetry,
+        reporter,
+        onlyKey,
+        failure.eventType,
+        failure.httpStatus,
+        options.telemetryContext,
+      );
+      await flushKeyTelemetry(pendingTelemetry);
       throw sanitizeThrownError(err);
     }
   }
@@ -350,19 +497,33 @@ export async function executeWithGeminiClient<T>(
     const isLastAttemptedKey = offset === maxKeysToTry - 1;
     const client = clientFactory(key);
     try {
-      return await withRetry(() => operation(client), {
+      const result = await withRetry(() => operation(client), {
         maxRetries: isLastAttemptedKey ? options.maxRetries : 0,
       });
+      queueKeyTelemetryEvent(pendingTelemetry, reporter, key, "ok", 200, options.telemetryContext);
+      await flushKeyTelemetry(pendingTelemetry);
+      return result;
     } catch (err) {
       recordKeyCooldownIfNeeded(key, err);
+      const failure = classifyGeminiKeyFailure(err);
+      queueKeyTelemetryEvent(
+        pendingTelemetry,
+        reporter,
+        key,
+        failure.eventType,
+        failure.httpStatus,
+        options.telemetryContext,
+      );
       lastError = err;
       if (!isLastAttemptedKey && isKeyFailoverError(err)) {
         continue;
       }
+      await flushKeyTelemetry(pendingTelemetry);
       throw sanitizeThrownError(err);
     }
   }
 
+  await flushKeyTelemetry(pendingTelemetry);
   throw sanitizeThrownError(lastError);
 }
 
@@ -437,6 +598,10 @@ export async function embedTexts(
           createClient: options.createClient,
           maxRetries: options.maxRetries,
           maxKeyFailovers: options.maxKeyFailovers,
+          telemetryContext: {
+            model: GEMINI_EMBEDDING_MODEL,
+            operation: "embed",
+          },
         },
         (client) =>
           client.models.embedContent({
@@ -526,6 +691,10 @@ export async function generateStructuredJson<T>(
         createClient: options.createClient,
         maxRetries: options.maxRetries,
         maxKeyFailovers: options.maxKeyFailovers,
+        telemetryContext: {
+          model,
+          operation: "generate",
+        },
       },
       (client) =>
         client.models.generateContent({

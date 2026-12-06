@@ -1,5 +1,6 @@
 import type * as DbModule from "@lamarin/db";
 import {
+  type AdminAiUsageSummaryDto,
   type AdminFeedbackItemDto,
   type AdminFeedbackSummaryDto,
   type AdminJobCurationItemDto,
@@ -8,6 +9,7 @@ import {
   type ScrapeRunSummaryDto,
 } from "@lamarin/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as getAdminAiUsage } from "@/app/api/admin/ai-usage/route";
 import { GET as getAdminFeedback } from "@/app/api/admin/feedback/route";
 import { PATCH as patchAdminJob } from "@/app/api/admin/jobs/[id]/route";
 import { GET as getAdminScraper } from "@/app/api/admin/scraper/route";
@@ -28,6 +30,7 @@ const {
   listAdminFeedbackMock,
   getAdminFeedbackSummaryMock,
   recordManualQueuedScrapeRunMock,
+  getAdminAiUsageSummaryMock,
 } = vi.hoisted(() => ({
   getSupabaseUserMock: vi.fn(),
   getUserProfileRoleMock: vi.fn(),
@@ -41,6 +44,7 @@ const {
   listAdminFeedbackMock: vi.fn(),
   getAdminFeedbackSummaryMock: vi.fn(),
   recordManualQueuedScrapeRunMock: vi.fn(),
+  getAdminAiUsageSummaryMock: vi.fn(),
 }));
 
 vi.mock("next/cache", () => ({
@@ -77,6 +81,7 @@ vi.mock("@lamarin/db", async (importOriginal) => {
     listAdminFeedback: listAdminFeedbackMock,
     getAdminFeedbackSummary: getAdminFeedbackSummaryMock,
     recordManualQueuedScrapeRun: recordManualQueuedScrapeRunMock,
+    getAdminAiUsageSummary: getAdminAiUsageSummaryMock,
   };
 });
 
@@ -858,6 +863,76 @@ describe("M6 Admin CSV Guard & Admin API Routes", () => {
         cursor: "cursor-page-2",
         limit: 100,
       });
+    });
+  });
+
+  describe("GET /api/admin/ai-usage", () => {
+    const SAMPLE_AI_SUMMARY: AdminAiUsageSummaryDto = {
+      generatedAt: "2026-12-06T12:00:00.000Z",
+      poolSize: 2,
+      vectorIndex: {
+        activeJobs: 11088,
+        vectorReadyJobs: 11088,
+        embeddingModel: "gemini-embedding-001:768:v1",
+      },
+      queryCache: {
+        activeEntries: 15,
+        expiredEntries: 1,
+        totalHits: 22,
+        activeLast24h: 10,
+        uncachedNlSearch24h: 18,
+        uncachedNlSearch7d: 60,
+        l2SharePercent: 26.8,
+      },
+      actions: [],
+      topFailureReasons7d: [],
+      keyPool: [],
+      recentKeyIssues: [],
+    };
+
+    it("enforces admin role and rate limits on /api/admin/ai-usage", async () => {
+      mockSessionUser({
+        userId: NORMAL_USER_ID,
+        email: "user@example.com",
+        verified: true,
+        role: "user",
+      });
+      const forbidden = await getAdminAiUsage();
+      expect(forbidden.status).toBe(403);
+
+      mockSessionUser({
+        userId: ADMIN_USER_ID,
+        email: "admin@lamarin.id",
+        verified: true,
+        role: "admin",
+      });
+      checkRateLimitMock.mockResolvedValueOnce(BLOCKED_DISPATCH_RL);
+      const limited = await getAdminAiUsage();
+      expect(limited.status).toBe(429);
+    });
+
+    it("returns AI usage summary with sha8 fingerprints only and never leaks raw API keys", async () => {
+      const secretKeyA = "AQ.Ab8TestSecretKeyAlpha123456";
+      const secretKeyB = "AQ.Ab8TestSecretKeyBeta654321";
+      vi.stubEnv("GEMINI_API_KEY", `${secretKeyA},${secretKeyB}`);
+      getAdminAiUsageSummaryMock.mockResolvedValue(SAMPLE_AI_SUMMARY);
+
+      const res = await getAdminAiUsage();
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+
+      expect(getAdminAiUsageSummaryMock).toHaveBeenCalledWith({
+        poolKeySha8s: [
+          expect.stringMatching(/^[0-9a-f]{8}$/),
+          expect.stringMatching(/^[0-9a-f]{8}$/),
+        ],
+      });
+
+      const bodyText = await res.text();
+      expect(bodyText).not.toContain(secretKeyA);
+      expect(bodyText).not.toContain(secretKeyB);
+      const parsed = JSON.parse(bodyText);
+      expect(parsed.data.summary.vectorIndex.vectorReadyJobs).toBe(11088);
     });
   });
 });

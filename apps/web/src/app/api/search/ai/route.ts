@@ -24,6 +24,7 @@ import {
   releaseInFlightLock,
 } from "@/lib/rate-limit";
 import { aiSearchRequestSchema, mergeNlFiltersWithOverrides } from "@/lib/search/ai-search";
+import { postgresQueryEmbeddingCache } from "@/lib/search/shared-cache";
 import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
@@ -230,12 +231,13 @@ export async function POST(req: Request) {
       roleTerms: effectiveRoleTerms,
     } = mergeNlFiltersWithOverrides(parsed, body.overrides);
 
-    // Steps 8 & 9: Query embedding with cache + active unlocked CV + iterative_scan capability in parallel
+    // Steps 8 & 9: Query embedding with L1+L2 cache + active unlocked CV + iterative_scan capability in parallel
     const [embedRes, activeCvRef, supportsIterativeScan] = await Promise.all([
       timing.measure("embed", async () => {
         try {
           return await embedSearchQueryWithCache({
             query: parsed.normalizedQuery || body.query,
+            sharedCache: postgresQueryEmbeddingCache,
           });
         } catch {
           return {
@@ -317,6 +319,7 @@ export async function POST(req: Request) {
             cacheHit: embedRes.cacheHit,
             relaxed: searchResult.relaxed,
             resultCount: searchResult.items.length,
+            degradedReason: embedRes.degradedReason ?? null,
           },
         }).catch(() => undefined),
       );

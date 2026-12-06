@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
+import { AdminSubnav } from "@/components/admin/AdminSubnav";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip, type ChipVariant } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
@@ -1023,6 +1024,7 @@ export function AdminScraperWorkspace({
                 Pantau kesehatan 6 portal lowongan, picu sinkronisasi manual, kurasi lowongan
                 unggulan maupun arsip, dan unduh hasil masukan pameran.
               </p>
+              <AdminSubnav />
             </div>
 
             <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
