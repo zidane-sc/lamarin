@@ -484,6 +484,7 @@ export function redactScraperErrorMessage(err: unknown): string {
     .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[redacted-db-url]")
     .replace(/\bBearer\s+[^\s"']+/gi, "Bearer [redacted]")
     .replace(/\bAIza[0-9A-Za-z_-]{20,}/g, "[redacted-api-key]")
+    .replace(/\bAQ\.[0-9A-Za-z_-]{20,}/g, "[redacted-api-key]")
     .replace(/([?&]|\b)(key=)[^&\s"']+/gi, "$1$2[redacted]")
     .replace(
       /x-goog-api-key(?:\s*[:=]\s*["']?[^\s"',}]+["']?|[^\s]*)/gi,

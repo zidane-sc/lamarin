@@ -6,6 +6,7 @@ import { InvalidEmbeddingVectorError, normalizeEmbeddingVector } from "../embedd
 import {
   collectErrorNodes,
   extractHttpStatus,
+  isDailyQuotaExhaustedError,
   isRetryableGeminiError,
   sanitizeErrorMessage,
   type TokenPacer,
@@ -25,6 +26,7 @@ const DEFAULT_EMBED_TIMEOUT_MS = 20_000;
 const DEFAULT_GENERATE_TIMEOUT_MS = 25_000;
 const DEFAULT_MAX_KEY_FAILOVERS = 3;
 const INVALID_KEY_COOLDOWN_MS = 5 * 60 * 1000;
+const DAILY_QUOTA_KEY_COOLDOWN_MS = 15 * 60 * 1000;
 
 const TIMEOUT_OR_ABORT_CODES: Record<string, true> = {
   ABORT_ERR: true,
@@ -284,6 +286,20 @@ export function createGeminiClient(apiKey?: string): GoogleGenAI {
   return new GoogleGenAI({ apiKey: keys[index] });
 }
 
+function recordKeyCooldownIfNeeded(key: string, err: unknown): void {
+  if (isAuthKeyError(err)) {
+    invalidKeyCooldownUntil.set(
+      createHash("sha256").update(key).digest("hex"),
+      Date.now() + INVALID_KEY_COOLDOWN_MS,
+    );
+  } else if (isDailyQuotaExhaustedError(err)) {
+    invalidKeyCooldownUntil.set(
+      createHash("sha256").update(key).digest("hex"),
+      Date.now() + DAILY_QUOTA_KEY_COOLDOWN_MS,
+    );
+  }
+}
+
 export async function executeWithGeminiClient<T>(
   options: GeminiExecutionOptions,
   operation: (client: GeminiClientLike) => Promise<T>,
@@ -312,12 +328,7 @@ export async function executeWithGeminiClient<T>(
     try {
       return await withRetry(() => operation(singleClient), { maxRetries: options.maxRetries });
     } catch (err) {
-      if (isAuthKeyError(err)) {
-        invalidKeyCooldownUntil.set(
-          createHash("sha256").update(onlyKey).digest("hex"),
-          Date.now() + INVALID_KEY_COOLDOWN_MS,
-        );
-      }
+      recordKeyCooldownIfNeeded(onlyKey, err);
       throw sanitizeThrownError(err);
     }
   }
@@ -343,12 +354,7 @@ export async function executeWithGeminiClient<T>(
         maxRetries: isLastAttemptedKey ? options.maxRetries : 0,
       });
     } catch (err) {
-      if (isAuthKeyError(err)) {
-        invalidKeyCooldownUntil.set(
-          createHash("sha256").update(key).digest("hex"),
-          Date.now() + INVALID_KEY_COOLDOWN_MS,
-        );
-      }
+      recordKeyCooldownIfNeeded(key, err);
       lastError = err;
       if (!isLastAttemptedKey && isKeyFailoverError(err)) {
         continue;

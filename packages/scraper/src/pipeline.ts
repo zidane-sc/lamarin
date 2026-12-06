@@ -1160,7 +1160,7 @@ export async function runScraperPipeline(
       embedTexts(texts, {
         taskType: embedOpts.taskType,
         batchSize: embedOpts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE,
-        maxKeyFailovers: 10,
+        maxKeyFailovers: 30,
       }));
 
   const portalSummaries: PortalSyncSummary[] = [];
@@ -1631,7 +1631,7 @@ export async function reembedJobs(
       embedTexts(texts, {
         taskType: embedOpts.taskType,
         batchSize: embedOpts.batchSize ?? DEFAULT_EMBED_BATCH_SIZE,
-        maxKeyFailovers: 10,
+        maxKeyFailovers: 30,
       }));
 
   try {

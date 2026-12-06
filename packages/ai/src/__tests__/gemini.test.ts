@@ -777,5 +777,30 @@ describe("Gemini provider & retry resilience", () => {
     expect(triedKeys).toHaveLength(2);
     expect(vecs).toHaveLength(1);
     expect(vectorL2Norm(vecs[0] ?? [])).toBeCloseTo(1.0, 6);
+
+    // Subsequent calls must skip the daily-quota-exhausted key while it is in cooldown
+    const nextTriedKeys: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      await embedTexts(["backend developer"], {
+        taskType: "RETRIEVAL_DOCUMENT",
+        apiKey: "daily-exhausted-key,healthy-key",
+        createClient: (key) => ({
+          models: {
+            embedContent: vi.fn(async () => {
+              nextTriedKeys.push(key);
+              return { embeddings: [{ values: makeUnnormalizedVector(9) }] };
+            }),
+            generateContent: vi.fn(),
+          },
+        }),
+      });
+    }
+    expect(nextTriedKeys).toEqual(["healthy-key", "healthy-key", "healthy-key"]);
+
+    // New Google AI Studio AQ.* keys must also be redacted
+    const fakeAqKey = ["AQ.", "Ab8RN6DummySecretKeyValue1234567890abcdef"].join("");
+    expect(sanitizeErrorMessage(new Error(`Request failed with ${fakeAqKey}`))).not.toContain(
+      fakeAqKey,
+    );
   });
 });
