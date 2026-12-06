@@ -47,6 +47,8 @@ export interface CvReviewStudioProps {
   initialCv: CvProfileClientDto | null;
   userEmail: string;
   initialSavedJobMap?: Record<string, SavedBookmarkRef>;
+  preferredRoles?: readonly string[];
+  preferredSalaryMin?: number | null;
 }
 
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
@@ -226,6 +228,8 @@ export function CvReviewStudio({
   initialCv,
   userEmail,
   initialSavedJobMap = {},
+  preferredRoles = [],
+  preferredSalaryMin = null,
 }: CvReviewStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -233,8 +237,35 @@ export function CvReviewStudio({
   const [savedJobMap, setSavedJobMap] =
     useState<Record<string, SavedBookmarkRef>>(initialSavedJobMap);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [targetRoleInput, setTargetRoleInput] = useState<string>(initialCv?.targetRole ?? "");
+  const [targetRoleInput, setTargetRoleInput] = useState<string>(
+    initialCv?.targetRole ?? preferredRoles[0] ?? "",
+  );
   const [isDragActive, setIsDragActive] = useState(false);
+
+  const quickTargetRoles = useMemo(() => {
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    for (const role of preferredRoles) {
+      const clean = role.trim();
+      const lower = clean.toLowerCase();
+      if (clean.length > 0 && !seen.has(lower)) {
+        seen.add(lower);
+        merged.push(clean);
+      }
+    }
+    for (const fallbackRole of QUICK_TARGET_ROLES) {
+      if (fallbackRole === "Otomatis") {
+        continue;
+      }
+      const lower = fallbackRole.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        merged.push(fallbackRole);
+      }
+    }
+    merged.push("Otomatis");
+    return merged;
+  }, [preferredRoles]);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeStep, setAnalyzeStep] = useState<1 | 2 | 3>(1);
@@ -852,7 +883,7 @@ export function CvReviewStudio({
                 />
 
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {QUICK_TARGET_ROLES.map((role) => {
+                  {quickTargetRoles.map((role) => {
                     const isAuto = role === "Otomatis";
                     const isSelected = isAuto
                       ? targetRoleInput.trim() === ""
@@ -1859,6 +1890,7 @@ export function CvReviewStudio({
                             job={job}
                             canBookmark
                             savedApplication={savedJobMap[job.id] ?? null}
+                            preferredSalaryMin={preferredSalaryMin}
                             onSavedChange={(jobId, next) => {
                               setSavedJobMap((prev) => {
                                 const copy = { ...prev };

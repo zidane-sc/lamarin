@@ -31,16 +31,30 @@ const PROFILE_GET_RATE_LIMIT = 60 as const;
 const PROFILE_PATCH_RATE_LIMIT = 30 as const;
 const PROFILE_RATE_WINDOW_SECONDS = 300 as const;
 
-function arePreferencesEqual(
+function arraysEqual(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  const safeA = a ?? [];
+  if (safeA.length !== b.length) {
+    return false;
+  }
+  return safeA.every((item, idx) => item === b[idx]);
+}
+
+function areMatchingPreferencesEqual(
   prev: {
     preferredCity: string | null;
     preferredWorkMode: string | null;
     preferredClusters: readonly string[];
+    preferredRoles?: readonly string[];
+    preferredEmploymentTypes?: readonly string[];
+    preferredExperienceLevels?: readonly string[];
   } | null,
   next: {
     preferredCity: string | null;
     preferredWorkMode: string | null;
     preferredClusters: readonly string[];
+    preferredRoles: readonly string[];
+    preferredEmploymentTypes: readonly string[];
+    preferredExperienceLevels: readonly string[];
   },
 ): boolean {
   if (!prev) {
@@ -52,10 +66,16 @@ function arePreferencesEqual(
   if ((prev.preferredWorkMode ?? null) !== (next.preferredWorkMode ?? null)) {
     return false;
   }
-  if (prev.preferredClusters.length !== next.preferredClusters.length) {
+  if (!arraysEqual(prev.preferredClusters, next.preferredClusters)) {
     return false;
   }
-  return prev.preferredClusters.every((item, idx) => item === next.preferredClusters[idx]);
+  if (!arraysEqual(prev.preferredRoles, next.preferredRoles)) {
+    return false;
+  }
+  if (!arraysEqual(prev.preferredEmploymentTypes, next.preferredEmploymentTypes)) {
+    return false;
+  }
+  return arraysEqual(prev.preferredExperienceLevels, next.preferredExperienceLevels);
 }
 
 export async function GET() {
@@ -169,13 +189,16 @@ export async function PATCH(req: Request) {
   }
 
   const payload = bodyResult.data;
-  const preferencesSubmitted =
+  const matchingPreferencesSubmitted =
     payload.preferredCity !== undefined ||
     payload.preferredWorkMode !== undefined ||
-    payload.preferredClusters !== undefined;
+    payload.preferredClusters !== undefined ||
+    payload.preferredRoles !== undefined ||
+    payload.preferredEmploymentTypes !== undefined ||
+    payload.preferredExperienceLevels !== undefined;
 
   try {
-    const previousPrefs = preferencesSubmitted
+    const previousPrefs = matchingPreferencesSubmitted
       ? await timing.measure("db.profile.prevPrefs", () =>
           getUserJobPreferences(userId).catch(() => null),
         )
@@ -212,6 +235,19 @@ export async function PATCH(req: Request) {
         ...(payload.preferredClusters !== undefined
           ? { preferredClusters: payload.preferredClusters }
           : {}),
+        ...(payload.preferredRoles !== undefined ? { preferredRoles: payload.preferredRoles } : {}),
+        ...(payload.preferredEmploymentTypes !== undefined
+          ? { preferredEmploymentTypes: payload.preferredEmploymentTypes }
+          : {}),
+        ...(payload.preferredExperienceLevels !== undefined
+          ? { preferredExperienceLevels: payload.preferredExperienceLevels }
+          : {}),
+        ...(payload.preferredSalaryMin !== undefined
+          ? { preferredSalaryMin: payload.preferredSalaryMin }
+          : {}),
+        ...(payload.preferSalaryDisclosed !== undefined
+          ? { preferSalaryDisclosed: payload.preferSalaryDisclosed }
+          : {}),
       }),
     );
 
@@ -227,11 +263,14 @@ export async function PATCH(req: Request) {
 
     let matchesRecalculated = false;
     const preferencesChanged =
-      preferencesSubmitted &&
-      !arePreferencesEqual(previousPrefs, {
+      matchingPreferencesSubmitted &&
+      !areMatchingPreferencesEqual(previousPrefs, {
         preferredCity: updated.preferredCity,
         preferredWorkMode: updated.preferredWorkMode,
         preferredClusters: updated.preferredClusters,
+        preferredRoles: updated.preferredRoles,
+        preferredEmploymentTypes: updated.preferredEmploymentTypes,
+        preferredExperienceLevels: updated.preferredExperienceLevels,
       });
 
     if (preferencesChanged) {
@@ -252,6 +291,11 @@ export async function PATCH(req: Request) {
               preferredCity: updated.preferredCity,
               preferredWorkMode: updated.preferredWorkMode,
               preferredClusters: updated.preferredClusters,
+              preferredRoles: updated.preferredRoles,
+              preferredEmploymentTypes: updated.preferredEmploymentTypes,
+              preferredExperienceLevels: updated.preferredExperienceLevels,
+              preferredSalaryMin: updated.preferredSalaryMin,
+              preferSalaryDisclosed: updated.preferSalaryDisclosed,
             });
             const scoredRows = candidateResult.candidates.map((candidate) => {
               const computed = computeJobMatchScore({
@@ -268,6 +312,11 @@ export async function PATCH(req: Request) {
                 cvPreferredWorkMode: matchPrefs.preferredWorkMode,
                 cvYearsOfExperience: activeCv.parsedProfile.years_of_experience,
                 jobExperienceLevel: candidate.experienceLevel,
+                cvPreferredRoles: matchPrefs.preferredRoles,
+                cvPreferredEmploymentTypes: matchPrefs.preferredEmploymentTypes,
+                cvPreferredExperienceLevels: matchPrefs.preferredExperienceLevels,
+                jobTitle: candidate.title,
+                jobEmploymentType: candidate.employmentType,
               });
               return {
                 userId,
@@ -306,6 +355,11 @@ export async function PATCH(req: Request) {
           preferredCity: updated.preferredCity,
           preferredWorkMode: updated.preferredWorkMode,
           preferredClusters: updated.preferredClusters,
+          preferredRoles: updated.preferredRoles,
+          preferredEmploymentTypes: updated.preferredEmploymentTypes,
+          preferredExperienceLevels: updated.preferredExperienceLevels,
+          preferredSalaryMin: updated.preferredSalaryMin,
+          preferSalaryDisclosed: updated.preferSalaryDisclosed,
           createdAt: updated.createdAt.toISOString(),
           updatedAt: updated.updatedAt.toISOString(),
         },

@@ -59,6 +59,7 @@ export interface AiSearchResultsPanelProps {
   isLoading: boolean;
   errorState: AiSearchErrorState | null;
   savedJobMap: Record<string, SavedBookmarkRef>;
+  preferredSalaryMin?: number | null;
   nowMs: number;
   onSavedChange: (jobId: string, next: SavedBookmarkRef | null) => void;
   onRetry: () => void;
@@ -94,6 +95,7 @@ export function AiSearchResultsPanel({
   isLoading,
   errorState,
   savedJobMap,
+  preferredSalaryMin = null,
   nowMs,
   onSavedChange,
   onRetry,
@@ -488,6 +490,7 @@ export function AiSearchResultsPanel({
                     bookmarkLoginHref={
                       !isAuthenticated ? `/login?next=/jobs/${item.id}` : "/verify-email"
                     }
+                    preferredSalaryMin={preferredSalaryMin}
                     onSavedChange={onSavedChange}
                     className="flex-1 rounded-none border-0 shadow-none hover:shadow-none"
                   />

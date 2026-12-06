@@ -110,6 +110,11 @@ describe("explicit database projections", () => {
       "preferredCity",
       "preferredWorkMode",
       "preferredClusters",
+      "preferredRoles",
+      "preferredEmploymentTypes",
+      "preferredExperienceLevels",
+      "preferredSalaryMin",
+      "preferSalaryDisclosed",
       "createdAt",
       "updatedAt",
     ]);
@@ -117,6 +122,11 @@ describe("explicit database projections", () => {
       "preferredCity",
       "preferredWorkMode",
       "preferredClusters",
+      "preferredRoles",
+      "preferredEmploymentTypes",
+      "preferredExperienceLevels",
+      "preferredSalaryMin",
+      "preferSalaryDisclosed",
     ]);
   });
 });

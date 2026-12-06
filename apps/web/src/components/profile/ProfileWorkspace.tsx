@@ -1,28 +1,33 @@
 "use client";
 
-import type { CategoryCluster, WorkMode } from "@lamarin/db";
+import type { CategoryCluster, EmploymentType, ExperienceLevel, WorkMode } from "@lamarin/db";
 import {
   AlertCircle,
   ArrowRight,
   Briefcase,
   Check,
   CheckCircle2,
+  Compass,
   Eye,
   EyeOff,
   FileText,
+  GraduationCap,
   KeyRound,
   Laptop,
   Lock,
   Mail,
   MapPin,
+  Plus,
   ShieldCheck,
   Sparkles,
   Trash2,
   User,
+  Wallet,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type SyntheticEvent, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, type SyntheticEvent, useEffect, useMemo, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
@@ -33,11 +38,20 @@ import {
   CATEGORY_CLUSTERS,
   CLUSTER_META,
   DEFAULT_CATALOG_FILTER_QUERY,
+  EMPLOYMENT_TYPE_LABELS,
+  EMPLOYMENT_TYPES,
+  EXPERIENCE_LEVEL_LABELS,
+  EXPERIENCE_LEVELS,
   WORK_MODE_LABELS,
   WORK_MODES,
 } from "@/lib/catalog/format";
 import type { ProfileOverviewDto, ProfileSettingsClientDto } from "@/lib/profile/overview";
 import { isValidEmail, MIN_PASSWORD_LENGTH } from "@/lib/validation/auth";
+import {
+  MAX_PREFERRED_ROLES,
+  MAX_PREFERRED_SALARY_IDR,
+  MIN_PREFERRED_SALARY_IDR,
+} from "@/lib/validation/profile";
 
 export type ProfileTab = "profil" | "preferensi" | "keamanan" | "privasi";
 
@@ -100,6 +114,53 @@ const POPULAR_CITIES = [
   "Semarang",
 ] as const;
 
+const ROLE_SUGGESTIONS_BY_CLUSTER: Readonly<Record<CategoryCluster, readonly string[]>> = {
+  "software-it": [
+    "Backend Engineer",
+    "Frontend Developer",
+    "Fullstack Developer",
+    "QA Engineer",
+    "Mobile Developer",
+  ],
+  "data-analytics": ["Data Analyst", "Business Intelligence", "Data Scientist", "Data Engineer"],
+  "uiux-design": ["UI/UX Designer", "Product Designer", "UX Researcher", "Graphic Designer"],
+  "digital-marketing": [
+    "Digital Marketing",
+    "Social Media Specialist",
+    "SEO Specialist",
+    "Content Creator",
+  ],
+  "product-ops": [
+    "Product Manager",
+    "Business Operations",
+    "Project Coordinator",
+    "Business Analyst",
+  ],
+  "finance-admin": ["Accounting Staff", "Finance & Tax", "Financial Analyst", "Admin Operasional"],
+};
+
+const DEFAULT_ROLE_SUGGESTIONS = [
+  "Backend Engineer",
+  "Frontend Developer",
+  "UI/UX Designer",
+  "Data Analyst",
+  "Digital Marketing",
+  "Product Manager",
+  "Finance & Accounting",
+] as const;
+
+const SALARY_QUICK_PRESETS = [
+  { label: "Rp 3 jt", value: 3_000_000 },
+  { label: "Rp 5 jt", value: 5_000_000 },
+  { label: "Rp 7 jt", value: 7_000_000 },
+  { label: "Rp 10 jt", value: 10_000_000 },
+  { label: "Rp 15 jt", value: 15_000_000 },
+] as const;
+
+function formatRupiahDisplay(amount: number): string {
+  return `Rp ${new Intl.NumberFormat("id-ID").format(amount)}`;
+}
+
 const SECTION_TABS: ReadonlyArray<{
   id: ProfileTab;
   label: string;
@@ -115,7 +176,7 @@ const SECTION_TABS: ReadonlyArray<{
   {
     id: "preferensi",
     label: "Preferensi Lowongan",
-    description: "Kota, sistem kerja, dan bidang karier",
+    description: "Posisi, tipe kerja, kota, gaji, dan bidang",
     icon: Briefcase,
   },
   {
@@ -231,6 +292,17 @@ export function ProfileWorkspace({
   } | null>(() => buildEmailChangeBannerFromStatus(initialEmailChangeStatus));
 
   // Job preferences state
+  const [preferredRolesInput, setPreferredRolesInput] = useState<string[]>(
+    initialOverview.profile.preferredRoles,
+  );
+  const [roleDraftInput, setRoleDraftInput] = useState<string>("");
+  const [roleDraftError, setRoleDraftError] = useState<string | null>(null);
+  const [preferredEmploymentTypesInput, setPreferredEmploymentTypesInput] = useState<
+    EmploymentType[]
+  >(initialOverview.profile.preferredEmploymentTypes);
+  const [preferredExperienceLevelsInput, setPreferredExperienceLevelsInput] = useState<
+    ExperienceLevel[]
+  >(initialOverview.profile.preferredExperienceLevels);
   const [preferredCityInput, setPreferredCityInput] = useState<string>(
     initialOverview.profile.preferredCity ?? "",
   );
@@ -239,6 +311,14 @@ export function ProfileWorkspace({
   );
   const [preferredClustersInput, setPreferredClustersInput] = useState<CategoryCluster[]>(
     initialOverview.profile.preferredClusters,
+  );
+  const [preferredSalaryMinInput, setPreferredSalaryMinInput] = useState<string>(
+    initialOverview.profile.preferredSalaryMin !== null
+      ? String(initialOverview.profile.preferredSalaryMin)
+      : "",
+  );
+  const [preferSalaryDisclosedInput, setPreferSalaryDisclosedInput] = useState<boolean>(
+    initialOverview.profile.preferSalaryDisclosed,
   );
   const [isSavingPrefs, setIsSavingPrefs] = useState(false);
   const [prefsFeedback, setPrefsFeedback] = useState<{
@@ -307,36 +387,79 @@ export function ProfileWorkspace({
     return trimmed && trimmed.length > 0 ? trimmed : overview.profile.email;
   }, [overview.profile.fullName, overview.profile.email]);
 
+  const hasSavedPreferences = Boolean(
+    overview.profile.preferredCity ||
+      overview.profile.preferredWorkMode ||
+      overview.profile.preferredClusters.length > 0 ||
+      overview.profile.preferredRoles.length > 0 ||
+      overview.profile.preferredEmploymentTypes.length > 0 ||
+      overview.profile.preferredExperienceLevels.length > 0 ||
+      overview.profile.preferredSalaryMin !== null ||
+      overview.profile.preferSalaryDisclosed,
+  );
+
   const savedPreferencesCatalogHref = useMemo(() => {
-    const hasSaved = Boolean(
-      overview.profile.preferredCity ||
-        overview.profile.preferredWorkMode ||
-        overview.profile.preferredClusters.length > 0,
-    );
-    if (!hasSaved) {
+    if (!hasSavedPreferences) {
       return "/jobs";
     }
+    const hasStructuredFilter = Boolean(
+      overview.profile.preferredCity ||
+        overview.profile.preferredWorkMode ||
+        overview.profile.preferredClusters.length > 0 ||
+        overview.profile.preferredEmploymentTypes.length > 0 ||
+        overview.profile.preferredExperienceLevels.length > 0 ||
+        overview.profile.preferSalaryDisclosed,
+    );
     const qs = buildCatalogQueryString(
       {
         ...DEFAULT_CATALOG_FILTER_QUERY,
+        q:
+          !hasStructuredFilter && overview.profile.preferredRoles.length === 1
+            ? (overview.profile.preferredRoles[0] ?? "")
+            : "",
         cluster: overview.profile.preferredClusters[0] ?? "all",
         city: overview.profile.preferredCity ?? "",
         workModes: overview.profile.preferredWorkMode ? [overview.profile.preferredWorkMode] : [],
+        employmentTypes: overview.profile.preferredEmploymentTypes,
+        experienceLevels: overview.profile.preferredExperienceLevels,
+        hasSalaryOnly: overview.profile.preferSalaryDisclosed,
       },
       { includeCursor: false },
     );
     return qs ? `/jobs?${qs}` : "/jobs";
-  }, [
-    overview.profile.preferredCity,
-    overview.profile.preferredWorkMode,
-    overview.profile.preferredClusters,
-  ]);
+  }, [hasSavedPreferences, overview.profile]);
 
-  const hasSavedPreferences = Boolean(
-    overview.profile.preferredCity ||
-      overview.profile.preferredWorkMode ||
-      overview.profile.preferredClusters.length > 0,
-  );
+  const roleSuggestions = useMemo(() => {
+    const selectedLower = new Set(preferredRolesInput.map((item) => item.toLowerCase()));
+    const pool =
+      preferredClustersInput.length > 0
+        ? preferredClustersInput.flatMap((cluster) => ROLE_SUGGESTIONS_BY_CLUSTER[cluster] ?? [])
+        : [...DEFAULT_ROLE_SUGGESTIONS];
+
+    const seen = new Set<string>();
+    const available: string[] = [];
+    for (const candidate of pool) {
+      const lower = candidate.toLowerCase();
+      if (selectedLower.has(lower) || seen.has(lower)) {
+        continue;
+      }
+      seen.add(lower);
+      available.push(candidate);
+      if (available.length >= 6) {
+        break;
+      }
+    }
+    return available;
+  }, [preferredClustersInput, preferredRolesInput]);
+
+  const parsedSalaryPreview = useMemo(() => {
+    const digitsOnly = preferredSalaryMinInput.replace(/[^0-9]/g, "");
+    if (!digitsOnly) {
+      return null;
+    }
+    const num = Number(digitsOnly);
+    return Number.isSafeInteger(num) && num > 0 ? num : null;
+  }, [preferredSalaryMinInput]);
 
   const hasPasswordProvider = overview.auth.hasPasswordProvider;
   const hasGoogleProvider = overview.auth.providers.includes("google");
@@ -500,6 +623,11 @@ export function ProfileWorkspace({
     preferredCity: string | null;
     preferredWorkMode: WorkMode | null;
     preferredClusters: CategoryCluster[];
+    preferredRoles: string[];
+    preferredEmploymentTypes: EmploymentType[];
+    preferredExperienceLevels: ExperienceLevel[];
+    preferredSalaryMin: number | null;
+    preferSalaryDisclosed: boolean;
   }) {
     setIsSavingPrefs(true);
     setPrefsFeedback(null);
@@ -528,6 +656,13 @@ export function ProfileWorkspace({
       setPreferredCityInput(updatedProfile.preferredCity ?? "");
       setPreferredWorkModeInput(updatedProfile.preferredWorkMode);
       setPreferredClustersInput(updatedProfile.preferredClusters);
+      setPreferredRolesInput(updatedProfile.preferredRoles);
+      setPreferredEmploymentTypesInput(updatedProfile.preferredEmploymentTypes);
+      setPreferredExperienceLevelsInput(updatedProfile.preferredExperienceLevels);
+      setPreferredSalaryMinInput(
+        updatedProfile.preferredSalaryMin !== null ? String(updatedProfile.preferredSalaryMin) : "",
+      );
+      setPreferSalaryDisclosedInput(updatedProfile.preferSalaryDisclosed);
 
       const recalculatedNote = json.data.matchesRecalculated
         ? " Skor kecocokan CV aktifmu sudah diperbarui otomatis."
@@ -546,10 +681,76 @@ export function ProfileWorkspace({
     }
   }
 
+  function tryAddPreferredRole(rawRole: string): boolean {
+    const cleaned = rawRole.replace(/\s+/g, " ").trim().slice(0, 60);
+    if (cleaned.length < 2) {
+      setRoleDraftError("Nama posisi minimal 2 karakter.");
+      return false;
+    }
+    if (preferredRolesInput.some((item) => item.toLowerCase() === cleaned.toLowerCase())) {
+      setRoleDraftError("Posisi tersebut sudah ada di daftar targetmu.");
+      return false;
+    }
+    if (preferredRolesInput.length >= MAX_PREFERRED_ROLES) {
+      setRoleDraftError(`Maksimal ${MAX_PREFERRED_ROLES} target posisi dapat disimpan.`);
+      return false;
+    }
+    setPreferredRolesInput((prev) => [...prev, cleaned]);
+    setRoleDraftInput("");
+    setRoleDraftError(null);
+    return true;
+  }
+
+  function handleRoleDraftKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (roleDraftInput.trim().length > 0) {
+        tryAddPreferredRole(roleDraftInput);
+      }
+    }
+  }
+
+  function handleRemovePreferredRole(roleToRemove: string) {
+    setPreferredRolesInput((prev) => prev.filter((item) => item !== roleToRemove));
+    setRoleDraftError(null);
+  }
+
+  function handleToggleEmploymentType(type: EmploymentType) {
+    setPreferredEmploymentTypesInput((prev) =>
+      prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type],
+    );
+  }
+
+  function handleToggleExperienceLevel(level: ExperienceLevel) {
+    setPreferredExperienceLevelsInput((prev) =>
+      prev.includes(level) ? prev.filter((item) => item !== level) : [...prev, level],
+    );
+  }
+
   async function handleSavePreferences(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isSavingPrefs) {
       return;
+    }
+
+    const trimmedDraft = roleDraftInput.replace(/\s+/g, " ").trim();
+    let effectiveRoles = [...preferredRolesInput];
+
+    if (trimmedDraft.length > 0) {
+      if (trimmedDraft.length < 2) {
+        setRoleDraftError("Nama posisi minimal 2 karakter.");
+        return;
+      }
+      if (!effectiveRoles.some((item) => item.toLowerCase() === trimmedDraft.toLowerCase())) {
+        if (effectiveRoles.length >= MAX_PREFERRED_ROLES) {
+          setRoleDraftError(`Maksimal ${MAX_PREFERRED_ROLES} target posisi dapat disimpan.`);
+          return;
+        }
+        effectiveRoles = [...effectiveRoles, trimmedDraft.slice(0, 60)];
+        setPreferredRolesInput(effectiveRoles);
+      }
+      setRoleDraftInput("");
+      setRoleDraftError(null);
     }
 
     const trimmedCity = preferredCityInput.trim();
@@ -561,10 +762,33 @@ export function ProfileWorkspace({
       return;
     }
 
+    const salaryRaw = preferredSalaryMinInput.trim();
+    let salaryMinValue: number | null = null;
+    if (salaryRaw.length > 0) {
+      const parsedSalary = Number(salaryRaw.replace(/[^0-9]/g, ""));
+      if (
+        !Number.isInteger(parsedSalary) ||
+        parsedSalary < MIN_PREFERRED_SALARY_IDR ||
+        parsedSalary > MAX_PREFERRED_SALARY_IDR
+      ) {
+        setPrefsFeedback({
+          tone: "danger",
+          message: `Target gaji bulanan harus antara ${formatRupiahDisplay(MIN_PREFERRED_SALARY_IDR)} dan ${formatRupiahDisplay(MAX_PREFERRED_SALARY_IDR)}.`,
+        });
+        return;
+      }
+      salaryMinValue = parsedSalary;
+    }
+
     await savePreferencesPayload({
       preferredCity: trimmedCity.length > 0 ? trimmedCity : null,
       preferredWorkMode: preferredWorkModeInput,
       preferredClusters: preferredClustersInput,
+      preferredRoles: effectiveRoles,
+      preferredEmploymentTypes: preferredEmploymentTypesInput,
+      preferredExperienceLevels: preferredExperienceLevelsInput,
+      preferredSalaryMin: salaryMinValue,
+      preferSalaryDisclosed: preferSalaryDisclosedInput,
     });
   }
 
@@ -575,10 +799,22 @@ export function ProfileWorkspace({
     setPreferredCityInput("");
     setPreferredWorkModeInput(null);
     setPreferredClustersInput([]);
+    setPreferredRolesInput([]);
+    setRoleDraftInput("");
+    setRoleDraftError(null);
+    setPreferredEmploymentTypesInput([]);
+    setPreferredExperienceLevelsInput([]);
+    setPreferredSalaryMinInput("");
+    setPreferSalaryDisclosedInput(false);
     await savePreferencesPayload({
       preferredCity: null,
       preferredWorkMode: null,
       preferredClusters: [],
+      preferredRoles: [],
+      preferredEmploymentTypes: [],
+      preferredExperienceLevels: [],
+      preferredSalaryMin: null,
+      preferSalaryDisclosed: false,
     });
   }
 
@@ -1125,8 +1361,208 @@ export function ProfileWorkspace({
                 </div>
 
                 <form onSubmit={handleSavePreferences} className="mt-6 space-y-6">
-                  {/* Preferred City */}
+                  {/* Preferred Roles (Multiple, max 5) */}
                   <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="profile-preferred-role-input"
+                        className="flex items-center gap-1.5 text-xs font-semibold text-[#334155]"
+                      >
+                        <Compass className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                        <span>Target Posisi / Role (Maks. 5)</span>
+                      </label>
+                      <span className="text-xs font-medium text-[#5B6779]">
+                        <span className="tnum-strict font-bold text-[#111827]">
+                          {preferredRolesInput.length}
+                        </span>{" "}
+                        dari <span className="tnum-strict">{MAX_PREFERRED_ROLES}</span> dipilih
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#5B6779]">
+                      Digunakan untuk menyarankan target posisi saat unggah CV, filter cepat di
+                      Katalog, dan penyesuaian relevansi skor.
+                    </p>
+
+                    <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
+                      <input
+                        id="profile-preferred-role-input"
+                        type="text"
+                        maxLength={60}
+                        value={roleDraftInput}
+                        onChange={(event) => {
+                          setRoleDraftInput(event.target.value);
+                          if (roleDraftError) {
+                            setRoleDraftError(null);
+                          }
+                        }}
+                        onKeyDown={handleRoleDraftKeyDown}
+                        placeholder="Contoh: Backend Engineer, UI/UX Designer..."
+                        disabled={preferredRolesInput.length >= MAX_PREFERRED_ROLES}
+                        className="min-h-[44px] w-full flex-1 rounded-[9px] border border-[#CBD5E1] bg-white px-3.5 text-sm text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60 disabled:bg-[#F1F5F9] disabled:text-[#64748B]"
+                      />
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="md"
+                        disabled={
+                          preferredRolesInput.length >= MAX_PREFERRED_ROLES ||
+                          roleDraftInput.trim().length === 0
+                        }
+                        onClick={() => {
+                          tryAddPreferredRole(roleDraftInput);
+                        }}
+                        className="min-h-[44px] shrink-0"
+                      >
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                        <span>Tambah Posisi</span>
+                      </Button>
+                    </div>
+
+                    {roleDraftError ? (
+                      <p className="mt-1.5 text-xs font-medium text-[#BE123C]">{roleDraftError}</p>
+                    ) : null}
+
+                    {preferredRolesInput.length > 0 ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {preferredRolesInput.map((role) => (
+                          <span
+                            key={role}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#0F766E] bg-[#F0FDFA] pr-1.5 pl-3 text-xs font-semibold text-[#0F766E]"
+                          >
+                            <span>{role}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePreferredRole(role)}
+                              aria-label={`Hapus posisi ${role}`}
+                              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[#0F766E] transition-colors hover:bg-[#CCFBF1] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0F766E]"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {roleSuggestions.length > 0 &&
+                    preferredRolesInput.length < MAX_PREFERRED_ROLES ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-[#5B6779]">Saran cepat:</span>
+                        {roleSuggestions.map((suggestion) => (
+                          <button
+                            key={suggestion}
+                            type="button"
+                            onClick={() => tryAddPreferredRole(suggestion)}
+                            className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-xs font-semibold text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] lg:min-h-[32px]"
+                          >
+                            <Plus className="h-3 w-3" aria-hidden="true" />
+                            <span>{suggestion}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Preferred Employment Types (Multiple) */}
+                  <div className="border-t border-[#F1F5F9] pt-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="flex items-center gap-1.5 text-xs font-semibold text-[#334155]">
+                          <Briefcase className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                          <span>Tipe Pekerjaan Diminati</span>
+                        </p>
+                        <p className="mt-1 text-xs text-[#5B6779]">
+                          Pilih satu atau lebih tipe kontrak kerja. Jika kosong, semua tipe dianggap
+                          fleksibel.
+                        </p>
+                      </div>
+                      {preferredEmploymentTypesInput.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreferredEmploymentTypesInput([])}
+                          className="min-h-[44px] cursor-pointer px-1 text-xs font-semibold text-[#5B6779] hover:text-[#111827] hover:underline lg:min-h-[28px]"
+                        >
+                          Semua Fleksibel
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {EMPLOYMENT_TYPES.map((type) => {
+                        const selected = preferredEmploymentTypesInput.includes(type);
+                        return (
+                          <button
+                            key={type}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => handleToggleEmploymentType(type)}
+                            className={cn(
+                              "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors lg:min-h-[36px]",
+                              selected
+                                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                                : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E]",
+                            )}
+                          >
+                            {selected ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+                            <span>{EMPLOYMENT_TYPE_LABELS[type]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Preferred Experience Levels (Multiple) */}
+                  <div className="border-t border-[#F1F5F9] pt-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="flex items-center gap-1.5 text-xs font-semibold text-[#334155]">
+                          <GraduationCap
+                            className="h-3.5 w-3.5 text-[#0F766E]"
+                            aria-hidden="true"
+                          />
+                          <span>Level Pengalaman</span>
+                        </p>
+                        <p className="mt-1 text-xs text-[#5B6779]">
+                          Membantu memisahkan posisi magang mahasiswa, fresh graduate, dan level
+                          berpengalaman.
+                        </p>
+                      </div>
+                      {preferredExperienceLevelsInput.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreferredExperienceLevelsInput([])}
+                          className="min-h-[44px] cursor-pointer px-1 text-xs font-semibold text-[#5B6779] hover:text-[#111827] hover:underline lg:min-h-[28px]"
+                        >
+                          Semua Fleksibel
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {EXPERIENCE_LEVELS.map((level) => {
+                        const selected = preferredExperienceLevelsInput.includes(level);
+                        return (
+                          <button
+                            key={level}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => handleToggleExperienceLevel(level)}
+                            className={cn(
+                              "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors lg:min-h-[36px]",
+                              selected
+                                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                                : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E]",
+                            )}
+                          >
+                            {selected ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+                            <span>{EXPERIENCE_LEVEL_LABELS[level] ?? level}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Preferred City */}
+                  <div className="border-t border-[#F1F5F9] pt-5">
                     <div className="flex items-center justify-between gap-2">
                       <label
                         htmlFor="profile-preferred-city"
@@ -1290,6 +1726,113 @@ export function ProfileWorkspace({
                     </div>
                   </div>
 
+                  {/* Salary Preferences (Optional & Non-Destructive) */}
+                  <div className="border-t border-[#F1F5F9] pt-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label
+                        htmlFor="profile-preferred-salary-min"
+                        className="flex items-center gap-1.5 text-xs font-semibold text-[#334155]"
+                      >
+                        <Wallet className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                        <span>Target Gaji Bulanan Minimum (Opsional)</span>
+                      </label>
+                      {preferredSalaryMinInput.trim().length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreferredSalaryMinInput("")}
+                          className="min-h-[44px] cursor-pointer px-1 text-xs font-semibold text-[#5B6779] hover:text-[#111827] hover:underline lg:min-h-[28px]"
+                        >
+                          Tidak Diatur
+                        </button>
+                      ) : null}
+                    </div>
+                    <p className="mt-1 text-xs text-[#5B6779]">
+                      Hanya tampil sebagai penanda visual di kartu lowongan yang mencantumkan gaji.
+                      Lowongan tanpa nominal gaji tetap ditampilkan.
+                    </p>
+
+                    <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <div className="relative flex-1">
+                        <span className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-sm font-semibold text-[#5B6779]">
+                          Rp
+                        </span>
+                        <input
+                          id="profile-preferred-salary-min"
+                          type="number"
+                          inputMode="numeric"
+                          min={MIN_PREFERRED_SALARY_IDR}
+                          max={MAX_PREFERRED_SALARY_IDR}
+                          step={500_000}
+                          value={preferredSalaryMinInput}
+                          onChange={(event) => setPreferredSalaryMinInput(event.target.value)}
+                          placeholder="5000000"
+                          className="min-h-[44px] w-full rounded-[9px] border border-[#CBD5E1] bg-white pr-14 pl-10 text-sm text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60"
+                        />
+                        <span className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-xs font-medium text-[#5B6779]">
+                          / bln
+                        </span>
+                      </div>
+                      {parsedSalaryPreview !== null ? (
+                        <span className="text-xs font-semibold text-[#0F766E]">
+                          {formatRupiahDisplay(parsedSalaryPreview)} / bulan
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      {SALARY_QUICK_PRESETS.map((preset) => {
+                        const selected =
+                          parsedSalaryPreview !== null && parsedSalaryPreview === preset.value;
+                        return (
+                          <button
+                            key={preset.value}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setPreferredSalaryMinInput(selected ? "" : String(preset.value))
+                            }
+                            className={cn(
+                              "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors lg:min-h-[34px]",
+                              selected
+                                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                                : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E]",
+                            )}
+                          >
+                            {selected ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : null}
+                            <span>{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <label
+                      htmlFor="profile-prefer-salary-disclosed"
+                      className={cn(
+                        "mt-4 flex min-h-[44px] cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors",
+                        preferSalaryDisclosedInput
+                          ? "border-[#99F6E4] bg-[#F0FDFA]"
+                          : "border-[#E5E7EB] bg-[#F9FAFB] hover:border-[#CBD5E1]",
+                      )}
+                    >
+                      <input
+                        id="profile-prefer-salary-disclosed"
+                        type="checkbox"
+                        checked={preferSalaryDisclosedInput}
+                        onChange={(event) => setPreferSalaryDisclosedInput(event.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1] accent-[#0F766E]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold text-[#111827]">
+                          Utamakan lowongan dengan info gaji saat memakai shortcut Katalog
+                        </span>
+                        <span className="mt-0.5 block text-xs text-[#5B6779]">
+                          Saat kamu menekan &ldquo;Terapkan Preferensi&rdquo; di halaman Lowongan,
+                          filter Gaji Ditampilkan akan ikut diaktifkan otomatis.
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+
                   {prefsFeedback ? (
                     <div
                       role="status"
@@ -1325,7 +1868,12 @@ export function ProfileWorkspace({
                       {hasSavedPreferences ||
                       preferredCityInput.trim().length > 0 ||
                       preferredWorkModeInput !== null ||
-                      preferredClustersInput.length > 0 ? (
+                      preferredClustersInput.length > 0 ||
+                      preferredRolesInput.length > 0 ||
+                      preferredEmploymentTypesInput.length > 0 ||
+                      preferredExperienceLevelsInput.length > 0 ||
+                      preferredSalaryMinInput.trim().length > 0 ||
+                      preferSalaryDisclosedInput ? (
                         <Button
                           type="button"
                           variant="ghost"

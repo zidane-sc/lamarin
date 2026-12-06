@@ -226,6 +226,11 @@ export async function GET(req: Request) {
               cvPreferredWorkMode: matchPrefs.preferredWorkMode,
               cvYearsOfExperience: cv.parsedProfile.years_of_experience,
               jobExperienceLevel: candidate.experienceLevel,
+              cvPreferredRoles: matchPrefs.preferredRoles,
+              cvPreferredEmploymentTypes: matchPrefs.preferredEmploymentTypes,
+              cvPreferredExperienceLevels: matchPrefs.preferredExperienceLevels,
+              jobTitle: candidate.title,
+              jobEmploymentType: candidate.employmentType,
             });
 
             return {

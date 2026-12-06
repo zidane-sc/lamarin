@@ -160,6 +160,28 @@ describe("security hardening migration & migration runner", () => {
     );
   });
 
+  it("0004_profile_job_preferences.sql adds constrained preference columns and scoped column-level grants", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(
+      currentDir,
+      "../../drizzle/0004_profile_job_preferences.sql",
+    );
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("ALTER TABLE public.profiles");
+    expect(sqlText).toContain("ADD COLUMN IF NOT EXISTS preferred_roles");
+    expect(sqlText).toContain("ADD COLUMN IF NOT EXISTS preferred_employment_types");
+    expect(sqlText).toContain("ADD COLUMN IF NOT EXISTS preferred_experience_levels");
+    expect(sqlText).toContain("ADD COLUMN IF NOT EXISTS preferred_salary_min");
+    expect(sqlText).toContain("ADD COLUMN IF NOT EXISTS prefer_salary_disclosed");
+    expect(sqlText).toContain("chk_profiles_preferred_roles_max");
+    expect(sqlText).toContain("chk_profiles_preferred_employment_types");
+    expect(sqlText).toContain("chk_profiles_preferred_experience_levels");
+    expect(sqlText).toContain("chk_profiles_preferred_salary_min");
+    expect(sqlText).toContain("IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')");
+    expect(sqlText).toContain("ON public.profiles TO authenticated;");
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -168,6 +190,7 @@ describe("security hardening migration & migration runner", () => {
       "0001_extensions_indexes_rls.sql",
       "0002_security_hardening_rls.sql",
       "0003_query_cache_and_key_monitoring.sql",
+      "0004_profile_job_preferences.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

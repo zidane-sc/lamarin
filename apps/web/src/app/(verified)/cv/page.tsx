@@ -1,4 +1,8 @@
-import { getActiveCvProfileForUser, listSavedApplicationsForUser } from "@lamarin/db";
+import {
+  getActiveCvProfileForUser,
+  getUserJobPreferences,
+  listSavedApplicationsForUser,
+} from "@lamarin/db";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import type { SavedBookmarkRef } from "@/components/catalog/JobBookmarkButton";
@@ -24,9 +28,10 @@ export default async function VerifiedCvPage() {
     redirect(`/verify-email?email=${encodeURIComponent(session.email)}`);
   }
 
-  const [cv, savedApplicationsRes] = await Promise.all([
+  const [cv, savedApplicationsRes, userPrefs] = await Promise.all([
     getActiveCvProfileForUser(session.userId),
     listSavedApplicationsForUser({ userId: session.userId, limit: 100 }).catch(() => null),
+    getUserJobPreferences(session.userId).catch(() => null),
   ]);
 
   const initialSavedJobMap: Record<string, SavedBookmarkRef> = {};
@@ -45,6 +50,8 @@ export default async function VerifiedCvPage() {
         initialCv={cv}
         userEmail={session.email}
         initialSavedJobMap={initialSavedJobMap}
+        preferredRoles={userPrefs?.preferredRoles ?? []}
+        preferredSalaryMin={userPrefs?.preferredSalaryMin ?? null}
       />
     </main>
   );

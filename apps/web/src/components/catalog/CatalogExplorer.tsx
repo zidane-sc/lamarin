@@ -1065,6 +1065,7 @@ export function CatalogExplorer({
           isLoading={aiSearch.isLoading}
           errorState={aiSearch.errorState}
           savedJobMap={savedJobMap}
+          preferredSalaryMin={userJobPreferences?.preferredSalaryMin ?? null}
           nowMs={nowMs}
           onSavedChange={handleSavedChange}
           onRetry={aiSearch.handleRetry}
@@ -1142,20 +1143,68 @@ export function CatalogExplorer({
           userJobPreferences &&
           (userJobPreferences.preferredCity ||
             userJobPreferences.preferredWorkMode ||
+            userJobPreferences.preferredClusters.length > 0 ||
+            (userJobPreferences.preferredRoles?.length ?? 0) > 0 ||
+            (userJobPreferences.preferredEmploymentTypes?.length ?? 0) > 0 ||
+            (userJobPreferences.preferredExperienceLevels?.length ?? 0) > 0 ||
+            (userJobPreferences.preferredSalaryMin ?? null) !== null ||
+            Boolean(userJobPreferences.preferSalaryDisclosed))
             ? (() => {
                 const targetCluster = userJobPreferences.preferredClusters[0] ?? "all";
                 const targetCity = userJobPreferences.preferredCity?.trim() ?? "";
                 const targetWorkModes = userJobPreferences.preferredWorkMode
                   ? [userJobPreferences.preferredWorkMode]
                   : [];
+                const targetEmploymentTypes = userJobPreferences.preferredEmploymentTypes ?? [];
+                const targetExperienceLevels = userJobPreferences.preferredExperienceLevels ?? [];
+                const targetHasSalaryOnly = Boolean(userJobPreferences.preferSalaryDisclosed);
+                const preferredRoles = userJobPreferences.preferredRoles ?? [];
+                const preferredSalaryMin = userJobPreferences.preferredSalaryMin ?? null;
+
+                const hasStructuredPrefs = Boolean(
+                  targetCluster !== "all" ||
+                    targetCity ||
+                    targetWorkModes.length > 0 ||
+                    targetEmploymentTypes.length > 0 ||
+                    targetExperienceLevels.length > 0 ||
+                    targetHasSalaryOnly,
+                );
+                const singleRoleFallbackQ =
+                  !hasStructuredPrefs && preferredRoles.length === 1
+                    ? (preferredRoles[0] ?? "")
+                    : "";
+
+                const sameStringSet = (a: readonly string[], b: readonly string[]) =>
+                  a.length === b.length && b.every((item) => a.includes(item));
 
                 const isPreferenceActive =
+                  (hasStructuredPrefs || singleRoleFallbackQ.length > 0) &&
                   query.cluster === targetCluster &&
                   query.city.trim().toLowerCase() === targetCity.toLowerCase() &&
+                  sameStringSet(query.workModes, targetWorkModes) &&
+                  sameStringSet(query.employmentTypes, targetEmploymentTypes) &&
+                  sameStringSet(query.experienceLevels, targetExperienceLevels) &&
+                  query.hasSalaryOnly === targetHasSalaryOnly &&
+                  (singleRoleFallbackQ.length === 0 ||
+                    query.q.trim().toLowerCase() === singleRoleFallbackQ.toLowerCase());
 
                 const summaryParts: string[] = [];
                 if (targetCluster !== "all") {
                   summaryParts.push(CLUSTER_META[targetCluster].label);
+                }
+                if (targetEmploymentTypes.length > 0) {
+                  summaryParts.push(
+                    targetEmploymentTypes
+                      .map((item) => EMPLOYMENT_TYPE_LABELS[item] ?? item)
+                      .join(" / "),
+                  );
+                }
+                if (targetExperienceLevels.length > 0) {
+                  summaryParts.push(
+                    targetExperienceLevels
+                      .map((item) => EXPERIENCE_LEVEL_SHORT_LABELS[item] ?? item)
+                      .join(" / "),
+                  );
                 }
                 if (userJobPreferences.preferredWorkMode) {
                   summaryParts.push(WORK_MODE_LABELS[userJobPreferences.preferredWorkMode]);
@@ -1163,11 +1212,117 @@ export function CatalogExplorer({
                 if (targetCity) {
                   summaryParts.push(targetCity);
                 }
+                if (targetHasSalaryOnly) {
+                  summaryParts.push("Info Gaji");
+                }
+                if (preferredSalaryMin !== null && preferredSalaryMin > 0) {
+                  const millions = preferredSalaryMin / 1_000_000;
+                  const formattedMillions = Number.isInteger(millions)
+                    ? String(millions)
+                    : millions.toFixed(1).replace(".", ",");
+                  summaryParts.push(
+                    preferredSalaryMin >= 1_000_000
+                      ? `Target ≥ Rp ${formattedMillions} jt`
+                      : `Target ≥ Rp ${Math.round(preferredSalaryMin / 1_000)} rb`,
+                  );
+                }
+                if (summaryParts.length === 0 && preferredRoles.length > 0) {
+                  summaryParts.push(preferredRoles.join(", "));
+                }
 
                 return (
+                  <div className="flex flex-col gap-2.5 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 text-xs shadow-card">
+                    <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
+                      <div className="flex min-w-0 items-center gap-2 text-[#334155]">
+                        <MapPin className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                        <p className="min-w-0 truncate">
+                          <span className="font-semibold text-[#111827]">Preferensi kamu:</span>{" "}
+                          <span className="text-[#5B6779]">{summaryParts.join(" · ")}</span>
+                        </p>
+                      </div>
 
+                      <div className="flex shrink-0 items-center gap-2">
+                        {hasStructuredPrefs || singleRoleFallbackQ.length > 0 ? (
+                          <button
+                            type="button"
+                            disabled={isRefreshing || isPreferenceActive}
+                            onClick={() => {
+                              const nextQuery: CatalogFilterQuery = {
+                                ...DEFAULT_CATALOG_FILTER_QUERY,
+                                sort: query.sort,
+                                q: singleRoleFallbackQ,
+                                cluster: targetCluster,
+                                city: targetCity,
+                                workModes: targetWorkModes,
+                                employmentTypes: [...targetEmploymentTypes],
+                                experienceLevels: [...targetExperienceLevels],
+                                hasSalaryOnly: targetHasSalaryOnly,
+                              };
+                              void runCatalogFetch(nextQuery);
+                            }}
+                            className={cn(
+                              "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[34px]",
+                              isPreferenceActive
+                                ? "cursor-default border-[#86EFAC] bg-[#DCFCE7] text-[#15803D]"
+                                : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]",
+                            )}
+                          >
+                            {isPreferenceActive ? (
+                              <>
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Preferensi Aktif</span>
+                              </>
+                            ) : (
+                              <span>Terapkan Preferensi</span>
+                            )}
+                          </button>
+                        ) : null}
 
+                        <Link
+                          href="/profile?tab=preferensi"
+                          className="inline-flex min-h-[44px] items-center px-2 text-xs font-semibold text-[#5B6779] hover:text-[#111827] hover:underline lg:min-h-[34px]"
+                        >
+                          Atur
+                        </Link>
+                      </div>
                     </div>
+
+                    {preferredRoles.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1F5F9] pt-2">
+                        <span className="text-[11px] font-medium text-[#5B6779]">
+                          Posisi incaran:
+                        </span>
+                        {preferredRoles.map((role) => {
+                          const roleActive =
+                            query.q.trim().toLowerCase() === role.trim().toLowerCase();
+                          return (
+                            <button
+                              key={role}
+                              type="button"
+                              aria-pressed={roleActive}
+                              disabled={isRefreshing}
+                              onClick={() => {
+                                void runCatalogFetch({
+                                  ...query,
+                                  q: roleActive ? "" : role,
+                                });
+                              }}
+                              className={cn(
+                                "inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition-colors lg:min-h-[30px]",
+                                roleActive
+                                  ? "border-[#0F766E] bg-[#0F766E] text-white"
+                                  : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E]",
+                              )}
+                            >
+                              {roleActive ? (
+                                <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              ) : null}
+                              <span>{role}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })()
@@ -1344,6 +1499,7 @@ export function CatalogExplorer({
                         bookmarkLoginHref={
                           !isAuthenticated ? `/login?next=/jobs/${job.id}` : "/verify-email"
                         }
+                        preferredSalaryMin={userJobPreferences?.preferredSalaryMin ?? null}
                         onSavedChange={handleSavedChange}
                       />
                     ))}

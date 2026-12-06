@@ -1,6 +1,7 @@
 import {
   getJobDetailById,
   getSavedApplicationsByJobIds,
+  getUserJobPreferences,
   isValidUuid,
   listSimilarJobs,
 } from "@lamarin/db";
@@ -92,13 +93,19 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
   ]);
 
   const emptySimilarSavedMap: Record<string, SavedBookmarkRef> = {};
-  const similarSavedMap: Record<string, SavedBookmarkRef> =
-    session?.isVerified && similarJobs.length > 0
-      ? await getSavedApplicationsByJobIds(
-          session.userId,
-          similarJobs.map((item) => item.id),
-        ).catch(() => emptySimilarSavedMap)
-      : emptySimilarSavedMap;
+  const [similarSavedMap, userPrefs] = session?.isVerified
+    ? await Promise.all([
+        similarJobs.length > 0
+          ? getSavedApplicationsByJobIds(
+              session.userId,
+              similarJobs.map((item) => item.id),
+            ).catch(() => emptySimilarSavedMap)
+          : Promise.resolve(emptySimilarSavedMap),
+        getUserJobPreferences(session.userId).catch(() => null),
+      ])
+    : [emptySimilarSavedMap, null];
+
+  const preferredSalaryMin = userPrefs?.preferredSalaryMin ?? null;
 
   const nowMs = Date.now();
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
@@ -111,6 +118,19 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
     "full",
   );
   const { text: salaryText, hasExplicitSalary } = formatCatalogSalaryDisplay(job);
+  const effectiveSalaryIdr =
+    hasExplicitSalary &&
+    preferredSalaryMin !== null &&
+    preferredSalaryMin > 0 &&
+    (job.salaryCurrency || "IDR").toUpperCase() === "IDR"
+      ? (job.salaryMax ?? job.salaryMin)
+      : null;
+  const salaryAlignment: "meets" | "below" | null =
+    effectiveSalaryIdr !== null && preferredSalaryMin !== null
+      ? effectiveSalaryIdr >= preferredSalaryMin
+        ? "meets"
+        : "below"
+      : null;
   const updatedAge = formatRelativeAgeId(job.lastSeenAt, nowMs);
   const postedAge = job.postedAt ? formatRelativeAgeId(job.postedAt, nowMs) : null;
   const locationDisplay = job.city?.trim() || job.locationRaw?.trim() || "Indonesia";
@@ -221,6 +241,15 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                 >
                   {salaryText}
                 </p>
+                {salaryAlignment === "meets" ? (
+                  <p className="mt-1 text-[11px] font-semibold text-[#15803D]">
+                    Sesuai target gaji kamu
+                  </p>
+                ) : salaryAlignment === "below" ? (
+                  <p className="mt-1 text-[11px] font-medium text-[#B45309]">
+                    Di bawah target gaji kamu
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -375,6 +404,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                   savedApplication={similarSavedMap[simJob.id] ?? null}
                   canBookmark={Boolean(session?.isVerified)}
                   bookmarkLoginHref={!session ? `/login?next=/jobs/${simJob.id}` : "/verify-email"}
+                  preferredSalaryMin={preferredSalaryMin}
                 />
               ))}
             </div>

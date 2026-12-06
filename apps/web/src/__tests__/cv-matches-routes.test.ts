@@ -1789,6 +1789,11 @@ describe("M4 CV & Job Matches API routes", () => {
       preferredCity: "Bandung",
       preferredWorkMode: "remote",
       preferredClusters: ["uiux-design"],
+      preferredRoles: ["Product Designer"],
+      preferredEmploymentTypes: ["full_time"],
+      preferredExperienceLevels: ["junior"],
+      preferredSalaryMin: 7_000_000,
+      preferSalaryDisclosed: false,
     });
     mocks.findTopVectorJobCandidatesForCv.mockResolvedValue({
       locked: false,
@@ -1840,6 +1845,11 @@ describe("M4 CV & Job Matches API routes", () => {
         cvPreferredWorkMode: "remote",
         cvCluster: "uiux-design",
         cvClusters: ["uiux-design"],
+        cvPreferredRoles: ["Product Designer"],
+        cvPreferredEmploymentTypes: ["full_time"],
+        cvPreferredExperienceLevels: ["junior"],
+        jobTitle: "Product Designer",
+        jobEmploymentType: "full_time",
       }),
     );
     expect(mocks.batchUpsertJobMatchReviews).toHaveBeenCalledTimes(1);

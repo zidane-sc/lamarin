@@ -24,6 +24,7 @@ export interface MonogramJobCardProps {
   canBookmark?: boolean;
   bookmarkLoginHref?: string;
   showBookmark?: boolean;
+  preferredSalaryMin?: number | null;
   onSavedChange?: (jobId: string, next: SavedBookmarkRef | null) => void;
 }
 
@@ -121,6 +122,7 @@ export function MonogramJobCard({
   canBookmark = false,
   bookmarkLoginHref,
   showBookmark = true,
+  preferredSalaryMin = null,
   onSavedChange,
 }: MonogramJobCardProps) {
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
@@ -133,6 +135,19 @@ export function MonogramJobCard({
   );
   const clusterLabel = CLUSTER_META[job.categoryCluster]?.label ?? "Karier Digital";
   const { text: salaryText, hasExplicitSalary } = formatCatalogSalaryDisplay(job);
+  const effectiveSalaryIdr =
+    hasExplicitSalary &&
+    preferredSalaryMin !== null &&
+    preferredSalaryMin > 0 &&
+    (job.salaryCurrency || "IDR").toUpperCase() === "IDR"
+      ? (job.salaryMax ?? job.salaryMin)
+      : null;
+  const salaryAlignment: "meets" | "below" | null =
+    effectiveSalaryIdr !== null && preferredSalaryMin !== null
+      ? effectiveSalaryIdr >= preferredSalaryMin
+        ? "meets"
+        : "below"
+      : null;
   const cityText = job.city?.trim();
   const locationFact = cityText ? `${workModeLabel} · ${cityText}` : workModeLabel;
   const skillBadges = buildSkillBadges(job);
@@ -234,7 +249,14 @@ export function MonogramJobCard({
               )}
               aria-hidden="true"
             />
-            <span className="truncate">{salaryText}</span>
+            <span className="truncate">
+              {salaryText}
+              {salaryAlignment === "meets" ? (
+                <span className="font-semibold text-[#15803D]"> · Sesuai target</span>
+              ) : salaryAlignment === "below" ? (
+                <span className="font-medium text-[#B45309]"> · Di bawah target</span>
+              ) : null}
+            </span>
           </span>
         </div>
 

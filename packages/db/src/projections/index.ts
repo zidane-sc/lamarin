@@ -181,6 +181,11 @@ export const PROFILE_SETTINGS_COLUMNS = {
   preferredCity: profiles.preferredCity,
   preferredWorkMode: profiles.preferredWorkMode,
   preferredClusters: profiles.preferredClusters,
+  preferredRoles: profiles.preferredRoles,
+  preferredEmploymentTypes: profiles.preferredEmploymentTypes,
+  preferredExperienceLevels: profiles.preferredExperienceLevels,
+  preferredSalaryMin: profiles.preferredSalaryMin,
+  preferSalaryDisclosed: profiles.preferSalaryDisclosed,
   createdAt: profiles.createdAt,
   updatedAt: profiles.updatedAt,
 } as const;
@@ -192,4 +197,9 @@ export const USER_JOB_PREFERENCES_COLUMNS = {
   preferredCity: profiles.preferredCity,
   preferredWorkMode: profiles.preferredWorkMode,
   preferredClusters: profiles.preferredClusters,
+  preferredRoles: profiles.preferredRoles,
+  preferredEmploymentTypes: profiles.preferredEmploymentTypes,
+  preferredExperienceLevels: profiles.preferredExperienceLevels,
+  preferredSalaryMin: profiles.preferredSalaryMin,
+  preferSalaryDisclosed: profiles.preferSalaryDisclosed,
 } as const;

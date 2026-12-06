@@ -199,6 +199,8 @@ export {
   getUserProfileAuth,
   getUserProfileRole,
   getUserProfileSettings,
+  MAX_PREFERRED_ROLES,
+  MAX_PREFERRED_SALARY_IDR,
   type UpdateUserProfileSettingsInput,
   type UserJobPreferencesRecord,
   type UserProfileAuthRecord,

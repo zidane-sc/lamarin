@@ -105,6 +105,20 @@ describe("profiles repository", () => {
         preferredCity: "  Bandung  ",
         preferredWorkMode: "remote",
         preferredClusters: ["software-it", "software-it", "invalid-cluster", "uiux-design"],
+        preferredRoles: [
+          "  Backend   Engineer ",
+          "backend engineer",
+          "x",
+          "UI/UX Designer",
+          "Data Analyst",
+          "Product Manager",
+          "QA Engineer",
+          "Extra Sixth Role",
+        ],
+        preferredEmploymentTypes: ["internship", "full_time", "internship", "invalid_type"],
+        preferredExperienceLevels: ["intern", "fresh_grad", "intern", "invalid_level"],
+        preferredSalaryMin: 6_500_000.9,
+        preferSalaryDisclosed: true,
       },
     ]);
 
@@ -113,11 +127,27 @@ describe("profiles repository", () => {
       preferredCity: "Bandung",
       preferredWorkMode: "remote",
       preferredClusters: ["software-it", "uiux-design"],
+      preferredRoles: [
+        "Backend Engineer",
+        "UI/UX Designer",
+        "Data Analyst",
+        "Product Manager",
+        "QA Engineer",
+      ],
+      preferredEmploymentTypes: ["internship", "full_time"],
+      preferredExperienceLevels: ["intern", "fresh_grad"],
+      preferredSalaryMin: 6_500_000,
+      preferSalaryDisclosed: true,
     });
     expect(mockState.queries[0]?.keys).toEqual([
       "preferredCity",
       "preferredWorkMode",
       "preferredClusters",
+      "preferredRoles",
+      "preferredEmploymentTypes",
+      "preferredExperienceLevels",
+      "preferredSalaryMin",
+      "preferSalaryDisclosed",
     ]);
   });
 
@@ -134,6 +164,11 @@ describe("profiles repository", () => {
         preferredCity: null,
         preferredWorkMode: "hybrid",
         preferredClusters: ["data-analytics"],
+        preferredRoles: ["Data Analyst", "BI Analyst"],
+        preferredEmploymentTypes: ["internship", "full_time"],
+        preferredExperienceLevels: ["intern", "fresh_grad"],
+        preferredSalaryMin: 5_000_000,
+        preferSalaryDisclosed: true,
         createdAt: now,
         updatedAt: now,
       },
@@ -145,12 +180,22 @@ describe("profiles repository", () => {
       preferredCity: "   ",
       preferredWorkMode: "hybrid",
       preferredClusters: ["data-analytics", "data-analytics"],
+      preferredRoles: ["Data Analyst", "data analyst", "BI Analyst"],
+      preferredEmploymentTypes: ["internship", "full_time", "internship"],
+      preferredExperienceLevels: ["intern", "fresh_grad"],
+      preferredSalaryMin: 5_000_000,
+      preferSalaryDisclosed: true,
     });
 
     expect(updated?.fullName).toBe("Budi Santoso");
     expect(updated?.preferredCity).toBeNull();
     expect(updated?.preferredWorkMode).toBe("hybrid");
     expect(updated?.preferredClusters).toEqual(["data-analytics"]);
+    expect(updated?.preferredRoles).toEqual(["Data Analyst", "BI Analyst"]);
+    expect(updated?.preferredEmploymentTypes).toEqual(["internship", "full_time"]);
+    expect(updated?.preferredExperienceLevels).toEqual(["intern", "fresh_grad"]);
+    expect(updated?.preferredSalaryMin).toBe(5_000_000);
+    expect(updated?.preferSalaryDisclosed).toBe(true);
 
     const query = mockState.queries[0];
     expect(query?.kind).toBe("update");
@@ -160,6 +205,11 @@ describe("profiles repository", () => {
       preferredCity: null,
       preferredWorkMode: "hybrid",
       preferredClusters: ["data-analytics"],
+      preferredRoles: ["Data Analyst", "BI Analyst"],
+      preferredEmploymentTypes: ["internship", "full_time"],
+      preferredExperienceLevels: ["intern", "fresh_grad"],
+      preferredSalaryMin: 5_000_000,
+      preferSalaryDisclosed: true,
     });
     expect(query?.set).not.toHaveProperty("role");
     expect(query?.set).not.toHaveProperty("email");

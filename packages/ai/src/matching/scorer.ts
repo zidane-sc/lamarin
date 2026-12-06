@@ -1,4 +1,4 @@
-import type { CategoryCluster, ExperienceLevel, WorkMode } from "@lamarin/db";
+import type { CategoryCluster, EmploymentType, ExperienceLevel, WorkMode } from "@lamarin/db";
 
 export type JobMatchLabel = "Sangat Cocok" | "Cocok" | "Cukup Cocok" | "Kurang Cocok";
 
@@ -17,6 +17,11 @@ export interface ComputeJobMatchInput {
   cvPreferredWorkMode?: WorkMode | null;
   cvYearsOfExperience?: number | null;
   jobExperienceLevel?: ExperienceLevel;
+  cvPreferredRoles?: readonly string[];
+  cvPreferredEmploymentTypes?: readonly EmploymentType[];
+  cvPreferredExperienceLevels?: readonly ExperienceLevel[];
+  jobTitle?: string | null;
+  jobEmploymentType?: EmploymentType;
 }
 
 export interface ComputedJobMatch {
@@ -321,44 +326,177 @@ function computeLocationAndWorkModePoints(
   return jobWorkMode === "hybrid" ? 16 : 10;
 }
 
+const ROLE_MODIFIER_STOPWORDS: Readonly<Record<string, true>> = {
+  dan: true,
+  di: true,
+  untuk: true,
+  the: true,
+  and: true,
+  or: true,
+  in: true,
+  for: true,
+  of: true,
+  intern: true,
+  internship: true,
+  magang: true,
+  junior: true,
+  jr: true,
+  senior: true,
+  sr: true,
+  mid: true,
+  fresh: true,
+  graduate: true,
+  grad: true,
+  staff: true,
+  officer: true,
+  associate: true,
+  specialist: true,
+};
+
+const SHORT_ROLE_ACRONYMS: Readonly<Record<string, true>> = {
+  qa: true,
+  hr: true,
+  bi: true,
+  ml: true,
+  ai: true,
+  go: true,
+  it: true,
+  pr: true,
+  ui: true,
+  ux: true,
+};
+
+function normalizeRolePhrase(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/\bui\s*[/\-&]?\s*ux\b/g, "uiux")
+    .replace(/\bfull[\s-]+stack\b/g, "fullstack")
+    .replace(/\bfront[\s-]+end\b/g, "frontend")
+    .replace(/\bback[\s-]+end\b/g, "backend")
+    .replace(/\bquality\s+assurance\b/g, "qa")
+    .replace(/\bbusiness\s+intelligence\b/g, "bi")
+    .replace(/\bhuman\s+resources?\b/g, "hr")
+    .replace(/\bfe\b/g, "frontend")
+    .replace(/\bbe\b/g, "backend")
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractCoreRoleTokens(normalizedPhrase: string): string[] {
+  const allTokens = normalizedPhrase.split(" ").filter((token) => token.length > 0);
+  const coreTokens = allTokens.filter(
+    (token) =>
+      !Object.hasOwn(ROLE_MODIFIER_STOPWORDS, token) &&
+      (token.length >= 3 || Object.hasOwn(SHORT_ROLE_ACRONYMS, token)),
+  );
+  if (coreTokens.length > 0) {
+    return coreTokens;
+  }
+  return allTokens.filter((token) => token.length >= 2);
+}
+
+function computeRoleTitleAdjustment(
+  cvPreferredRoles: readonly string[] | undefined,
+  jobTitle: string | null | undefined,
+): number {
+  if (!cvPreferredRoles || cvPreferredRoles.length === 0 || !jobTitle) {
+    return 0;
+  }
+
+  const normalizedTitle = normalizeRolePhrase(jobTitle);
+  if (!normalizedTitle) {
+    return 0;
+  }
+
+  const titleTokenSet = new Set(normalizedTitle.split(" ").filter((token) => token.length > 0));
+  let hasNonEmptyRole = false;
+  let bestScore = -8;
+
+  for (const rawRole of cvPreferredRoles) {
+    const normalizedRole = normalizeRolePhrase(rawRole);
+    if (!normalizedRole) {
+      continue;
+    }
+    hasNonEmptyRole = true;
+
+    const coreTokens = extractCoreRoleTokens(normalizedRole);
+    if (
+      normalizedTitle.includes(normalizedRole) ||
+      (coreTokens.length > 0 && coreTokens.every((token) => titleTokenSet.has(token)))
+    ) {
+      return 8;
+    }
+
+    if (coreTokens.some((token) => titleTokenSet.has(token))) {
+      bestScore = Math.max(bestScore, 4);
+    }
+  }
+
+  return hasNonEmptyRole ? bestScore : 0;
+}
+
+function computeEmploymentTypeAdjustment(
+  cvPreferredEmploymentTypes: readonly EmploymentType[] | undefined,
+  jobEmploymentType: EmploymentType | undefined,
+): number {
+  if (
+    !cvPreferredEmploymentTypes ||
+    cvPreferredEmploymentTypes.length === 0 ||
+    jobEmploymentType === undefined
+  ) {
+    return 0;
+  }
+
+  return cvPreferredEmploymentTypes.includes(jobEmploymentType) ? 4 : -20;
+}
+
 function computeExperiencePoints(
   cvYearsOfExperience: number | null | undefined,
   jobExperienceLevel: ExperienceLevel | undefined,
+  cvPreferredExperienceLevels?: readonly ExperienceLevel[],
 ): number {
+  const hasPreferredLevels = Boolean(
+    cvPreferredExperienceLevels && cvPreferredExperienceLevels.length > 0,
+  );
+
+  let yoePoints = 18;
   if (
-    jobExperienceLevel === undefined ||
-    cvYearsOfExperience === null ||
-    cvYearsOfExperience === undefined ||
-    !Number.isFinite(cvYearsOfExperience)
+    jobExperienceLevel !== undefined &&
+    cvYearsOfExperience !== null &&
+    cvYearsOfExperience !== undefined &&
+    Number.isFinite(cvYearsOfExperience)
   ) {
-    return 18;
+    const yoe = Math.max(0, cvYearsOfExperience);
+    switch (jobExperienceLevel) {
+      case "intern":
+        yoePoints = yoe <= 1 ? 25 : yoe <= 2 ? 18 : 10;
+        break;
+      case "fresh_grad":
+        yoePoints = yoe <= 1.5 ? 25 : yoe <= 3 ? 18 : 10;
+        break;
+      case "junior":
+        yoePoints = yoe <= 3 ? 25 : yoe <= 5 ? 16 : 10;
+        break;
+      case "mid":
+        yoePoints = yoe >= 1 && yoe <= 5 ? 25 : yoe >= 0.5 && yoe < 1 ? 17 : yoe > 5 ? 20 : 12;
+        break;
+      case "senior":
+        yoePoints = yoe >= 4 ? 25 : yoe >= 1.5 ? 14 : 2;
+        break;
+    }
   }
 
-  const yoe = Math.max(0, cvYearsOfExperience);
-
-  switch (jobExperienceLevel) {
-    case "intern":
-      if (yoe <= 1) return 25;
-      if (yoe <= 2) return 18;
-      return 10;
-    case "fresh_grad":
-      if (yoe <= 1.5) return 25;
-      if (yoe <= 3) return 18;
-      return 10;
-    case "junior":
-      if (yoe <= 3) return 25;
-      if (yoe <= 5) return 16;
-      return 10;
-    case "mid":
-      if (yoe >= 1 && yoe <= 5) return 25;
-      if (yoe >= 0.5 && yoe < 1) return 17;
-      if (yoe > 5) return 20;
-      return 12;
-    case "senior":
-      if (yoe >= 4) return 25;
-      if (yoe >= 1.5) return 14;
-      return 2;
+  if (!hasPreferredLevels || jobExperienceLevel === undefined || !cvPreferredExperienceLevels) {
+    return yoePoints;
   }
+
+  if (cvPreferredExperienceLevels.includes(jobExperienceLevel)) {
+    return 25;
+  }
+
+  return Math.max(2, yoePoints - 14);
 }
 
 export function deriveMatchLabel(overallScore: number): JobMatchLabel {
@@ -450,10 +588,21 @@ export function computeJobMatchScore(input: ComputeJobMatchInput): ComputedJobMa
   const experiencePoints = computeExperiencePoints(
     input.cvYearsOfExperience,
     input.jobExperienceLevel,
+    input.cvPreferredExperienceLevels,
   );
+  const employmentAdjustment = computeEmploymentTypeAdjustment(
+    input.cvPreferredEmploymentTypes,
+    input.jobEmploymentType,
+  );
+  const roleAdjustment = computeRoleTitleAdjustment(input.cvPreferredRoles, input.jobTitle);
   const fitScore = Math.max(
     0,
-    Math.min(100, Math.round(clusterPoints + locationPoints + experiencePoints)),
+    Math.min(
+      100,
+      Math.round(
+        clusterPoints + locationPoints + experiencePoints + employmentAdjustment + roleAdjustment,
+      ),
+    ),
   );
 
   let resolvedSimilarity: number | null = null;
@@ -469,7 +618,9 @@ export function computeJobMatchScore(input: ComputeJobMatchInput): ComputedJobMa
       ? calibrateVectorSimilarity(resolvedSimilarity)
       : Math.max(25, Math.min(85, Math.round(0.65 * skillScore + 0.35 * clusterNormalized)));
 
+  const explicitlyPrefersSenior = Boolean(input.cvPreferredExperienceLevels?.includes("senior"));
   const hasOverLevelSeniorMismatch =
+    !explicitlyPrefersSenior &&
     input.jobExperienceLevel === "senior" &&
     input.cvYearsOfExperience !== null &&
     input.cvYearsOfExperience !== undefined &&

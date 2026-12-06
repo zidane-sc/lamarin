@@ -145,6 +145,23 @@ export const profiles = pgTable(
       .$type<CategoryCluster[]>()
       .notNull()
       .default(sql`'{}'::text[]`),
+    preferredRoles: text("preferred_roles")
+      .array()
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    preferredEmploymentTypes: text("preferred_employment_types")
+      .array()
+      .$type<EmploymentType[]>()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    preferredExperienceLevels: text("preferred_experience_levels")
+      .array()
+      .$type<ExperienceLevel[]>()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    preferredSalaryMin: integer("preferred_salary_min"),
+    preferSalaryDisclosed: boolean("prefer_salary_disclosed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -158,6 +175,19 @@ export const profiles = pgTable(
     check(
       "chk_profiles_preferred_work_mode",
       sql`${table.preferredWorkMode} IS NULL OR ${table.preferredWorkMode} IN ('remote', 'hybrid', 'onsite')`,
+    ),
+    check("chk_profiles_preferred_roles_max", sql`cardinality(${table.preferredRoles}) <= 5`),
+    check(
+      "chk_profiles_preferred_employment_types",
+      sql`${table.preferredEmploymentTypes} <@ ARRAY['internship', 'full_time', 'part_time', 'contract', 'freelance']::text[]`,
+    ),
+    check(
+      "chk_profiles_preferred_experience_levels",
+      sql`${table.preferredExperienceLevels} <@ ARRAY['intern', 'fresh_grad', 'junior', 'mid', 'senior']::text[]`,
+    ),
+    check(
+      "chk_profiles_preferred_salary_min",
+      sql`${table.preferredSalaryMin} IS NULL OR (${table.preferredSalaryMin} >= 0 AND ${table.preferredSalaryMin} <= 1000000000)`,
     ),
   ],
 );

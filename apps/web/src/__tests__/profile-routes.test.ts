@@ -109,6 +109,11 @@ function makeProfileSettingsRecord(overrides: Record<string, unknown> = {}) {
     preferredCity: null,
     preferredWorkMode: null,
     preferredClusters: [],
+    preferredRoles: [],
+    preferredEmploymentTypes: [],
+    preferredExperienceLevels: [],
+    preferredSalaryMin: null,
+    preferSalaryDisclosed: false,
     createdAt: new Date("2026-12-01T00:00:00.000Z"),
     updatedAt: new Date("2026-12-02T00:00:00.000Z"),
     ...overrides,
@@ -152,6 +157,11 @@ describe("Profile & Account Settings APIs + Helpers", () => {
       preferredCity: null,
       preferredWorkMode: null,
       preferredClusters: [],
+      preferredRoles: [],
+      preferredEmploymentTypes: [],
+      preferredExperienceLevels: [],
+      preferredSalaryMin: null,
+      preferSalaryDisclosed: false,
     });
     updateUserProfileSettingsMock.mockResolvedValue(makeProfileSettingsRecord());
     getActiveCvProfileForUserMock.mockResolvedValue(null);
@@ -210,6 +220,11 @@ describe("Profile & Account Settings APIs + Helpers", () => {
           preferredCity: "Bandung",
           preferredWorkMode: "remote",
           preferredClusters: ["uiux-design", "product-ops"],
+          preferredRoles: ["Product Designer", "UI/UX Designer"],
+          preferredEmploymentTypes: ["internship", "full_time"],
+          preferredExperienceLevels: ["intern", "fresh_grad"],
+          preferredSalaryMin: 6_000_000,
+          preferSalaryDisclosed: true,
         },
       );
 
@@ -217,6 +232,9 @@ describe("Profile & Account Settings APIs + Helpers", () => {
         city: "Bandung",
         preferredWorkMode: "remote",
         clusters: ["uiux-design", "product-ops"],
+        preferredRoles: ["Product Designer", "UI/UX Designer"],
+        preferredEmploymentTypes: ["internship", "full_time"],
+        preferredExperienceLevels: ["intern", "fresh_grad"],
       });
     });
 
@@ -234,6 +252,9 @@ describe("Profile & Account Settings APIs + Helpers", () => {
         city: "Surabaya",
         preferredWorkMode: null,
         clusters: ["data-analytics"],
+        preferredRoles: [],
+        preferredEmploymentTypes: [],
+        preferredExperienceLevels: [],
       });
     });
 
@@ -396,6 +417,140 @@ describe("Profile & Account Settings APIs + Helpers", () => {
       expect(serverUpdateUserMock).toHaveBeenCalledWith({
         data: { full_name: "Budi Pratama" },
       });
+      expect(batchUpsertJobMatchReviewsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("PATCH /api/profile validates extended preferences and skips match recalculation when only salary preferences change", async () => {
+      const tooManyRolesRes = await patchProfile(
+        new Request("https://app.lamarin.id/api/profile", {
+          method: "PATCH",
+          headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify({
+            preferredRoles: ["Role 1", "Role 2", "Role 3", "Role 4", "Role 5", "Role 6"],
+          }),
+        }),
+      );
+      expect(tooManyRolesRes.status).toBe(400);
+
+      const lowSalaryRes = await patchProfile(
+        new Request("https://app.lamarin.id/api/profile", {
+          method: "PATCH",
+          headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify({
+            preferredSalaryMin: 100_000,
+          }),
+        }),
+      );
+      expect(lowSalaryRes.status).toBe(400);
+      expect(updateUserProfileSettingsMock).not.toHaveBeenCalled();
+
+      updateUserProfileSettingsMock.mockResolvedValueOnce(
+        makeProfileSettingsRecord({
+          preferredSalaryMin: 6_000_000,
+          preferSalaryDisclosed: true,
+        }),
+      );
+
+      const salaryOnlyRes = await patchProfile(
+        new Request("https://app.lamarin.id/api/profile", {
+          method: "PATCH",
+          headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify({
+            preferredSalaryMin: 6_000_000,
+            preferSalaryDisclosed: true,
+          }),
+        }),
+      );
+      expect(salaryOnlyRes.status).toBe(200);
+      const salaryJson = (await salaryOnlyRes.json()) as {
+        data: {
+          profile: { preferredSalaryMin: number | null; preferSalaryDisclosed: boolean };
+          matchesRecalculated: boolean;
+        };
+      };
+      expect(salaryJson.data.profile.preferredSalaryMin).toBe(6_000_000);
+      expect(salaryJson.data.profile.preferSalaryDisclosed).toBe(true);
+      expect(salaryJson.data.matchesRecalculated).toBe(false);
+      expect(getActiveCvProfileForUserMock).not.toHaveBeenCalled();
+
+      updateUserProfileSettingsMock.mockResolvedValueOnce(
+        makeProfileSettingsRecord({
+          preferredRoles: ["Backend Engineer", "Fullstack Developer"],
+          preferredEmploymentTypes: ["internship", "full_time"],
+          preferredExperienceLevels: ["intern", "fresh_grad"],
+        }),
+      );
+      getActiveCvProfileForUserMock.mockResolvedValueOnce({
+        id: CV_ID,
+        parsedProfile: {
+          skills: ["Go", "PostgreSQL"],
+          years_of_experience: 0.5,
+          inferred_clusters: ["software-it"],
+          preferred_city: "Jakarta",
+        },
+      });
+      findTopVectorJobCandidatesForCvMock.mockResolvedValueOnce({
+        locked: false,
+        cvFound: true,
+        usedVectorSearch: true,
+        candidates: [
+          {
+            id: JOB_ID,
+            sourcePortal: "glints",
+            sourceUrl: "https://glints.com/id/jobs/be",
+            title: "Backend Engineer Intern",
+            companyName: "Tech Nusantara",
+            companyLogoUrl: null,
+            locationRaw: "Jakarta",
+            city: "Jakarta",
+            workMode: "hybrid",
+            employmentType: "internship",
+            categoryCluster: "software-it",
+            experienceLevel: "intern",
+            salaryMin: 4_000_000,
+            salaryMax: 5_000_000,
+            salaryCurrency: "IDR",
+            summaryShort: "Backend Go",
+            requiredSkills: ["Go", "PostgreSQL"],
+            preferredSkills: [],
+            isFeatured: false,
+            status: "active",
+            postedAt: new Date("2026-12-01T00:00:00.000Z"),
+            lastSeenAt: new Date("2026-12-01T00:00:00.000Z"),
+            vectorDistance: 0.2,
+          },
+        ],
+      });
+
+      const fullPrefsRes = await patchProfile(
+        new Request("https://app.lamarin.id/api/profile", {
+          method: "PATCH",
+          headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify({
+            preferredRoles: ["Backend Engineer", "Fullstack Developer"],
+            preferredEmploymentTypes: ["internship", "full_time"],
+            preferredExperienceLevels: ["intern", "fresh_grad"],
+          }),
+        }),
+      );
+      expect(fullPrefsRes.status).toBe(200);
+      const fullJson = (await fullPrefsRes.json()) as {
+        data: {
+          profile: {
+            preferredRoles: string[];
+            preferredEmploymentTypes: string[];
+            preferredExperienceLevels: string[];
+          };
+          matchesRecalculated: boolean;
+        };
+      };
+      expect(fullJson.data.profile.preferredRoles).toEqual([
+        "Backend Engineer",
+        "Fullstack Developer",
+      ]);
+      expect(fullJson.data.profile.preferredEmploymentTypes).toEqual(["internship", "full_time"]);
+      expect(fullJson.data.profile.preferredExperienceLevels).toEqual(["intern", "fresh_grad"]);
+      expect(fullJson.data.matchesRecalculated).toBe(true);
       expect(batchUpsertJobMatchReviewsMock).toHaveBeenCalledTimes(1);
     });
   });

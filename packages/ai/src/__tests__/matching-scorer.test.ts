@@ -461,6 +461,54 @@ describe("45/35/20 deterministic match scorer", () => {
     expect(internJob.overallScore).toBeGreaterThan(singleSkillSeniorJob.overallScore);
     expect(internJob.overallScore - singleSkillSeniorJob.overallScore).toBeGreaterThanOrEqual(15);
   });
+
+  it("incorporates preferred roles, employment types, and experience levels into fitScore without breaking defaults", () => {
+    const baseInput = {
+      vectorSimilarity: 0.72,
+      cvSkills: ["TypeScript", "React"],
+      jobRequiredSkills: ["TypeScript", "React"],
+      cvCluster: "software-it" as const,
+      jobCluster: "software-it" as const,
+      cvCity: "Bandung",
+      jobCity: "Jakarta",
+      jobWorkMode: "hybrid" as const,
+      cvYearsOfExperience: 0.5,
+      jobExperienceLevel: "intern" as const,
+      jobEmploymentType: "internship" as const,
+      jobTitle: "Frontend Developer Intern",
+    };
+
+    const alignedPrefs = computeJobMatchScore({
+      ...baseInput,
+      cvPreferredRoles: ["Backend Engineer", "Frontend Developer"],
+      cvPreferredEmploymentTypes: ["internship", "part_time"],
+      cvPreferredExperienceLevels: ["intern", "fresh_grad"],
+    });
+
+    const mismatchedPrefs = computeJobMatchScore({
+      ...baseInput,
+      jobTitle: "Enterprise Account Executive",
+      jobEmploymentType: "full_time",
+      jobExperienceLevel: "mid",
+      cvPreferredRoles: ["Backend Engineer", "Frontend Developer"],
+      cvPreferredEmploymentTypes: ["internship"],
+      cvPreferredExperienceLevels: ["intern"],
+    });
+
+    expect(alignedPrefs.fitScore).toBeGreaterThan(mismatchedPrefs.fitScore);
+    expect(alignedPrefs.fitScore - mismatchedPrefs.fitScore).toBeGreaterThanOrEqual(40);
+    expect(alignedPrefs.overallScore).toBeGreaterThan(mismatchedPrefs.overallScore);
+
+    // Role abbreviation matching (UI/UX, QA)
+    const acronymMatch = computeJobMatchScore({
+      ...baseInput,
+      jobTitle: "Quality Assurance Engineer",
+      cvPreferredRoles: ["QA Engineer"],
+      cvPreferredEmploymentTypes: ["internship"],
+      cvPreferredExperienceLevels: ["intern"],
+    });
+    expect(acronymMatch.fitScore).toBeGreaterThanOrEqual(85);
+  });
 });
 
 describe("Deep tactical advice prompt zero-PII guarantee and fallback", () => {

@@ -4,6 +4,8 @@ import {
   AI_SEARCH_HOURLY_LIMIT,
   type AiQuotaStatus,
   type CategoryCluster,
+  type EmploymentType,
+  type ExperienceLevel,
   getActiveCvProfileForUser,
   getAiUsageQuotaStatus,
   getUserProfileSettings,
@@ -29,6 +31,11 @@ export interface ProfileSettingsClientDto {
   preferredCity: string | null;
   preferredWorkMode: WorkMode | null;
   preferredClusters: CategoryCluster[];
+  preferredRoles: string[];
+  preferredEmploymentTypes: EmploymentType[];
+  preferredExperienceLevels: ExperienceLevel[];
+  preferredSalaryMin: number | null;
+  preferSalaryDisclosed: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -186,6 +193,11 @@ export async function getProfileOverviewForSession(
         preferredCity: profileRecord.preferredCity,
         preferredWorkMode: profileRecord.preferredWorkMode,
         preferredClusters: profileRecord.preferredClusters,
+        preferredRoles: profileRecord.preferredRoles,
+        preferredEmploymentTypes: profileRecord.preferredEmploymentTypes,
+        preferredExperienceLevels: profileRecord.preferredExperienceLevels,
+        preferredSalaryMin: profileRecord.preferredSalaryMin,
+        preferSalaryDisclosed: profileRecord.preferSalaryDisclosed,
         createdAt: profileRecord.createdAt.toISOString(),
         updatedAt: profileRecord.updatedAt.toISOString(),
       }
@@ -199,6 +211,11 @@ export async function getProfileOverviewForSession(
         preferredCity: null,
         preferredWorkMode: null,
         preferredClusters: [],
+        preferredRoles: [],
+        preferredEmploymentTypes: [],
+        preferredExperienceLevels: [],
+        preferredSalaryMin: null,
+        preferSalaryDisclosed: false,
         createdAt: nowIso,
         updatedAt: nowIso,
       };

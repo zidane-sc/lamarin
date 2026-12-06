@@ -301,6 +301,11 @@ export async function POST(req: Request, context: RouteContext) {
             cvPreferredWorkMode: matchPrefs.preferredWorkMode,
             cvYearsOfExperience: cv.parsedProfile.years_of_experience,
             jobExperienceLevel: job.experienceLevel,
+            cvPreferredRoles: matchPrefs.preferredRoles,
+            cvPreferredEmploymentTypes: matchPrefs.preferredEmploymentTypes,
+            cvPreferredExperienceLevels: matchPrefs.preferredExperienceLevels,
+            jobTitle: job.title,
+            jobEmploymentType: job.employmentType,
           });
 
       const startedAt = Date.now();
