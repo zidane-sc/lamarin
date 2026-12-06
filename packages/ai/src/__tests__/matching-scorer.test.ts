@@ -499,15 +499,29 @@ describe("45/35/20 deterministic match scorer", () => {
     expect(alignedPrefs.fitScore - mismatchedPrefs.fitScore).toBeGreaterThanOrEqual(40);
     expect(alignedPrefs.overallScore).toBeGreaterThan(mismatchedPrefs.overallScore);
 
-    // Role abbreviation matching (UI/UX, QA)
-    const acronymMatch = computeJobMatchScore({
+    // Selecting internship under Tipe Pekerjaan + fresh_grad under Level Pengalaman
+    // must still match internship jobs (whose jobExperienceLevel is "intern") without penalty.
+    const internWithFreshGradLevel = computeJobMatchScore({
       ...baseInput,
-      jobTitle: "Quality Assurance Engineer",
-      cvPreferredRoles: ["QA Engineer"],
-      cvPreferredEmploymentTypes: ["internship"],
-      cvPreferredExperienceLevels: ["intern"],
+      jobTitle: "Frontend Developer Intern",
+      jobEmploymentType: "internship",
+      jobExperienceLevel: "intern",
+      cvPreferredRoles: ["Frontend Developer"],
+      cvPreferredEmploymentTypes: ["internship", "full_time"],
+      cvPreferredExperienceLevels: ["fresh_grad"],
     });
-    expect(acronymMatch.fitScore).toBeGreaterThanOrEqual(85);
+    expect(internWithFreshGradLevel.fitScore).toBeGreaterThanOrEqual(90);
+
+    const internNotWanted = computeJobMatchScore({
+      ...baseInput,
+      jobTitle: "Frontend Developer Intern",
+      jobEmploymentType: "internship",
+      jobExperienceLevel: "intern",
+      cvPreferredRoles: ["Frontend Developer"],
+      cvPreferredEmploymentTypes: ["full_time"],
+      cvPreferredExperienceLevels: ["fresh_grad"],
+    });
+    expect(internWithFreshGradLevel.fitScore - internNotWanted.fitScore).toBeGreaterThanOrEqual(25);
   });
 });
 

@@ -20,13 +20,7 @@ export const PROFILE_EMPLOYMENT_TYPES = [
   "freelance",
 ] as const;
 
-export const PROFILE_EXPERIENCE_LEVELS = [
-  "intern",
-  "fresh_grad",
-  "junior",
-  "mid",
-  "senior",
-] as const;
+export const PROFILE_EXPERIENCE_LEVELS = ["fresh_grad", "junior", "mid", "senior"] as const;
 
 export const MAX_PREFERRED_ROLES = 5 as const;
 export const MIN_PREFERRED_SALARY_IDR = 500_000 as const;
@@ -78,7 +72,7 @@ export const patchProfileBodySchema = z
       .max(MAX_PREFERRED_ROLES, "Maksimal 5 target posisi dapat dipilih.")
       .optional(),
     preferredEmploymentTypes: z.array(z.enum(PROFILE_EMPLOYMENT_TYPES)).max(5).optional(),
-    preferredExperienceLevels: z.array(z.enum(PROFILE_EXPERIENCE_LEVELS)).max(5).optional(),
+    preferredExperienceLevels: z.array(z.enum(PROFILE_EXPERIENCE_LEVELS)).max(4).optional(),
     preferredSalaryMin: z
       .number()
       .int("Target gaji minimum harus berupa bilangan bulat.")

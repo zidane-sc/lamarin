@@ -147,12 +147,16 @@ describe("Expanded Job Preferences UI integration", () => {
     expect(html).toContain("Backend Engineer");
     expect(html).toContain("Fullstack Developer");
     expect(html).toContain("Tipe Pekerjaan Diminati");
+    expect(html).toContain("Magang / Intern");
     expect(html).toContain("Level Pengalaman");
+    expect(html).toContain("Fresh Graduate");
+    expect(html).not.toContain("Mahasiswa / Magang");
     expect(html).toContain("Target Gaji Bulanan Minimum (Opsional)");
     expect(html).toContain("Utamakan lowongan dengan info gaji saat memakai shortcut Katalog");
     expect(html).toContain("Lihat Lowongan Sesuai Preferensi");
     expect(html).toContain("type=internship%2Cfull_time");
-    expect(html).toContain("level=intern%2Cfresh_grad");
+    expect(html).toContain("level=fresh_grad");
+    expect(html).not.toContain("level=intern");
     expect(html).toContain("has_salary=true");
   });
 
@@ -177,6 +181,7 @@ describe("Expanded Job Preferences UI integration", () => {
     );
 
     expect(html).toContain("Preferensi kamu:");
+    expect(html).not.toContain("Magang / Fresh Grad");
     expect(html).toContain("Terapkan Preferensi");
     expect(html).toContain("Posisi incaran:");
     expect(html).toContain("Backend Engineer");

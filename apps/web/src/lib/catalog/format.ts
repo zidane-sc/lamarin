@@ -34,6 +34,36 @@ export const EXPERIENCE_LEVELS = [
   "senior",
 ] as const satisfies readonly ExperienceLevel[];
 
+/**
+ * Experience levels exposed in UI filter panels and profile preference settings.
+ * "intern" is intentionally excluded so "Magang / Intern" lives solely under Tipe Pekerjaan.
+ */
+export const SELECTABLE_EXPERIENCE_LEVELS = [
+  "fresh_grad",
+  "junior",
+  "mid",
+  "senior",
+] as const satisfies readonly ExperienceLevel[];
+
+const SELECTABLE_EXPERIENCE_LEVEL_SET: ReadonlySet<string> = new Set(SELECTABLE_EXPERIENCE_LEVELS);
+
+export function normalizeSelectableExperienceLevels(
+  levels: readonly ExperienceLevel[] | null | undefined,
+): ExperienceLevel[] {
+  if (!Array.isArray(levels)) {
+    return [];
+  }
+  const seen = new Set<ExperienceLevel>();
+  const result: ExperienceLevel[] = [];
+  for (const level of levels) {
+    if (SELECTABLE_EXPERIENCE_LEVEL_SET.has(level) && !seen.has(level)) {
+      seen.add(level);
+      result.push(level);
+    }
+  }
+  return result;
+}
+
 export const POSTED_WITHIN_OPTIONS = [7, 30] as const;
 
 export const PORTAL_KEYS = [

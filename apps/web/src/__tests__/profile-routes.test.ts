@@ -477,7 +477,7 @@ describe("Profile & Account Settings APIs + Helpers", () => {
         makeProfileSettingsRecord({
           preferredRoles: ["Backend Engineer", "Fullstack Developer"],
           preferredEmploymentTypes: ["internship", "full_time"],
-          preferredExperienceLevels: ["intern", "fresh_grad"],
+          preferredExperienceLevels: ["fresh_grad", "junior"],
         }),
       );
       getActiveCvProfileForUserMock.mockResolvedValueOnce({
@@ -522,6 +522,17 @@ describe("Profile & Account Settings APIs + Helpers", () => {
         ],
       });
 
+      const rejectedInternLevelRes = await patchProfile(
+        new Request("https://app.lamarin.id/api/profile", {
+          method: "PATCH",
+          headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+          body: JSON.stringify({
+            preferredExperienceLevels: ["intern", "fresh_grad"],
+          }),
+        }),
+      );
+      expect(rejectedInternLevelRes.status).toBe(400);
+
       const fullPrefsRes = await patchProfile(
         new Request("https://app.lamarin.id/api/profile", {
           method: "PATCH",
@@ -529,7 +540,7 @@ describe("Profile & Account Settings APIs + Helpers", () => {
           body: JSON.stringify({
             preferredRoles: ["Backend Engineer", "Fullstack Developer"],
             preferredEmploymentTypes: ["internship", "full_time"],
-            preferredExperienceLevels: ["intern", "fresh_grad"],
+            preferredExperienceLevels: ["fresh_grad", "junior"],
           }),
         }),
       );
@@ -549,7 +560,7 @@ describe("Profile & Account Settings APIs + Helpers", () => {
         "Fullstack Developer",
       ]);
       expect(fullJson.data.profile.preferredEmploymentTypes).toEqual(["internship", "full_time"]);
-      expect(fullJson.data.profile.preferredExperienceLevels).toEqual(["intern", "fresh_grad"]);
+      expect(fullJson.data.profile.preferredExperienceLevels).toEqual(["fresh_grad", "junior"]);
       expect(fullJson.data.matchesRecalculated).toBe(true);
       expect(batchUpsertJobMatchReviewsMock).toHaveBeenCalledTimes(1);
     });

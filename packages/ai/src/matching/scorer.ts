@@ -456,6 +456,8 @@ function computeExperiencePoints(
   cvYearsOfExperience: number | null | undefined,
   jobExperienceLevel: ExperienceLevel | undefined,
   cvPreferredExperienceLevels?: readonly ExperienceLevel[],
+  jobEmploymentType?: EmploymentType,
+  cvPreferredEmploymentTypes?: readonly EmploymentType[],
 ): number {
   const hasPreferredLevels = Boolean(
     cvPreferredExperienceLevels && cvPreferredExperienceLevels.length > 0,
@@ -492,7 +494,15 @@ function computeExperiencePoints(
     return yoePoints;
   }
 
-  if (cvPreferredExperienceLevels.includes(jobExperienceLevel)) {
+  const matchedInternshipViaEmploymentType =
+    jobExperienceLevel === "intern" &&
+    (jobEmploymentType === undefined || jobEmploymentType === "internship") &&
+    Boolean(cvPreferredEmploymentTypes?.includes("internship"));
+
+  if (
+    cvPreferredExperienceLevels.includes(jobExperienceLevel) ||
+    matchedInternshipViaEmploymentType
+  ) {
     return 25;
   }
 
@@ -589,6 +599,8 @@ export function computeJobMatchScore(input: ComputeJobMatchInput): ComputedJobMa
     input.cvYearsOfExperience,
     input.jobExperienceLevel,
     input.cvPreferredExperienceLevels,
+    input.jobEmploymentType,
+    input.cvPreferredEmploymentTypes,
   );
   const employmentAdjustment = computeEmploymentTypeAdjustment(
     input.cvPreferredEmploymentTypes,

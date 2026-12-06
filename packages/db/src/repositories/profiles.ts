@@ -41,8 +41,7 @@ const VALID_EMPLOYMENT_TYPE_MAP: Readonly<Record<EmploymentType, true>> = {
   freelance: true,
 };
 
-const VALID_EXPERIENCE_LEVEL_MAP: Readonly<Record<ExperienceLevel, true>> = {
-  intern: true,
+const VALID_EXPERIENCE_LEVEL_MAP: Readonly<Record<Exclude<ExperienceLevel, "intern">, true>> = {
   fresh_grad: true,
   junior: true,
   mid: true,

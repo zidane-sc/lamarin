@@ -41,7 +41,8 @@ import {
   EMPLOYMENT_TYPE_LABELS,
   EMPLOYMENT_TYPES,
   EXPERIENCE_LEVEL_LABELS,
-  EXPERIENCE_LEVELS,
+  normalizeSelectableExperienceLevels,
+  SELECTABLE_EXPERIENCE_LEVELS,
   WORK_MODE_LABELS,
   WORK_MODES,
 } from "@/lib/catalog/format";
@@ -302,7 +303,7 @@ export function ProfileWorkspace({
   >(initialOverview.profile.preferredEmploymentTypes);
   const [preferredExperienceLevelsInput, setPreferredExperienceLevelsInput] = useState<
     ExperienceLevel[]
-  >(initialOverview.profile.preferredExperienceLevels);
+  >(() => normalizeSelectableExperienceLevels(initialOverview.profile.preferredExperienceLevels));
   const [preferredCityInput, setPreferredCityInput] = useState<string>(
     initialOverview.profile.preferredCity ?? "",
   );
@@ -387,13 +388,18 @@ export function ProfileWorkspace({
     return trimmed && trimmed.length > 0 ? trimmed : overview.profile.email;
   }, [overview.profile.fullName, overview.profile.email]);
 
+  const normalizedSavedExperienceLevels = useMemo(
+    () => normalizeSelectableExperienceLevels(overview.profile.preferredExperienceLevels),
+    [overview.profile.preferredExperienceLevels],
+  );
+
   const hasSavedPreferences = Boolean(
     overview.profile.preferredCity ||
       overview.profile.preferredWorkMode ||
       overview.profile.preferredClusters.length > 0 ||
       overview.profile.preferredRoles.length > 0 ||
       overview.profile.preferredEmploymentTypes.length > 0 ||
-      overview.profile.preferredExperienceLevels.length > 0 ||
+      normalizedSavedExperienceLevels.length > 0 ||
       overview.profile.preferredSalaryMin !== null ||
       overview.profile.preferSalaryDisclosed,
   );
@@ -407,7 +413,7 @@ export function ProfileWorkspace({
         overview.profile.preferredWorkMode ||
         overview.profile.preferredClusters.length > 0 ||
         overview.profile.preferredEmploymentTypes.length > 0 ||
-        overview.profile.preferredExperienceLevels.length > 0 ||
+        normalizedSavedExperienceLevels.length > 0 ||
         overview.profile.preferSalaryDisclosed,
     );
     const qs = buildCatalogQueryString(
@@ -421,13 +427,13 @@ export function ProfileWorkspace({
         city: overview.profile.preferredCity ?? "",
         workModes: overview.profile.preferredWorkMode ? [overview.profile.preferredWorkMode] : [],
         employmentTypes: overview.profile.preferredEmploymentTypes,
-        experienceLevels: overview.profile.preferredExperienceLevels,
+        experienceLevels: normalizedSavedExperienceLevels,
         hasSalaryOnly: overview.profile.preferSalaryDisclosed,
       },
       { includeCursor: false },
     );
     return qs ? `/jobs?${qs}` : "/jobs";
-  }, [hasSavedPreferences, overview.profile]);
+  }, [hasSavedPreferences, normalizedSavedExperienceLevels, overview.profile]);
 
   const roleSuggestions = useMemo(() => {
     const selectedLower = new Set(preferredRolesInput.map((item) => item.toLowerCase()));
@@ -658,7 +664,9 @@ export function ProfileWorkspace({
       setPreferredClustersInput(updatedProfile.preferredClusters);
       setPreferredRolesInput(updatedProfile.preferredRoles);
       setPreferredEmploymentTypesInput(updatedProfile.preferredEmploymentTypes);
-      setPreferredExperienceLevelsInput(updatedProfile.preferredExperienceLevels);
+      setPreferredExperienceLevelsInput(
+        normalizeSelectableExperienceLevels(updatedProfile.preferredExperienceLevels),
+      );
       setPreferredSalaryMinInput(
         updatedProfile.preferredSalaryMin !== null ? String(updatedProfile.preferredSalaryMin) : "",
       );
@@ -786,7 +794,9 @@ export function ProfileWorkspace({
       preferredClusters: preferredClustersInput,
       preferredRoles: effectiveRoles,
       preferredEmploymentTypes: preferredEmploymentTypesInput,
-      preferredExperienceLevels: preferredExperienceLevelsInput,
+      preferredExperienceLevels: normalizeSelectableExperienceLevels(
+        preferredExperienceLevelsInput,
+      ),
       preferredSalaryMin: salaryMinValue,
       preferSalaryDisclosed: preferSalaryDisclosedInput,
     });
@@ -1522,8 +1532,8 @@ export function ProfileWorkspace({
                           <span>Level Pengalaman</span>
                         </p>
                         <p className="mt-1 text-xs text-[#5B6779]">
-                          Membantu memisahkan posisi magang mahasiswa, fresh graduate, dan level
-                          berpengalaman.
+                          Pilih jenjang pengalaman yang diincar (Fresh Graduate hingga Senior).
+                          Untuk magang, pilih Magang / Intern di Tipe Pekerjaan.
                         </p>
                       </div>
                       {preferredExperienceLevelsInput.length > 0 ? (
@@ -1538,7 +1548,7 @@ export function ProfileWorkspace({
                     </div>
 
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {EXPERIENCE_LEVELS.map((level) => {
+                      {SELECTABLE_EXPERIENCE_LEVELS.map((level) => {
                         const selected = preferredExperienceLevelsInput.includes(level);
                         return (
                           <button

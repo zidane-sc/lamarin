@@ -116,7 +116,7 @@ describe("profiles repository", () => {
           "Extra Sixth Role",
         ],
         preferredEmploymentTypes: ["internship", "full_time", "internship", "invalid_type"],
-        preferredExperienceLevels: ["intern", "fresh_grad", "intern", "invalid_level"],
+        preferredExperienceLevels: ["intern", "fresh_grad", "junior", "intern", "invalid_level"],
         preferredSalaryMin: 6_500_000.9,
         preferSalaryDisclosed: true,
       },
@@ -135,7 +135,7 @@ describe("profiles repository", () => {
         "QA Engineer",
       ],
       preferredEmploymentTypes: ["internship", "full_time"],
-      preferredExperienceLevels: ["intern", "fresh_grad"],
+      preferredExperienceLevels: ["fresh_grad", "junior"],
       preferredSalaryMin: 6_500_000,
       preferSalaryDisclosed: true,
     });
@@ -166,7 +166,7 @@ describe("profiles repository", () => {
         preferredClusters: ["data-analytics"],
         preferredRoles: ["Data Analyst", "BI Analyst"],
         preferredEmploymentTypes: ["internship", "full_time"],
-        preferredExperienceLevels: ["intern", "fresh_grad"],
+        preferredExperienceLevels: ["fresh_grad"],
         preferredSalaryMin: 5_000_000,
         preferSalaryDisclosed: true,
         createdAt: now,
@@ -193,7 +193,7 @@ describe("profiles repository", () => {
     expect(updated?.preferredClusters).toEqual(["data-analytics"]);
     expect(updated?.preferredRoles).toEqual(["Data Analyst", "BI Analyst"]);
     expect(updated?.preferredEmploymentTypes).toEqual(["internship", "full_time"]);
-    expect(updated?.preferredExperienceLevels).toEqual(["intern", "fresh_grad"]);
+    expect(updated?.preferredExperienceLevels).toEqual(["fresh_grad"]);
     expect(updated?.preferredSalaryMin).toBe(5_000_000);
     expect(updated?.preferSalaryDisclosed).toBe(true);
 
@@ -207,7 +207,7 @@ describe("profiles repository", () => {
       preferredClusters: ["data-analytics"],
       preferredRoles: ["Data Analyst", "BI Analyst"],
       preferredEmploymentTypes: ["internship", "full_time"],
-      preferredExperienceLevels: ["intern", "fresh_grad"],
+      preferredExperienceLevels: ["fresh_grad"],
       preferredSalaryMin: 5_000_000,
       preferSalaryDisclosed: true,
     });

@@ -710,12 +710,31 @@ export async function listActiveJobs(
     conditions.push(eq(jobs.categoryCluster, input.cluster));
   }
 
-  if (input.employmentTypes && input.employmentTypes.length > 0) {
-    conditions.push(inArray(jobs.employmentType, [...input.employmentTypes]));
-  }
+  const requestedTypes = input.employmentTypes ?? [];
+  const requestedLevels = input.experienceLevels ?? [];
 
-  if (input.experienceLevels && input.experienceLevels.length > 0) {
-    conditions.push(inArray(jobs.experienceLevel, [...input.experienceLevels]));
+  if (
+    requestedTypes.length > 0 &&
+    requestedLevels.length > 0 &&
+    requestedTypes.includes("internship") &&
+    !requestedLevels.includes("intern")
+  ) {
+    const nonInternshipTypes = requestedTypes.filter((type) => type !== "internship");
+    if (nonInternshipTypes.length > 0) {
+      conditions.push(
+        sql`(${eq(jobs.employmentType, "internship")} OR (${inArray(jobs.employmentType, nonInternshipTypes)} AND ${inArray(jobs.experienceLevel, [...requestedLevels])}))`,
+      );
+    } else {
+      conditions.push(eq(jobs.employmentType, "internship"));
+    }
+  } else {
+    if (requestedTypes.length > 0) {
+      conditions.push(inArray(jobs.employmentType, [...requestedTypes]));
+    }
+
+    if (requestedLevels.length > 0) {
+      conditions.push(inArray(jobs.experienceLevel, [...requestedLevels]));
+    }
   }
 
   if (input.workModes && input.workModes.length > 0) {

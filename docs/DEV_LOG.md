@@ -149,3 +149,13 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
   - **Aset QR Code Pameran:** `docs/design/lamarin-demo-qr.png` (`1024×1024`) dan `docs/design/lamarin-demo-qr.svg` dibuat & terverifikasi *decode* ke `https://lamarin-drab.vercel.app`.
 - **Status Rilis Akhir (`M7` Tuntas):**
   - Seluruh prasyarat produksi selesai dan terverifikasi: `12/12` env var Vercel (`sin1`), GitHub Actions cron + manual dispatch (`47176627993`), Brevo Custom SMTP + brand email templates (`{{ .TokenHash }}`), akun admin pemilik terkonfirmasi + reset kata sandi & login admin `/admin/scraper` terverifikasi pemilik, serta aset QR code pameran (`docs/design/lamarin-demo-qr.png`/`.svg`). *(Opsional di kemudian hari: aktifkan Google OAuth di Supabase Providers bila ingin login 1-klik Google.)*
+
+---
+
+## Pembaruan Pasca-M7 — Profil, Preferensi Loker Diperluas, & Konsistensi Filter Magang (`2026-12-05` – `2026-12-07`)
+- **Keputusan Desain Filter & Preferensi (`4bd79cf` + Sinkronisasi `/profile`):**
+  - Opsi **`Magang / Intern`** dikonsolidasikan **hanya di bawah `Tipe Pekerjaan`** (`employment_type = 'internship'`), **tidak** diduplikasi di **`Level Pengalaman`** (hanya `Fresh Graduate`, `Junior 1–2 thn`, `Menengah 3–5 thn`, `Senior 5+ thn` via `SELECTABLE_EXPERIENCE_LEVELS`).
+  - Memperbaiki inkonsistensi di `/profile?tab=preferensi` (`ProfileWorkspace.tsx`), validasi `PATCH /api/profile` (`PROFILE_EXPERIENCE_LEVELS`), dan normalisasi baca/tulis `profiles.preferred_experience_levels` agar opsi `Mahasiswa / Magang` (`intern`) tidak lagi muncul/tersimpan sebagai duplikat di *Level Pengalaman* (sementara DB check constraint `0004` dan URL `?level=intern` tetap kompatibel ke belakang).
+  - Menambahkan jembatan deterministik di `listActiveJobs` (`packages/db`) dan `computeJobMatchScore` (`packages/ai`): saat pengguna memilih `Magang / Intern` di **Tipe Pekerjaan** bersama `Fresh Graduate` (atau level lain) di **Level Pengalaman**, lowongan `internship` (yang di DB berlevel `intern`) tetap ikut tampil di `/jobs` dan tidak terkena penalti level di skor kecocokan CV.
+- **Migrasi `0004_profile_job_preferences.sql` & Verifikasi Live:**
+  - Terpasang di Supabase produksi (`preferred_roles`, `preferred_employment_types`, `preferred_experience_levels`, `preferred_salary_min`, `prefer_salary_disclosed`), teruji lewat unit test workspace dan verifikasi browser langsung di `https://lamarin-drab.vercel.app/jobs`.

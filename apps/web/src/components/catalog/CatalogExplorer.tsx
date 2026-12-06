@@ -41,8 +41,10 @@ import {
   EMPLOYMENT_TYPE_LABELS,
   EXPERIENCE_LEVEL_SHORT_LABELS,
   getPortalDisplayLabel,
+  normalizeSelectableExperienceLevels,
   PORTAL_KEYS,
   POSTED_WITHIN_OPTIONS,
+  SELECTABLE_EXPERIENCE_LEVELS,
   SORT_LABELS,
   WORK_MODE_LABELS,
   WORK_MODES,
@@ -62,13 +64,6 @@ const ORDERED_EMPLOYMENT_TYPES: readonly EmploymentType[] = [
   "contract",
   "part_time",
   "freelance",
-];
-
-const ORDERED_EXPERIENCE_LEVELS: readonly ExperienceLevel[] = [
-  "fresh_grad",
-  "junior",
-  "mid",
-  "senior",
 ];
 
 interface ParsedJobsApiSuccess {
@@ -738,7 +733,7 @@ export function CatalogExplorer({
             Level Pengalaman
           </h3>
           <div className="mt-2.5 flex flex-wrap gap-2">
-            {ORDERED_EXPERIENCE_LEVELS.map((level) => {
+            {SELECTABLE_EXPERIENCE_LEVELS.map((level) => {
               const active = query.experienceLevels.includes(level);
               const count = facets.experienceLevels?.[level];
               return (
@@ -1146,7 +1141,8 @@ export function CatalogExplorer({
             userJobPreferences.preferredClusters.length > 0 ||
             (userJobPreferences.preferredRoles?.length ?? 0) > 0 ||
             (userJobPreferences.preferredEmploymentTypes?.length ?? 0) > 0 ||
-            (userJobPreferences.preferredExperienceLevels?.length ?? 0) > 0 ||
+            normalizeSelectableExperienceLevels(userJobPreferences.preferredExperienceLevels)
+              .length > 0 ||
             (userJobPreferences.preferredSalaryMin ?? null) !== null ||
             Boolean(userJobPreferences.preferSalaryDisclosed))
             ? (() => {
@@ -1156,7 +1152,9 @@ export function CatalogExplorer({
                   ? [userJobPreferences.preferredWorkMode]
                   : [];
                 const targetEmploymentTypes = userJobPreferences.preferredEmploymentTypes ?? [];
-                const targetExperienceLevels = userJobPreferences.preferredExperienceLevels ?? [];
+                const targetExperienceLevels = normalizeSelectableExperienceLevels(
+                  userJobPreferences.preferredExperienceLevels,
+                );
                 const targetHasSalaryOnly = Boolean(userJobPreferences.preferSalaryDisclosed);
                 const preferredRoles = userJobPreferences.preferredRoles ?? [];
                 const preferredSalaryMin = userJobPreferences.preferredSalaryMin ?? null;

@@ -358,6 +358,36 @@ describe("jobs & status repositories", () => {
       expect(compiled.params).toContain("fresh_grad");
       expect(compiled.params).toContain(7);
     }
+
+    mockState.selectCalls = [];
+    await listActiveJobs({
+      employmentTypes: ["internship", "full_time"],
+      experienceLevels: ["fresh_grad"],
+    });
+
+    const bridgedWhere = mockState.selectCalls[0]?.whereExpr;
+    expect(bridgedWhere).toBeDefined();
+    if (bridgedWhere) {
+      const compiled = dialect.sqlToQuery(bridgedWhere);
+      expect(compiled.sql).toContain("employment_type");
+      expect(compiled.sql).toContain("experience_level");
+      expect(compiled.sql).toContain(" OR ");
+      expect(compiled.params).toEqual(
+        expect.arrayContaining(["active", "internship", "full_time", "fresh_grad"]),
+      );
+    }
+
+    mockState.selectCalls = [];
+    await listActiveJobs({
+      employmentTypes: ["internship"],
+      experienceLevels: ["fresh_grad"],
+    });
+    const internOnlyWhere = mockState.selectCalls[0]?.whereExpr;
+    expect(internOnlyWhere).toBeDefined();
+    if (internOnlyWhere) {
+      const compiled = dialect.sqlToQuery(internOnlyWhere);
+      expect(compiled.params).toEqual(["active", "internship"]);
+    }
   });
 
   it("rejects mismatched cursor sort mode and falls back match_desc to featured_recent without activeCvId", async () => {

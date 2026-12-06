@@ -254,7 +254,7 @@ Agar kuota `gemini-2.5-flash` Free Tier tidak habis oleh fitur berulang atau bac
   $$\text{Overall Score} = \text{round}\big(0.45 \times S_{\text{vector}} + 0.35 \times S_{\text{skill}} + 0.20 \times S_{\text{fit}}\big)$$
   - **$S_{\text{vector}}$ (Bobot 45%):** `clamp(((cosine_similarity - 0.35) / 0.55) * 100, 0, 100)` — mengkalibrasi rentang cosine embedding nyata (`0.35–0.90`) ke skala intuitif `0–100`.
   - **$S_{\text{skill}}$ (Bobot 35%):** Rasio kecocokan skill CV terhadap `required_skills` (bobot 80%) + `preferred_skills` (bobot 20%) setelah normalisasi kamus sinonim ringan (`go`↔`golang`, `ts`↔`typescript`, `pg`↔`postgresql`, `figma`/`ui design`, dll.). Menghasilkan daftar eksplisit **`matched_skills[]`** dan **`missing_skills[]`**.
-  - **$S_{\text{fit}}$ (Bobot 20%):** Kecocokan level pengalaman (`intern`/`fresh_grad`/`junior` = 10 poin), kecocokan klaster bidang (5 poin), dan kesesuaian lokasi/mode kerja (`remote` atau kota cocok = 5 poin).
+  - **$S_{\text{fit}}$ (Bobot 20%):** Kecocokan level pengalaman (`intern`/`fresh_grad`/`junior`, termasuk jembatan preferensi `internship` pada tipe pekerjaan agar lowongan magang tidak terkena penalti level), kecocokan klaster bidang, kesesuaian lokasi/mode kerja, serta penyesuaian deterministik dari `preferred_roles`, `preferred_employment_types`, dan `preferred_experience_levels`.
 - **On-Demand Deep LLM Match Advice (`Saran Taktis AI`):** Saat user mengklik *"Analisis Mendalam Kecocokan"* pada suatu lowongan, backend mengecek cache `job_match_reviews(cv_profile_id, job_id)`. Jika belum ada (dan kuota `5 req/hari` belum habis), panggil `gemini-2.5-flash` untuk menghasilkan saran taktis spesifik (*mengapa cocok, celah terpenting, 2 poin CV yang perlu ditonjolkan, dan 3 pertanyaan wawancara kemungkinan besar muncul*) lalu simpan permanen ke DB (`Tersimpan · Cache AI`).
 
 #### C. Hybrid AI Natural Language Search (`POST /api/search/ai` — `0 Flash LLM`, Embedding Only)
@@ -279,6 +279,7 @@ Ekstensi wajib: `CREATE EXTENSION IF NOT EXISTS vector;`, `CREATE EXTENSION IF N
    - `email_verified_at timestamptz` *(sinkron otomatis dari `auth.users.email_confirmed_at`)*
    - `role text NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin'))`
    - `preferred_city text`, `preferred_work_mode text`, `preferred_clusters text[] DEFAULT '{}'`
+   - `preferred_roles text[] NOT NULL DEFAULT '{}'` *(maks. 5 target posisi)*, `preferred_employment_types text[] NOT NULL DEFAULT '{}'` (`internship | full_time | part_time | contract | freelance`), `preferred_experience_levels text[] NOT NULL DEFAULT '{}'` *(di UI/API hanya `fresh_grad | junior | mid | senior`; opsi `Magang / Intern` dikelola khusus melalui `preferred_employment_types` agar tidak duplikat, sementara DB check constraint menjaga kompatibilitas historis `intern`)*, `preferred_salary_min integer`, `prefer_salary_disclosed boolean NOT NULL DEFAULT false`
    - `created_at timestamptz DEFAULT now()`, `updated_at timestamptz DEFAULT now()`
 
 2. **`jobs`**
