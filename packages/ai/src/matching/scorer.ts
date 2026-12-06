@@ -370,7 +370,7 @@ function normalizeRolePhrase(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
-    .replace(/\bui\s*[/\-&]?\s*ux\b/g, "uiux")
+    .replace(/\b(?:ui\s*[/\-&]?\s*ux|ux\s*[/\-&]?\s*ui)\b/g, "uiux")
     .replace(/\bfull[\s-]+stack\b/g, "fullstack")
     .replace(/\bfront[\s-]+end\b/g, "frontend")
     .replace(/\bback[\s-]+end\b/g, "backend")
@@ -379,6 +379,12 @@ function normalizeRolePhrase(raw: string): string {
     .replace(/\bhuman\s+resources?\b/g, "hr")
     .replace(/\bfe\b/g, "frontend")
     .replace(/\bbe\b/g, "backend")
+    .replace(/\b(?:developer|dev|programmer)\b/g, "engineer")
+    .replace(/\bdesainer\b/g, "designer")
+    .replace(/\b(?:android|ios|flutter|react\s+native)\b/g, "mobile")
+    .replace(/\bakuntan(?:si)?\b/g, "accounting")
+    .replace(/\bperpajakan\b/g, "tax")
+    .replace(/\bpajak\b/g, "tax")
     .replace(/[^a-z0-9\s]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();

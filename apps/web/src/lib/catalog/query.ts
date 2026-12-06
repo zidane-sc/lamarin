@@ -20,6 +20,9 @@ import {
   EXPERIENCE_LEVELS,
   formatRelativeAgeId,
   formatSalaryRangeText,
+  MAX_CATALOG_ROLE_LENGTH,
+  MAX_CATALOG_ROLES,
+  normalizeCatalogRoles,
   PORTAL_KEYS,
   PORTAL_LABELS,
   POSTED_WITHIN_OPTIONS,
@@ -55,6 +58,7 @@ const sortSchema = z.enum(SORT_OPTIONS);
 
 export interface ParsedCatalogQuery {
   q: string;
+  roles: string[];
   cluster: CategoryCluster | "all";
   employmentTypes: EmploymentType[];
   experienceLevels: ExperienceLevel[];
@@ -94,8 +98,28 @@ function splitMultiValues(params: URLSearchParams, keys: readonly string[]): str
   return result;
 }
 
+function splitMultiRoleValues(params: URLSearchParams, keys: readonly string[]): string[] {
+  const result: string[] = [];
+  const seenLower = new Set<string>();
+  for (const key of keys) {
+    for (const rawVal of params.getAll(key)) {
+      for (const token of rawVal.split(",")) {
+        const trimmed = token.trim().replace(/\s+/g, " ");
+        const lower = trimmed.toLowerCase();
+        if (trimmed.length > 0 && !seenLower.has(lower)) {
+          seenLower.add(lower);
+          result.push(trimmed);
+        }
+      }
+    }
+  }
+  return result;
+}
+
 const ALLOWED_JOB_QUERY_PARAMS: Readonly<Record<string, true>> = {
   q: true,
+  role: true,
+  roles: true,
   cluster: true,
   type: true,
   types: true,
@@ -134,6 +158,24 @@ export function parseCatalogSearchParams(
       field: "q",
     });
   }
+
+  const rawRoles = splitMultiRoleValues(params, ["role", "roles"]);
+  if (options.strict) {
+    if (rawRoles.length > MAX_CATALOG_ROLES) {
+      throw new InvalidCatalogQueryError(`Maksimal ${MAX_CATALOG_ROLES} filter posisi sekaligus.`, {
+        field: "roles",
+      });
+    }
+    for (const role of rawRoles) {
+      if (role.length > MAX_CATALOG_ROLE_LENGTH) {
+        throw new InvalidCatalogQueryError(
+          `Nama posisi maksimal ${MAX_CATALOG_ROLE_LENGTH} karakter.`,
+          { field: "roles" },
+        );
+      }
+    }
+  }
+  const roles = normalizeCatalogRoles(rawRoles);
 
   const rawCluster = (params.get("cluster") ?? "all").trim().toLowerCase();
   const parsedCluster = clusterParamSchema.safeParse(rawCluster || "all");
@@ -261,6 +303,7 @@ export function parseCatalogSearchParams(
 
   return {
     q: rawQ,
+    roles,
     cluster,
     employmentTypes,
     experienceLevels,

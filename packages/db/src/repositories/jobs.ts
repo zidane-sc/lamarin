@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
 import { db, getPgClient } from "../client";
 import {
   decodeCursorOrThrow,
@@ -34,6 +34,7 @@ export type CatalogSortOption = "featured_recent" | "salary_desc" | "match_desc"
 
 export interface ListActiveJobsInput {
   q?: string | null;
+  roles?: readonly string[];
   cluster?: CategoryCluster | "all" | null;
   employmentTypes?: readonly EmploymentType[];
   experienceLevels?: readonly ExperienceLevel[];
@@ -526,6 +527,311 @@ function addSkillCandidateToken(candidates: Set<string>, rawToken: string): void
   }
 }
 
+const MAX_ROLE_FILTER_ITEMS = 5;
+const MAX_ROLE_FILTER_LENGTH = 60;
+
+export function normalizeRoleFilterList(roles?: readonly string[] | null): string[] {
+  if (!roles || roles.length === 0) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+
+  for (const rawRole of roles) {
+    if (typeof rawRole !== "string") {
+      continue;
+    }
+    const cleaned = rawRole.trim().replace(/\s+/g, " ").slice(0, MAX_ROLE_FILTER_LENGTH);
+    if (cleaned.length === 0) {
+      continue;
+    }
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    normalized.push(cleaned);
+    if (normalized.length >= MAX_ROLE_FILTER_ITEMS) {
+      break;
+    }
+  }
+
+  return normalized;
+}
+
+const ROLE_PHRASE_CONNECTOR_STOPWORDS: Readonly<Record<string, true>> = {
+  "&": true,
+  and: true,
+  dan: true,
+  or: true,
+  atau: true,
+  of: true,
+  for: true,
+  untuk: true,
+  in: true,
+  di: true,
+  the: true,
+};
+
+const ROLE_LIKE_SEARCH_SUFFIX_REGEX =
+  /\b(?:engineer(?:ing)?|developer|programmer|designer|desainer|analyst|manager|specialist|coordinator|tester|architect|researcher|marketer|writer|creator|accountant|auditor|administrator|consultant|officer|intern)\b/i;
+
+const CURATED_ROLE_REGEX_RULES: ReadonlyArray<{
+  test: RegExp;
+  pgRegex: string;
+}> = [
+  {
+    test: /^(?:back[- ]?end(?:\s+(?:software|web|api|service|systems?)?)?(?:\s+(?:engineer|dev(?:eloper)?|programmer|architect|intern|staff))?|be\s+(?:engineer|dev(?:eloper)?))$/i,
+    pgRegex:
+      "(\\mbackend\\M|\\mback-end\\M|\\mback\\s+end\\s+(?:developer|dev|engineer|eng|software|programmer|intern|staff|lead|architect)\\M|\\m(?:golang|java|node\\.?js|php|python|ruby|\\.net|api|software)\\s+back\\s+end\\M)",
+  },
+  {
+    test: /^(?:front[- ]?end(?:\s+(?:software|web|mobile)?)?(?:\s+(?:engineer|dev(?:eloper)?|programmer|intern|staff))?|fe\s+(?:engineer|dev(?:eloper)?))$/i,
+    pgRegex:
+      "(\\mfrontend\\M|\\mfront-end\\M|\\mfront\\s+end\\s+(?:developer|dev|engineer|eng|software|programmer|web|mobile|intern|staff|lead)\\M)",
+  },
+  {
+    test: /^(?:full[- ]?stack(?:\s+(?:software|web)?)?(?:\s+(?:engineer|dev(?:eloper)?|programmer|intern|staff))?)$/i,
+    pgRegex: "(\\mfullstack\\M|\\mfull-stack\\M|\\mfull\\s+stack\\M)",
+  },
+  {
+    test: /^(?:qa|quality\s+assurance|software\s+test(?:er|ing)?|sdet|test\s+engineer)(?:\s+(?:engineer|analyst|specialist|automation|manual|intern|staff|tester))?$/i,
+    pgRegex:
+      "(\\mqa\\M|\\mquality\\s+assurance\\M|\\msdet\\M|\\msoftware\\s+test(?:er|ing)?\\M|\\mtest\\s+engineer\\M)",
+  },
+  {
+    test: /^mobile(?:\s+(?:app(?:lication)?|software))?\s+(?:dev(?:eloper)?|eng(?:ineer)?|programmer)$/i,
+    pgRegex:
+      "(\\mmobile\\s+(?:app(?:lication)?\\s+)?(?:dev(?:eloper)?|eng(?:ineer)?|programmer)\\M|\\mandroid\\s+(?:dev(?:eloper)?|eng(?:ineer)?)\\M|\\mios\\s+(?:dev(?:eloper)?|eng(?:ineer)?)\\M|\\mflutter\\s+(?:dev(?:eloper)?|eng(?:ineer)?)\\M|\\mreact\\s+native\\s+(?:dev(?:eloper)?|eng(?:ineer)?)\\M)",
+  },
+  {
+    test: /^software\s+(?:engineer(?:ing)?|developer|programmer)$/i,
+    pgRegex: "(\\msoftware\\s+(?:engineer(?:ing)?|developer|programmer)\\M)",
+  },
+  {
+    test: /^(?:devops|dev\s*ops|sre|site\s+reliability(?:\s+engineer)?)(?:\s+(?:engineer|specialist))?$/i,
+    pgRegex:
+      "(\\mdevops\\M|\\mdev\\s+ops\\M|\\msite\\s+reliability\\M|\\msre\\M|\\mplatform\\s+engineer\\M)",
+  },
+  {
+    test: /^cloud\s+(?:engineer|architect|developer|infrastructure)$/i,
+    pgRegex: "(\\mcloud\\s+(?:engineer|architect|developer|infrastructure)\\M)",
+  },
+  {
+    test: /^(?:(?:desainer|designer)\s+ui\s*[/\-&]?\s*ux|ui\s*[/\-&]?\s*ux(?:\s+(?:design(?:er)?|desainer|specialist|intern))?)$/i,
+    pgRegex:
+      "(\\mui\\s*[/\\-&]?\\s*ux\\M|\\mux\\s*[/\\-&]?\\s*ui\\M|\\mui\\s+design(?:er|ing)?\\M|\\mux\\s+design(?:er|ing)?\\M)",
+  },
+  {
+    test: /^(?:digital\s+)?product\s+design(?:er)?$/i,
+    pgRegex: "(\\mproduct\\s+design(?:er|ing)?\\M)",
+  },
+  {
+    test: /^(?:ux|user|ui\s*[/\-&]?\s*ux)\s+research(?:er)?$/i,
+    pgRegex:
+      "(\\mux\\s+research(?:er)?\\M|\\muser\\s+research(?:er)?\\M|\\mui\\s*[/\\-&]?\\s*ux\\s+research(?:er)?\\M)",
+  },
+  {
+    test: /^(?:graphic\s+design(?:er)?|desainer\s+grafis|visual\s+design(?:er)?)$/i,
+    pgRegex:
+      "(\\mgraphic\\s+design(?:er)?\\M|\\mdesainer\\s+grafis\\M|\\mvisual\\s+design(?:er)?\\M)",
+  },
+  {
+    test: /^(?:data\s+analy(?:st|tics)|analis\s+data)$/i,
+    pgRegex: "(\\mdata\\s+analy(?:st|tics)\\M|\\manalis\\s+data\\M)",
+  },
+  {
+    test: /^(?:business\s+intelligence|bi(?:\s+(?:analyst|developer|engineer))?)$/i,
+    pgRegex:
+      "(\\mbusiness\\s+intelligence\\M|\\mbi\\s+(?:analyst|developer|engineer|specialist)\\M)",
+  },
+  {
+    test: /^data\s+scien(?:tist|ce)$/i,
+    pgRegex: "(\\mdata\\s+scien(?:tist|ce)\\M)",
+  },
+  {
+    test: /^data\s+engineer(?:ing)?$/i,
+    pgRegex: "(\\mdata\\s+engineer(?:ing)?\\M|\\manalytics\\s+engineer\\M|\\metl\\s+developer\\M)",
+  },
+  {
+    test: /^digital\s+market(?:ing|er)$/i,
+    pgRegex:
+      "(\\mdigital\\s+market(?:ing|er)\\M|\\mperformance\\s+market(?:ing|er)\\M|\\mgrowth\\s+market(?:ing|er)\\M)",
+  },
+  {
+    test: /^social\s+media(?:\s+(?:specialist|officer|manager|strategist|admin|intern))?$/i,
+    pgRegex: "(\\msocial\\s+media\\M)",
+  },
+  {
+    test: /^(?:seo|sem)(?:\s+(?:specialist|spesialis|analyst|strategist|intern))?$/i,
+    pgRegex: "(\\mseo\\M|\\msearch\\s+engine\\s+optimization\\M)",
+  },
+  {
+    test: /^(?:content\s+(?:creator|writer|specialist|strategist)|copy\s*writer)$/i,
+    pgRegex:
+      "(\\mcontent\\s+(?:creator|writer|specialist|strategist|marketing)\\M|\\mcopy\\s*writer\\M)",
+  },
+  {
+    test: /^product\s+manag(?:er|ement)$/i,
+    pgRegex: "(\\mproduct\\s+manag(?:er|ement)\\M|\\mproduct\\s+owner\\M)",
+  },
+  {
+    test: /^business\s+op(?:eration|s)s?$/i,
+    pgRegex:
+      "(\\mbusiness\\s+op(?:eration|s)s?\\M|\\moperations\\s+(?:specialist|analyst|staff|officer|intern|associate|coordinator|manager)\\M)",
+  },
+  {
+    test: /^project\s+(?:coordinator|manager|officer)$/i,
+    pgRegex: "(\\mproject\\s+(?:coordinator|manager|officer|management)\\M)",
+  },
+  {
+    test: /^(?:business|system)\s+analyst$/i,
+    pgRegex: "(\\mbusiness\\s+analyst\\M|\\bsystem\\s+analyst\\M|\\bit\\s+analyst\\M)",
+  },
+  {
+    test: /^(?:accounting(?:\s+staff)?|finance\s*(?:&|dan)\s*accounting|akuntan(?:si)?)$/i,
+    pgRegex: "(\\maccount(?:ing|ant)\\M|\\makuntan(?:si)?\\M)",
+  },
+  {
+    test: /^finance\s*(?:&|dan)\s*tax(?:ation)?$/i,
+    pgRegex: "(\\mfinance\\M|\\mtax(?:ation)?\\M|\\mperpajakan\\M|\\bpajak\\M)",
+  },
+  {
+    test: /^financ(?:ial|e)\s+analy(?:st|sis)$/i,
+    pgRegex: "(\\mfinancial\\s+analy(?:st|sis)\\M|\\mfinance\\s+analyst\\M)",
+  },
+  {
+    test: /^admin(?:\s+operasional|\s+staff|\s+umum)?$/i,
+    pgRegex: "(\\madmin(?:istrasi|istration|istrative)?\\M)",
+  },
+];
+
+function expandCustomRoleTokenPgPattern(rawToken: string, hasMultipleTokens: boolean): string {
+  const token = rawToken.toLowerCase();
+  if (
+    hasMultipleTokens &&
+    (token === "developer" || token === "dev" || token === "engineer" || token === "programmer")
+  ) {
+    return "\\m(?:developer|dev|engineer|eng|programmer)\\M";
+  }
+  if (hasMultipleTokens && (token === "designer" || token === "desainer")) {
+    return "\\m(?:designer|desainer)\\M";
+  }
+  if (token === "golang" || (hasMultipleTokens && token === "go")) {
+    return "\\m(?:golang|go)\\M";
+  }
+  if (token === "ui/ux" || token === "uiux") {
+    return "(?:\\mui\\s*[/\\-&]?\\s*ux\\M|\\mux\\s*[/\\-&]?\\s*ui\\M)";
+  }
+  if (token === "fullstack" || token === "full-stack") {
+    return "(?:\\mfullstack\\M|\\mfull-stack\\M|\\mfull\\s+stack\\M)";
+  }
+  if (token === "frontend" || token === "front-end") {
+    return "(?:\\mfrontend\\M|\\mfront-end\\M|\\mfront\\s+end\\M)";
+  }
+  if (token === "backend" || token === "back-end") {
+    return "(?:\\mbackend\\M|\\mback-end\\M|\\mback\\s+end\\M)";
+  }
+  if (token === "nextjs" || token === "next.js") {
+    return "\\mnext(?:\\.?js)?\\M";
+  }
+  if (token === "nodejs" || token === "node.js") {
+    return "\\mnode(?:\\.?js)?\\M";
+  }
+  if (token === "reactjs" || token === "react.js") {
+    return "\\mreact(?:\\.?js)?\\M";
+  }
+  if (token === "cybersecurity") {
+    return "(?:\\mcybersecurity\\M|\\mcyber\\s+security\\M)";
+  }
+  return `\\m${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\M`;
+}
+
+function findCuratedRolePgRegex(role: string): string | null {
+  const normalized = role.trim().replace(/\s+/g, " ");
+  if (!normalized) {
+    return null;
+  }
+  for (const rule of CURATED_ROLE_REGEX_RULES) {
+    if (rule.test.test(normalized)) {
+      return rule.pgRegex;
+    }
+  }
+  return null;
+}
+
+export function isRoleLikeSearchQuery(query: string): boolean {
+  const normalized = query.trim().replace(/\s+/g, " ");
+  if (normalized.length === 0) {
+    return false;
+  }
+  if (findCuratedRolePgRegex(normalized) !== null) {
+    return true;
+  }
+  return ROLE_LIKE_SEARCH_SUFFIX_REGEX.test(normalized);
+}
+
+export function buildSingleRoleTitleCondition(role: string): SQL | null {
+  const normalized = role.trim().replace(/\s+/g, " ");
+  if (normalized.length === 0) {
+    return null;
+  }
+
+  const curatedRegex = findCuratedRolePgRegex(normalized);
+  if (curatedRegex) {
+    return sql`${jobs.title} ~* ${curatedRegex}`;
+  }
+
+  const normalizedPhrase = normalized
+    .toLowerCase()
+    .replace(/\bcyber\s+security\b/g, "cybersecurity");
+
+  const tokens = normalizedPhrase
+    .split(/[\s,;()]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && !Object.hasOwn(ROLE_PHRASE_CONNECTOR_STOPWORDS, part));
+
+  if (tokens.length === 0) {
+    const pattern = `%${escapeLikePattern(normalized)}%`;
+    return sql`${jobs.title} ILIKE ${pattern} ESCAPE '\\'`;
+  }
+
+  const hasMultipleTokens = tokens.length > 1;
+  const tokenConditions = tokens.map((token) => {
+    const pgPattern = expandCustomRoleTokenPgPattern(token, hasMultipleTokens);
+    return sql`${jobs.title} ~* ${pgPattern}`;
+  });
+
+  if (tokenConditions.length === 1) {
+    return tokenConditions[0] ?? null;
+  }
+  return sql`(${sql.join(tokenConditions, sql` AND `)})`;
+}
+
+export function buildRolesFilterCondition(roles?: readonly string[] | null): SQL | null {
+  const normalizedRoles = normalizeRoleFilterList(roles);
+  if (normalizedRoles.length === 0) {
+    return null;
+  }
+
+  const roleConditions: SQL[] = [];
+  for (const role of normalizedRoles) {
+    const cond = buildSingleRoleTitleCondition(role);
+    if (cond) {
+      roleConditions.push(cond);
+    }
+  }
+
+  if (roleConditions.length === 0) {
+    return null;
+  }
+  if (roleConditions.length === 1) {
+    return roleConditions[0] ?? null;
+  }
+  return sql`(${sql.join(roleConditions, sql` OR `)})`;
+}
+
 export function buildSkillSearchCandidates(query: string): string[] {
   const collapsed = query.trim().replace(/\s+/g, " ");
   if (collapsed.length === 0) {
@@ -768,21 +1074,35 @@ export async function listActiveJobs(
     conditions.push(sql`${jobs.city} ILIKE ${cityPattern} ESCAPE '\\'`);
   }
 
+  const rolesCondition = buildRolesFilterCondition(input.roles);
+  if (rolesCondition) {
+    conditions.push(rolesCondition);
+  }
+
   const normalizedQuery = input.q?.trim();
   if (normalizedQuery && normalizedQuery.length > 0) {
     const qPattern = `%${escapeLikePattern(normalizedQuery)}%`;
     const titleCompanyCondition = sql`(${jobs.title} || ' ' || ${jobs.companyName}) ILIKE ${qPattern} ESCAPE '\\'`;
-    const skillCandidates = buildSkillSearchCandidates(normalizedQuery);
-    if (skillCandidates.length > 0) {
-      const skillArrayExpr = sql`ARRAY[${sql.join(
-        skillCandidates.map((token) => sql`${token}`),
-        sql`, `,
-      )}]::text[]`;
-      conditions.push(
-        sql`(${titleCompanyCondition} OR ${jobs.requiredSkills} && ${skillArrayExpr})`,
-      );
+    if (isRoleLikeSearchQuery(normalizedQuery)) {
+      const roleQueryCondition = buildSingleRoleTitleCondition(normalizedQuery);
+      if (roleQueryCondition) {
+        conditions.push(sql`(${roleQueryCondition} OR ${titleCompanyCondition})`);
+      } else {
+        conditions.push(titleCompanyCondition);
+      }
     } else {
-      conditions.push(titleCompanyCondition);
+      const skillCandidates = buildSkillSearchCandidates(normalizedQuery);
+      if (skillCandidates.length > 0) {
+        const skillArrayExpr = sql`ARRAY[${sql.join(
+          skillCandidates.map((token) => sql`${token}`),
+          sql`, `,
+        )}]::text[]`;
+        conditions.push(
+          sql`(${titleCompanyCondition} OR ${jobs.requiredSkills} && ${skillArrayExpr})`,
+        );
+      } else {
+        conditions.push(titleCompanyCondition);
+      }
     }
   }
 

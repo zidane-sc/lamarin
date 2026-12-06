@@ -35,9 +35,9 @@ import { Monogram } from "@/components/ui/Monogram";
 import { SignOutButton } from "@/components/ui/SignOutButton";
 import {
   buildCatalogQueryString,
+  buildPreferenceCatalogQuery,
   CATEGORY_CLUSTERS,
   CLUSTER_META,
-  DEFAULT_CATALOG_FILTER_QUERY,
   EMPLOYMENT_TYPE_LABELS,
   EMPLOYMENT_TYPES,
   EXPERIENCE_LEVEL_LABELS,
@@ -408,30 +408,16 @@ export function ProfileWorkspace({
     if (!hasSavedPreferences) {
       return "/jobs";
     }
-    const hasStructuredFilter = Boolean(
-      overview.profile.preferredCity ||
-        overview.profile.preferredWorkMode ||
-        overview.profile.preferredClusters.length > 0 ||
-        overview.profile.preferredEmploymentTypes.length > 0 ||
-        normalizedSavedExperienceLevels.length > 0 ||
-        overview.profile.preferSalaryDisclosed,
-    );
-    const qs = buildCatalogQueryString(
-      {
-        ...DEFAULT_CATALOG_FILTER_QUERY,
-        q:
-          !hasStructuredFilter && overview.profile.preferredRoles.length === 1
-            ? (overview.profile.preferredRoles[0] ?? "")
-            : "",
-        cluster: overview.profile.preferredClusters[0] ?? "all",
-        city: overview.profile.preferredCity ?? "",
-        workModes: overview.profile.preferredWorkMode ? [overview.profile.preferredWorkMode] : [],
-        employmentTypes: overview.profile.preferredEmploymentTypes,
-        experienceLevels: normalizedSavedExperienceLevels,
-        hasSalaryOnly: overview.profile.preferSalaryDisclosed,
-      },
-      { includeCursor: false },
-    );
+    const { query: prefQuery } = buildPreferenceCatalogQuery({
+      preferredCity: overview.profile.preferredCity,
+      preferredWorkMode: overview.profile.preferredWorkMode,
+      preferredClusters: overview.profile.preferredClusters,
+      preferredRoles: overview.profile.preferredRoles,
+      preferredEmploymentTypes: overview.profile.preferredEmploymentTypes,
+      preferredExperienceLevels: normalizedSavedExperienceLevels,
+      preferSalaryDisclosed: overview.profile.preferSalaryDisclosed,
+    });
+    const qs = buildCatalogQueryString(prefQuery, { includeCursor: false });
     return qs ? `/jobs?${qs}` : "/jobs";
   }, [hasSavedPreferences, normalizedSavedExperienceLevels, overview.profile]);
 

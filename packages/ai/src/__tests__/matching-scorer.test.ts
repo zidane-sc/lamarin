@@ -522,6 +522,17 @@ describe("45/35/20 deterministic match scorer", () => {
       cvPreferredExperienceLevels: ["fresh_grad"],
     });
     expect(internWithFreshGradLevel.fitScore - internNotWanted.fitScore).toBeGreaterThanOrEqual(25);
+
+    const synonymRoleMatch = computeJobMatchScore({
+      ...baseInput,
+      jobTitle: "Back-End Developer (Node.js)",
+      jobEmploymentType: "full_time",
+      jobExperienceLevel: "fresh_grad",
+      cvPreferredRoles: ["Backend Engineer"],
+      cvPreferredEmploymentTypes: ["full_time"],
+      cvPreferredExperienceLevels: ["fresh_grad"],
+    });
+    expect(synonymRoleMatch.fitScore).toBeGreaterThanOrEqual(90);
   });
 });
 

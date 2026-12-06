@@ -52,6 +52,7 @@ export async function GET(req: Request) {
     const result = await timing.measure("db_jobs", () =>
       listActiveJobs({
         q: parsedQuery.q,
+        roles: parsedQuery.roles,
         cluster: parsedQuery.cluster,
         employmentTypes: parsedQuery.employmentTypes,
         experienceLevels: parsedQuery.experienceLevels,

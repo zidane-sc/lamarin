@@ -32,6 +32,7 @@ import { cn } from "@/components/ui/cn";
 import { JobCardSkeleton } from "@/components/ui/Skeleton";
 import {
   buildCatalogQueryString,
+  buildPreferenceCatalogQuery,
   CATEGORY_CLUSTERS,
   type CatalogFilterQuery,
   type CatalogJobCardItem,
@@ -41,7 +42,7 @@ import {
   EMPLOYMENT_TYPE_LABELS,
   EXPERIENCE_LEVEL_SHORT_LABELS,
   getPortalDisplayLabel,
-  normalizeSelectableExperienceLevels,
+  normalizeCatalogRoles,
   PORTAL_KEYS,
   POSTED_WITHIN_OPTIONS,
   SELECTABLE_EXPERIENCE_LEVELS,
@@ -547,6 +548,14 @@ export function CatalogExplorer({
       case "q":
         void runCatalogFetch({ ...query, q: "" });
         break;
+      case "role": {
+        const targetLower = removal.value.trim().toLowerCase();
+        void runCatalogFetch({
+          ...query,
+          roles: query.roles.filter((item) => item.trim().toLowerCase() !== targetLower),
+        });
+        break;
+      }
       case "cluster":
         void runCatalogFetch({ ...query, cluster: "all" });
         break;
@@ -620,6 +629,7 @@ export function CatalogExplorer({
     }
     if (
       query.q.trim().length > 0 ||
+      query.roles.length > 0 ||
       query.city.trim().length > 0 ||
       query.featuredOnly ||
       query.postedWithinDays !== null
@@ -1141,54 +1151,53 @@ export function CatalogExplorer({
             userJobPreferences.preferredClusters.length > 0 ||
             (userJobPreferences.preferredRoles?.length ?? 0) > 0 ||
             (userJobPreferences.preferredEmploymentTypes?.length ?? 0) > 0 ||
-            normalizeSelectableExperienceLevels(userJobPreferences.preferredExperienceLevels)
-              .length > 0 ||
             (userJobPreferences.preferredSalaryMin ?? null) !== null ||
             Boolean(userJobPreferences.preferSalaryDisclosed))
             ? (() => {
-                const targetCluster = userJobPreferences.preferredClusters[0] ?? "all";
-                const targetCity = userJobPreferences.preferredCity?.trim() ?? "";
-                const targetWorkModes = userJobPreferences.preferredWorkMode
-                  ? [userJobPreferences.preferredWorkMode]
-                  : [];
-                const targetEmploymentTypes = userJobPreferences.preferredEmploymentTypes ?? [];
-                const targetExperienceLevels = normalizeSelectableExperienceLevels(
-                  userJobPreferences.preferredExperienceLevels,
-                );
-                const targetHasSalaryOnly = Boolean(userJobPreferences.preferSalaryDisclosed);
-                const preferredRoles = userJobPreferences.preferredRoles ?? [];
+                const resolvedPrefs = buildPreferenceCatalogQuery(userJobPreferences, query.sort);
+                const {
+                  query: prefCatalogQuery,
+                  targetRoles: preferredRoles,
+                  targetCluster,
+                  targetCity,
+                  targetWorkModes,
+                  targetEmploymentTypes,
+                  targetExperienceLevels,
+                  targetHasSalaryOnly,
+                  hasActionablePrefs,
+                } = resolvedPrefs;
                 const preferredSalaryMin = userJobPreferences.preferredSalaryMin ?? null;
-
-                const hasStructuredPrefs = Boolean(
-                  targetCluster !== "all" ||
-                    targetCity ||
-                    targetWorkModes.length > 0 ||
-                    targetEmploymentTypes.length > 0 ||
-                    targetExperienceLevels.length > 0 ||
-                    targetHasSalaryOnly,
-                );
-                const singleRoleFallbackQ =
-                  !hasStructuredPrefs && preferredRoles.length === 1
-                    ? (preferredRoles[0] ?? "")
-                    : "";
 
                 const sameStringSet = (a: readonly string[], b: readonly string[]) =>
                   a.length === b.length && b.every((item) => a.includes(item));
+                const activeRoleLowerSet = new Set(
+                  query.roles.map((item) => item.trim().toLowerCase()),
+                );
+                const targetRoleLowerSet = new Set(
+                  preferredRoles.map((item) => item.trim().toLowerCase()),
+                );
 
                 const isPreferenceActive =
-                  (hasStructuredPrefs || singleRoleFallbackQ.length > 0) &&
+                  hasActionablePrefs &&
+                  query.q.trim().length === 0 &&
+                  activeRoleLowerSet.size === targetRoleLowerSet.size &&
+                  Array.from(targetRoleLowerSet).every((item) => activeRoleLowerSet.has(item)) &&
                   query.cluster === targetCluster &&
                   query.city.trim().toLowerCase() === targetCity.toLowerCase() &&
                   sameStringSet(query.workModes, targetWorkModes) &&
                   sameStringSet(query.employmentTypes, targetEmploymentTypes) &&
                   sameStringSet(query.experienceLevels, targetExperienceLevels) &&
-                  query.hasSalaryOnly === targetHasSalaryOnly &&
-                  (singleRoleFallbackQ.length === 0 ||
-                    query.q.trim().toLowerCase() === singleRoleFallbackQ.toLowerCase());
+                  query.hasSalaryOnly === targetHasSalaryOnly;
 
                 const summaryParts: string[] = [];
                 if (targetCluster !== "all") {
                   summaryParts.push(CLUSTER_META[targetCluster].label);
+                } else if ((userJobPreferences.preferredClusters?.length ?? 0) > 1) {
+                  summaryParts.push(
+                    userJobPreferences.preferredClusters
+                      .map((item) => CLUSTER_META[item]?.label ?? item)
+                      .join(" / "),
+                  );
                 }
                 if (targetEmploymentTypes.length > 0) {
                   summaryParts.push(
@@ -1240,23 +1249,12 @@ export function CatalogExplorer({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">
-                        {hasStructuredPrefs || singleRoleFallbackQ.length > 0 ? (
+                        {hasActionablePrefs ? (
                           <button
                             type="button"
                             disabled={isRefreshing || isPreferenceActive}
                             onClick={() => {
-                              const nextQuery: CatalogFilterQuery = {
-                                ...DEFAULT_CATALOG_FILTER_QUERY,
-                                sort: query.sort,
-                                q: singleRoleFallbackQ,
-                                cluster: targetCluster,
-                                city: targetCity,
-                                workModes: targetWorkModes,
-                                employmentTypes: [...targetEmploymentTypes],
-                                experienceLevels: [...targetExperienceLevels],
-                                hasSalaryOnly: targetHasSalaryOnly,
-                              };
-                              void runCatalogFetch(nextQuery);
+                              void runCatalogFetch(prefCatalogQuery);
                             }}
                             className={cn(
                               "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[34px]",
@@ -1291,8 +1289,10 @@ export function CatalogExplorer({
                           Posisi incaran:
                         </span>
                         {preferredRoles.map((role) => {
-                          const roleActive =
-                            query.q.trim().toLowerCase() === role.trim().toLowerCase();
+                          const roleLower = role.trim().toLowerCase();
+                          const roleActive = query.roles.some(
+                            (item) => item.trim().toLowerCase() === roleLower,
+                          );
                           return (
                             <button
                               key={role}
@@ -1300,9 +1300,14 @@ export function CatalogExplorer({
                               aria-pressed={roleActive}
                               disabled={isRefreshing}
                               onClick={() => {
+                                const nextRoles = roleActive
+                                  ? query.roles.filter(
+                                      (item) => item.trim().toLowerCase() !== roleLower,
+                                    )
+                                  : normalizeCatalogRoles([...query.roles, role]);
                                 void runCatalogFetch({
                                   ...query,
-                                  q: roleActive ? "" : role,
+                                  roles: nextRoles,
                                 });
                               }}
                               className={cn(

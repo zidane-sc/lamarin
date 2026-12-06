@@ -25,13 +25,14 @@ describe("catalog query parser & formatters", () => {
 
   it("parses multi-value filters cleanly in strict mode", () => {
     const params = new URLSearchParams(
-      "q=golang&cluster=software-it&type=internship,full_time&level=intern,fresh_grad&mode=remote&mode=hybrid&source=dealls,kalibrr&city=Jakarta&featured=true&has_salary=true&posted_days=7&sort=salary_desc&limit=15",
+      "q=golang&roles=Backend Engineer,Frontend Developer&cluster=software-it&type=internship,full_time&level=intern,fresh_grad&mode=remote&mode=hybrid&source=dealls,kalibrr&city=Jakarta&featured=true&has_salary=true&posted_days=7&sort=salary_desc&limit=15",
     );
 
     const parsed = parseCatalogSearchParams(params, { strict: true });
 
     expect(parsed).toEqual({
       q: "golang",
+      roles: ["Backend Engineer", "Frontend Developer"],
       cluster: "software-it",
       employmentTypes: ["internship", "full_time"],
       experienceLevels: ["intern", "fresh_grad"],
@@ -47,7 +48,7 @@ describe("catalog query parser & formatters", () => {
     });
   });
 
-  it("rejects unknown query keys and invalid enum values in strict mode", () => {
+  it("rejects unknown query keys, excessive roles, and invalid enum values in strict mode", () => {
     expect(() =>
       parseCatalogSearchParams(new URLSearchParams("foo=bar"), { strict: true }),
     ).toThrow(InvalidCatalogQueryError);
@@ -59,6 +60,38 @@ describe("catalog query parser & formatters", () => {
     expect(() =>
       parseCatalogSearchParams(new URLSearchParams("limit=99"), { strict: true }),
     ).toThrow(InvalidCatalogQueryError);
+
+    expect(() =>
+      parseCatalogSearchParams(new URLSearchParams("roles=R1,R2,R3,R4,R5,R6"), { strict: true }),
+    ).toThrow(InvalidCatalogQueryError);
+  });
+
+  it("builds preference catalog query preserving multiple roles and multi-cluster fallback", () => {
+    const singleCluster = formatModule.buildPreferenceCatalogQuery({
+      preferredRoles: ["Backend Engineer", "Frontend Developer", "Fullstack Developer"],
+      preferredClusters: ["software-it"],
+      preferredEmploymentTypes: ["internship", "full_time"],
+      preferredExperienceLevels: ["intern", "fresh_grad"],
+      preferredCity: "Jakarta",
+    });
+
+    expect(singleCluster.query.cluster).toBe("software-it");
+    expect(singleCluster.query.roles).toEqual([
+      "Backend Engineer",
+      "Frontend Developer",
+      "Fullstack Developer",
+    ]);
+    expect(singleCluster.query.experienceLevels).toEqual(["fresh_grad"]);
+    expect(formatModule.buildCatalogQueryString(singleCluster.query)).toContain(
+      "roles=Backend+Engineer%2CFrontend+Developer%2CFullstack+Developer",
+    );
+
+    const multiClusterWithRoles = formatModule.buildPreferenceCatalogQuery({
+      preferredRoles: ["Backend Engineer", "Data Analyst"],
+      preferredClusters: ["software-it", "data-analytics"],
+    });
+    expect(multiClusterWithRoles.query.cluster).toBe("all");
+    expect(multiClusterWithRoles.query.roles).toEqual(["Backend Engineer", "Data Analyst"]);
   });
 
   it("falls back safely in non-strict UI searchParams mode", () => {

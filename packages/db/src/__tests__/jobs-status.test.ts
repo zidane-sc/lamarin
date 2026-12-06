@@ -112,13 +112,16 @@ vi.mock("../client", () => {
 });
 
 import {
+  buildRolesFilterCondition,
   buildSkillSearchCandidates,
   escapeLikePattern,
   getCatalogFacets,
   getJobDetailById,
+  isRoleLikeSearchQuery,
   isValidUuid,
   listActiveJobs,
   listSimilarJobs,
+  normalizeRoleFilterList,
 } from "../repositories/jobs";
 import {
   CANONICAL_PORTALS,
@@ -307,6 +310,69 @@ describe("jobs & status repositories", () => {
       expect(compiled.sql).toContain("::text[]");
       expect(compiled.sql).toContain(`"jobs"."title" || ' ' || "jobs"."company_name"`);
       expect(compiled.params).toContain("Golang");
+    }
+  });
+
+  it("matches preferred roles cleanly via jobs.title regex variants without required_skills false positives", async () => {
+    expect(
+      normalizeRoleFilterList([
+        " Backend Engineer ",
+        "backend engineer",
+        "Frontend Developer",
+        "Fullstack Developer",
+        "QA Engineer",
+        "UI/UX Designer",
+        "Extra Role Ignored",
+      ]),
+    ).toEqual([
+      "Backend Engineer",
+      "Frontend Developer",
+      "Fullstack Developer",
+      "QA Engineer",
+      "UI/UX Designer",
+    ]);
+
+    expect(isRoleLikeSearchQuery("UI/UX Designer")).toBe(true);
+    expect(isRoleLikeSearchQuery("QA Engineer")).toBe(true);
+    expect(isRoleLikeSearchQuery("Golang Developer")).toBe(true);
+    expect(isRoleLikeSearchQuery("golang")).toBe(false);
+
+    mockState.selectCalls = [];
+    await listActiveJobs({
+      roles: ["Backend Engineer", "Fullstack Developer", "Golang Developer"],
+    });
+    const rolesWhere = mockState.selectCalls[0]?.whereExpr;
+    expect(rolesWhere).toBeDefined();
+    if (rolesWhere) {
+      const compiled = dialect.sqlToQuery(rolesWhere);
+      expect(compiled.sql).toContain('"jobs"."title" ~*');
+      expect(compiled.sql).toContain(" OR ");
+      expect(compiled.sql).not.toContain("required_skills");
+      expect(compiled.sql).not.toContain("company_name");
+      expect(compiled.params).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("backend"),
+          expect.stringContaining("fullstack"),
+          expect.stringContaining("golang|go"),
+        ]),
+      );
+    }
+
+    mockState.selectCalls = [];
+    await listActiveJobs({ q: "UI/UX Designer" });
+    const roleQWhere = mockState.selectCalls[0]?.whereExpr;
+    expect(roleQWhere).toBeDefined();
+    if (roleQWhere) {
+      const compiled = dialect.sqlToQuery(roleQWhere);
+      expect(compiled.sql).toContain('"jobs"."title" ~*');
+      expect(compiled.sql).not.toContain("required_skills");
+    }
+
+    const regexCond = buildRolesFilterCondition(["C++ Developer"]);
+    expect(regexCond).not.toBeNull();
+    if (regexCond) {
+      const compiled = dialect.sqlToQuery(regexCond);
+      expect(compiled.params[0]).toContain("c\\+\\+");
     }
   });
 

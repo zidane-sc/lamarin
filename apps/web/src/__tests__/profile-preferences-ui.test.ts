@@ -154,6 +154,7 @@ describe("Expanded Job Preferences UI integration", () => {
     expect(html).toContain("Target Gaji Bulanan Minimum (Opsional)");
     expect(html).toContain("Utamakan lowongan dengan info gaji saat memakai shortcut Katalog");
     expect(html).toContain("Lihat Lowongan Sesuai Preferensi");
+    expect(html).toContain("roles=Backend+Engineer%2CFullstack+Developer");
     expect(html).toContain("type=internship%2Cfull_time");
     expect(html).toContain("level=fresh_grad");
     expect(html).not.toContain("level=intern");
@@ -171,7 +172,10 @@ describe("Expanded Job Preferences UI integration", () => {
         initialNextCursor: null,
         initialHasNextPage: false,
         facets: EMPTY_FACETS,
-        initialQuery: DEFAULT_CATALOG_FILTER_QUERY,
+        initialQuery: {
+          ...DEFAULT_CATALOG_FILTER_QUERY,
+          roles: ["Backend Engineer", "Fullstack Developer"],
+        },
         isAuthenticated: true,
         isVerifiedUser: true,
         userEmail: "budi@example.com",
@@ -184,6 +188,8 @@ describe("Expanded Job Preferences UI integration", () => {
     expect(html).not.toContain("Magang / Fresh Grad");
     expect(html).toContain("Terapkan Preferensi");
     expect(html).toContain("Posisi incaran:");
+    expect(html).toContain("Posisi: Backend Engineer");
+    expect(html).toContain("Posisi: Fullstack Developer");
     expect(html).toContain("Backend Engineer");
     expect(html).toContain("Fullstack Developer");
     expect(html).toContain("Target ≥ Rp 6 jt");

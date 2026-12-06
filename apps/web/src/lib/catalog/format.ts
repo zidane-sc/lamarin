@@ -168,8 +168,40 @@ export type CatalogJobCardItem = Omit<JobCardDto, "postedAt" | "lastSeenAt"> & {
   lastSeenAt: Date | string;
 };
 
+export const MAX_CATALOG_ROLES = 5 as const;
+export const MAX_CATALOG_ROLE_LENGTH = 60 as const;
+
+export function normalizeCatalogRoles(roles?: readonly string[] | null): string[] {
+  if (!roles || roles.length === 0) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const rawRole of roles) {
+    if (typeof rawRole !== "string") {
+      continue;
+    }
+    const cleaned = rawRole.trim().replace(/\s+/g, " ").slice(0, MAX_CATALOG_ROLE_LENGTH);
+    if (cleaned.length === 0) {
+      continue;
+    }
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    normalized.push(cleaned);
+    if (normalized.length >= MAX_CATALOG_ROLES) {
+      break;
+    }
+  }
+  return normalized;
+}
+
 export interface CatalogFilterQuery {
   q: string;
+  roles: string[];
   cluster: CategoryCluster | "all";
   employmentTypes: EmploymentType[];
   experienceLevels: ExperienceLevel[];
@@ -186,6 +218,7 @@ export interface CatalogFilterQuery {
 
 export const DEFAULT_CATALOG_FILTER_QUERY: CatalogFilterQuery = {
   q: "",
+  roles: [],
   cluster: "all",
   employmentTypes: [],
   experienceLevels: [],
@@ -231,7 +264,10 @@ export function countActiveCatalogFilters(query: CatalogFilterQuery): number {
 
 export function hasAnyCatalogConstraint(query: CatalogFilterQuery): boolean {
   return (
-    query.q.trim().length > 0 || query.cluster !== "all" || countActiveCatalogFilters(query) > 0
+    query.q.trim().length > 0 ||
+    query.roles.length > 0 ||
+    query.cluster !== "all" ||
+    countActiveCatalogFilters(query) > 0
   );
 }
 
@@ -244,6 +280,11 @@ export function buildCatalogQueryString(
   const q = query.q?.trim() ?? "";
   if (q.length > 0) {
     params.set("q", q);
+  }
+
+  const roles = normalizeCatalogRoles(query.roles);
+  if (roles.length > 0) {
+    params.set("roles", roles.join(","));
   }
 
   if (query.cluster && query.cluster !== "all") {
@@ -296,6 +337,82 @@ export function buildCatalogQueryString(
   }
 
   return params.toString();
+}
+
+export interface PreferenceCatalogInput {
+  preferredCity?: string | null;
+  preferredWorkMode?: WorkMode | null;
+  preferredClusters?: readonly CategoryCluster[];
+  preferredRoles?: readonly string[];
+  preferredEmploymentTypes?: readonly EmploymentType[];
+  preferredExperienceLevels?: readonly ExperienceLevel[];
+  preferSalaryDisclosed?: boolean;
+}
+
+export interface ResolvedPreferenceCatalogFilter {
+  query: CatalogFilterQuery;
+  targetRoles: string[];
+  targetCluster: CategoryCluster | "all";
+  targetCity: string;
+  targetWorkModes: WorkMode[];
+  targetEmploymentTypes: EmploymentType[];
+  targetExperienceLevels: ExperienceLevel[];
+  targetHasSalaryOnly: boolean;
+  hasActionablePrefs: boolean;
+}
+
+export function buildPreferenceCatalogQuery(
+  prefs: PreferenceCatalogInput,
+  sort: CatalogSortOption = "featured_recent",
+): ResolvedPreferenceCatalogFilter {
+  const targetRoles = normalizeCatalogRoles(prefs.preferredRoles);
+  const preferredClusters = prefs.preferredClusters ?? [];
+  const targetCluster: CategoryCluster | "all" =
+    preferredClusters.length === 1
+      ? (preferredClusters[0] ?? "all")
+      : targetRoles.length > 0
+        ? "all"
+        : (preferredClusters[0] ?? "all");
+  const targetCity = prefs.preferredCity?.trim() ?? "";
+  const targetWorkModes: WorkMode[] = prefs.preferredWorkMode ? [prefs.preferredWorkMode] : [];
+  const targetEmploymentTypes = [...(prefs.preferredEmploymentTypes ?? [])];
+  const targetExperienceLevels = normalizeSelectableExperienceLevels(
+    prefs.preferredExperienceLevels,
+  );
+  const targetHasSalaryOnly = Boolean(prefs.preferSalaryDisclosed);
+
+  const hasActionablePrefs = Boolean(
+    targetRoles.length > 0 ||
+      targetCluster !== "all" ||
+      targetCity.length > 0 ||
+      targetWorkModes.length > 0 ||
+      targetEmploymentTypes.length > 0 ||
+      targetExperienceLevels.length > 0 ||
+      targetHasSalaryOnly,
+  );
+
+  return {
+    query: {
+      ...DEFAULT_CATALOG_FILTER_QUERY,
+      sort,
+      q: "",
+      roles: targetRoles,
+      cluster: targetCluster,
+      city: targetCity,
+      workModes: targetWorkModes,
+      employmentTypes: targetEmploymentTypes,
+      experienceLevels: targetExperienceLevels,
+      hasSalaryOnly: targetHasSalaryOnly,
+    },
+    targetRoles,
+    targetCluster,
+    targetCity,
+    targetWorkModes,
+    targetEmploymentTypes,
+    targetExperienceLevels,
+    targetHasSalaryOnly,
+    hasActionablePrefs,
+  };
 }
 
 export function formatEmploymentExperienceText(

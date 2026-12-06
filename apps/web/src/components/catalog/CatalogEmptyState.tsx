@@ -14,6 +14,7 @@ import {
 
 export type CatalogFilterRemoval =
   | { kind: "q" }
+  | { kind: "role"; value: string }
   | { kind: "cluster" }
   | { kind: "city" }
   | { kind: "featuredOnly" }
@@ -38,6 +39,13 @@ export function buildActiveCatalogChips(query: CatalogFilterQuery): ActiveCatalo
       id: "q",
       label: `Kata kunci: "${query.q.trim()}"`,
       removal: { kind: "q" },
+    });
+  }
+  for (const role of query.roles) {
+    chips.push({
+      id: `role-${role.toLowerCase()}`,
+      label: `Posisi: ${role}`,
+      removal: { kind: "role", value: role },
     });
   }
   if (query.cluster !== "all") {

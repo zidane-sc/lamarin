@@ -106,6 +106,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
   const [jobsResult, facetsResult] = await Promise.allSettled([
     listActiveJobs({
       q: parsedQuery.q,
+      roles: parsedQuery.roles,
       cluster: parsedQuery.cluster,
       employmentTypes: parsedQuery.employmentTypes,
       experienceLevels: parsedQuery.experienceLevels,
