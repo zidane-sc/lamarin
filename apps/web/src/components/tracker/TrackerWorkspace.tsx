@@ -2026,7 +2026,8 @@ export function TrackerWorkspace({
                     lamaran dalam tampilan daftar.
                   </span>
                   <span className="hidden sm:inline">
-                    Klik <strong className="font-semibold text-[#0F766E]">Detail &amp; Surat</strong>{" "}
+                    Klik{" "}
+                    <strong className="font-semibold text-[#0F766E]">Detail &amp; Surat</strong>{" "}
                     untuk catatan lengkap &amp; draf surat lamaran.
                   </span>
                 </div>
