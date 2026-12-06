@@ -802,7 +802,9 @@ export function ProfileWorkspace({
                 <span className="truncate font-medium text-[#334155]">
                   {overview.profile.email}
                 </span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="hidden sm:inline">
+                  ·
+                </span>
                 <span>Bergabung {formatDateId(overview.profile.createdAt)}</span>
               </div>
             </div>
@@ -837,170 +839,63 @@ export function ProfileWorkspace({
 
       {/* Main Workspace */}
       <section className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:px-[52px]">
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-          {/* Left Navigation Rail + Account Summary */}
-          <aside className="space-y-4 lg:col-span-4">
-            <nav
-              aria-label="Navigasi pengaturan akun"
-              className="rounded-[12px] border border-[#E5E7EB] bg-white p-2 shadow-card"
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:grid-rows-[auto_1fr]">
+          {/* Navigation Rail (top on mobile, top-left on desktop) */}
+          <nav
+            aria-label="Navigasi pengaturan akun"
+            className="rounded-[12px] border border-[#E5E7EB] bg-white p-2 shadow-card lg:col-span-4 lg:col-start-1 lg:row-start-1"
+          >
+            <div
+              role="tablist"
+              aria-label="Bagian pengaturan akun"
+              className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-1"
             >
-              <div
-                role="tablist"
-                aria-label="Bagian pengaturan akun"
-                className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-1"
-              >
-                {SECTION_TABS.map((tab) => {
-                  const Icon = tab.icon;
-                  const active = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => handleTabChange(tab.id)}
+              {SECTION_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleTabChange(tab.id)}
+                    className={cn(
+                      "flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                      active
+                        ? "bg-[#F0FDFA] text-[#0F766E]"
+                        : "text-[#334155] hover:bg-[#F9FAFB] hover:text-[#111827]",
+                    )}
+                  >
+                    <span
                       className={cn(
-                        "flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                        "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border",
                         active
-                          ? "bg-[#F0FDFA] text-[#0F766E]"
-                          : "text-[#334155] hover:bg-[#F9FAFB] hover:text-[#111827]",
+                          ? "border-[#99F6E4] bg-white text-[#0F766E]"
+                          : "border-[#E5E7EB] bg-[#F9FAFB] text-[#5B6779]",
                       )}
                     >
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold">{tab.label}</span>
                       <span
                         className={cn(
-                          "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border",
-                          active
-                            ? "border-[#99F6E4] bg-white text-[#0F766E]"
-                            : "border-[#E5E7EB] bg-[#F9FAFB] text-[#5B6779]",
+                          "block truncate text-xs",
+                          active ? "text-[#115E59]" : "text-[#5B6779]",
                         )}
                       >
-                        <Icon className="h-4 w-4" aria-hidden="true" />
+                        {tab.description}
                       </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-bold">{tab.label}</span>
-                        <span
-                          className={cn(
-                            "block truncate text-xs",
-                            active ? "text-[#115E59]" : "text-[#5B6779]",
-                          )}
-                        >
-                          {tab.description}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </nav>
-
-            {/* Active CV Summary Card */}
-            <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[#111827]">Status CV Aktif</h2>
-                {overview.activeCvSummary ? (
-                  <Chip variant="match">
-                    <span className="tnum-strict">{overview.activeCvSummary.overallScore}</span>
-                    <span>/</span>
-                    <span className="tnum-strict">100</span>
-                  </Chip>
-                ) : (
-                  <Chip variant="neutral">Belum Ada</Chip>
-                )}
-              </div>
-
-              {overview.activeCvSummary ? (
-                <div className="mt-3 space-y-3">
-                  <div className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-                    <p className="truncate text-sm font-semibold text-[#111827]">
-                      {overview.activeCvSummary.fileName ?? overview.activeCvSummary.label}
-                    </p>
-                    <p className="mt-0.5 truncate text-xs text-[#5B6779]">
-                      {overview.activeCvSummary.targetRole
-                        ? `Target: ${overview.activeCvSummary.targetRole}`
-                        : overview.activeCvSummary.readinessLabel}
-                    </p>
-                  </div>
-                  <Link
-                    href="/cv"
-                    className={buttonVariants({
-                      variant: "soft",
-                      size: "sm",
-                      className: "min-h-[44px] w-full sm:min-h-[38px]",
-                    })}
-                  >
-                    <span>Kelola di AI CV Review</span>
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </Link>
-                </div>
-              ) : (
-                <div className="mt-3 space-y-3">
-                  <p className="text-xs leading-relaxed text-[#5B6779]">
-                    Unggah file CV PDF untuk membuka skor kesiapan kerja dan kecocokan otomatis di
-                    setiap kartu lowongan.
-                  </p>
-                  <Link
-                    href="/cv"
-                    className={buttonVariants({
-                      variant: "primary",
-                      size: "sm",
-                      className: "min-h-[44px] w-full sm:min-h-[38px]",
-                    })}
-                  >
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    <span>Unggah CV Sekarang</span>
-                  </Link>
-                </div>
-              )}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
+          </nav>
 
-            {/* AI Quota Card */}
-            <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[#111827]">Kuota Fitur AI</h2>
-                <span className="text-xs font-medium text-[#5B6779]">100% Gratis</span>
-              </div>
-
-              <div className="mt-3.5 space-y-3.5">
-                {quotaRows.map((row) => {
-                  const pct =
-                    row.quota.limit > 0
-                      ? Math.min(100, Math.round((row.quota.used / row.quota.limit) * 100))
-                      : 0;
-                  return (
-                    <div key={row.label} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-[#334155]">{row.label}</span>
-                        <span className="text-[#5B6779]">
-                          Sisa{" "}
-                          <span className="tnum-strict font-bold text-[#111827]">
-                            {row.quota.remaining}
-                          </span>{" "}
-                          dari <span className="tnum-strict">{row.quota.limit}</span> ({row.period})
-                        </span>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-all",
-                            row.quota.remaining === 0 ? "bg-[#F59E0B]" : "bg-[#0F766E]",
-                          )}
-                          style={{ width: `${Math.max(pct, row.quota.used > 0 ? 6 : 0)}%` }}
-                        />
-                      </div>
-                      {row.quota.remaining === 0 ? (
-                        <p className="text-[11px] text-[#B45309]">
-                          Reset pada {formatQuotaResetTime(row.quota.resetAt)} WIB
-                        </p>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </aside>
-
-          {/* Right Main Content Area */}
-          <div className="space-y-5 lg:col-span-8">
+          {/* Right Main Content Area (middle on mobile directly under tabs, right column on desktop) */}
+          <div className="space-y-5 lg:col-span-8 lg:col-start-5 lg:row-span-2 lg:row-start-1">
             {activeTab === "profil" ? (
               <div className="space-y-5" role="tabpanel" aria-label="Profil dan Akun">
                 {/* Identity Form Card */}
@@ -1868,6 +1763,114 @@ export function ProfileWorkspace({
               </section>
             ) : null}
           </div>
+
+          {/* Account Summary Cards (bottom on mobile, bottom-left on desktop) */}
+          <aside className="space-y-4 lg:col-span-4 lg:col-start-1 lg:row-start-2">
+            {/* Active CV Summary Card */}
+            <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#111827]">Status CV Aktif</h2>
+                {overview.activeCvSummary ? (
+                  <Chip variant="match">
+                    <span className="tnum-strict">{overview.activeCvSummary.overallScore}</span>
+                    <span>/</span>
+                    <span className="tnum-strict">100</span>
+                  </Chip>
+                ) : (
+                  <Chip variant="neutral">Belum Ada</Chip>
+                )}
+              </div>
+
+              {overview.activeCvSummary ? (
+                <div className="mt-3 space-y-3">
+                  <div className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                    <p className="truncate text-sm font-semibold text-[#111827]">
+                      {overview.activeCvSummary.fileName ?? overview.activeCvSummary.label}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-[#5B6779]">
+                      {overview.activeCvSummary.targetRole
+                        ? `Target: ${overview.activeCvSummary.targetRole}`
+                        : overview.activeCvSummary.readinessLabel}
+                    </p>
+                  </div>
+                  <Link
+                    href="/cv"
+                    className={buttonVariants({
+                      variant: "soft",
+                      size: "sm",
+                      className: "min-h-[44px] w-full sm:min-h-[38px]",
+                    })}
+                  >
+                    <span>Kelola di AI CV Review</span>
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
+                </div>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  <p className="text-xs leading-relaxed text-[#5B6779]">
+                    Unggah file CV PDF untuk membuka skor kesiapan kerja dan kecocokan otomatis di
+                    setiap kartu lowongan.
+                  </p>
+                  <Link
+                    href="/cv"
+                    className={buttonVariants({
+                      variant: "primary",
+                      size: "sm",
+                      className: "min-h-[44px] w-full sm:min-h-[38px]",
+                    })}
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    <span>Unggah CV Sekarang</span>
+                  </Link>
+                </div>
+              )}
+            </div>
+
+            {/* AI Quota Card */}
+            <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#111827]">Kuota Fitur AI</h2>
+                <span className="text-xs font-medium text-[#5B6779]">100% Gratis</span>
+              </div>
+
+              <div className="mt-3.5 space-y-3.5">
+                {quotaRows.map((row) => {
+                  const pct =
+                    row.quota.limit > 0
+                      ? Math.min(100, Math.round((row.quota.used / row.quota.limit) * 100))
+                      : 0;
+                  return (
+                    <div key={row.label} className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#334155]">{row.label}</span>
+                        <span className="text-[#5B6779]">
+                          Sisa{" "}
+                          <span className="tnum-strict font-bold text-[#111827]">
+                            {row.quota.remaining}
+                          </span>{" "}
+                          dari <span className="tnum-strict">{row.quota.limit}</span> ({row.period})
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-all",
+                            row.quota.remaining === 0 ? "bg-[#F59E0B]" : "bg-[#0F766E]",
+                          )}
+                          style={{ width: `${Math.max(pct, row.quota.used > 0 ? 6 : 0)}%` }}
+                        />
+                      </div>
+                      {row.quota.remaining === 0 ? (
+                        <p className="text-[11px] text-[#B45309]">
+                          Reset pada {formatQuotaResetTime(row.quota.resetAt)} WIB
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </aside>
         </div>
       </section>
     </div>
