@@ -33,7 +33,7 @@ export default function FeedbackPage() {
     <div className="bg-[#F5F7FA]">
       {/* Page Header */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 sm:py-10 lg:px-[52px]">
+        <div className="mx-auto max-w-[1400px] px-4 py-7 sm:px-6 sm:py-8 lg:px-8">
           <div className="max-w-2xl">
             <Chip variant="teal">Evaluasi Pengunjung &amp; Pameran</Chip>
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
@@ -47,7 +47,7 @@ export default function FeedbackPage() {
         </div>
       </section>
 
-      <div className="mx-auto grid max-w-[1200px] gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:px-[52px]">
+      <div className="mx-auto grid max-w-[1400px] gap-8 px-4 py-7 sm:px-6 lg:grid-cols-12 lg:gap-10 lg:px-8">
         {/* Main Interactive Feedback Form */}
         <div className="min-w-0 lg:col-span-7">
           <FeedbackForm />

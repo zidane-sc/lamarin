@@ -1,10 +1,16 @@
 import {
+  type ActiveUnlockedCvRef,
+  AI_SEARCH_HOURLY_LIMIT,
+  type AiQuotaStatus,
   type CatalogFacetsDto,
   getActiveCvRefForUser,
+  getAiUsageQuotaStatus,
   getSavedApplicationsByJobIds,
   getUserJobPreferences,
   listActiveJobs,
+  type UserJobPreferencesRecord,
 } from "@lamarin/db";
+import type { JobsSearchTab } from "@/components/catalog/SearchCapsule";
 import { getAuthSessionContext } from "@/lib/auth";
 import {
   getCachedCatalogFacets,
@@ -61,15 +67,40 @@ export interface CatalogSectionServerProps {
 export async function CatalogSectionServer({ searchParamsPromise }: CatalogSectionServerProps) {
   const resolvedParams = searchParamsPromise ? await searchParamsPromise : {};
   const urlParams = searchParamsRecordToUrlParams(resolvedParams);
-  const parsedQuery = parseCatalogSearchParams(urlParams, { strict: false });
+  const rawTab = (urlParams.get("tab") ?? "").trim().toLowerCase();
+  const initialSearchTab: JobsSearchTab = rawTab === "ai" ? "ai" : "catalog";
+  const initialAiQuery =
+    initialSearchTab === "ai" ? (urlParams.get("q") ?? "").trim().slice(0, 300) : "";
+
+  const catalogUrlParams = new URLSearchParams(urlParams);
+  catalogUrlParams.delete("tab");
+  if (initialSearchTab === "ai") {
+    catalogUrlParams.delete("q");
+  }
+  const parsedQuery = parseCatalogSearchParams(catalogUrlParams, { strict: false });
 
   const session = await getAuthSessionContext().catch(() => null);
-  const [activeCvRef, userJobPreferences] = session?.isVerified
+  const [activeCvRef, userJobPreferences, initialAiQuota]: [
+    ActiveUnlockedCvRef | null,
+    UserJobPreferencesRecord | null,
+    AiQuotaStatus | null,
+  ] = session?.isVerified
     ? await Promise.all([
         getActiveCvRefForUser(session.userId).catch(() => null),
         getUserJobPreferences(session.userId).catch(() => null),
+        getAiUsageQuotaStatus({
+          userId: session.userId,
+          actionType: "nl_search",
+          limit: AI_SEARCH_HOURLY_LIMIT,
+          windowSeconds: 3600,
+        }).catch(() => ({
+          used: 0,
+          limit: AI_SEARCH_HOURLY_LIMIT,
+          remaining: AI_SEARCH_HOURLY_LIMIT,
+          resetAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+        })),
       ])
-    : [null, null];
+    : [null, null, null];
   const activeCvId = activeCvRef?.id ?? null;
 
   const [jobsResult, facetsResult] = await Promise.allSettled([
@@ -119,8 +150,12 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       initialHasNextPage={initialHasNextPage}
       facets={facets}
       initialQuery={parsedQuery}
+      initialSearchTab={initialSearchTab}
+      initialAiQuery={initialAiQuery}
+      initialAiQuota={initialAiQuota}
       isAuthenticated={Boolean(session)}
       isVerifiedUser={Boolean(session?.isVerified)}
+      userEmail={session?.email ?? null}
       initialPersonalized={Boolean(activeCvId)}
       userJobPreferences={userJobPreferences}
       initialSavedJobMap={initialSavedJobMap}

@@ -10,7 +10,7 @@ export default function AiSearchLoading() {
     >
       {/* Header Band Skeleton */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1200px] flex-col justify-between gap-4 px-4 py-8 sm:flex-row sm:items-end sm:px-6 lg:px-[52px]">
+        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-6 sm:flex-row sm:items-end sm:px-6 lg:px-8">
           <div className="max-w-2xl space-y-3">
             <SkeletonBox className="h-6 w-40 rounded-full" />
             <SkeletonBox className="h-8 w-80 max-w-full sm:h-9 sm:w-[460px]" />
@@ -22,7 +22,7 @@ export default function AiSearchLoading() {
       </section>
 
       {/* Main Workspace Skeleton */}
-      <section className="mx-auto max-w-[1200px] space-y-6 px-4 py-8 sm:px-6 lg:px-[52px]">
+      <section className="mx-auto max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
         <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-capsule sm:p-5">
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
             <SkeletonBox className="h-10 w-64 rounded-[10px]" />
@@ -42,7 +42,7 @@ export default function AiSearchLoading() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           <AiSearchCardSkeleton />
           <AiSearchCardSkeleton />
           <AiSearchCardSkeleton />

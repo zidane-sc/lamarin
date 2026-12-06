@@ -112,7 +112,7 @@ export default function TimPage() {
     <div className="bg-[#F5F7FA]">
       {/* Page Header */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto max-w-[1200px] px-4 py-10 sm:px-6 sm:py-12 lg:px-[52px]">
+        <div className="mx-auto max-w-[1400px] px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
           <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
             <div className="max-w-3xl">
               <Chip variant="teal">Tentang &amp; Tim Pembuat</Chip>
@@ -153,7 +153,7 @@ export default function TimPage() {
         </div>
       </section>
 
-      <div className="mx-auto max-w-[1200px] space-y-10 px-4 py-10 sm:px-6 lg:px-[52px]">
+      <div className="mx-auto max-w-[1400px] space-y-10 px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
         {/* Mission Banner */}
         <section
           aria-labelledby="mission-heading"

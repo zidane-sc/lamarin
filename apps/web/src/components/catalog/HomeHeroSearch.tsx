@@ -68,7 +68,11 @@ export function HomeHeroSearch() {
         </div>
 
         <Link
-          href="/ai-search"
+          href={
+            query.trim().length > 0
+              ? `/jobs?tab=ai&q=${encodeURIComponent(query.trim())}`
+              : "/jobs?tab=ai"
+          }
           className="inline-flex min-h-[44px] shrink-0 items-center gap-1 font-semibold text-[#0F766E] hover:underline sm:min-h-[32px]"
         >
           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />

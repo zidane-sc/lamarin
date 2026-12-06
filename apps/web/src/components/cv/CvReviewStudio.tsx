@@ -616,7 +616,7 @@ export function CvReviewStudio({
     : [];
 
   return (
-    <div className="mx-auto max-w-[1200px] overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div className="mx-auto max-w-[1400px] overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8 lg:py-7">
       {/* Header Band */}
       <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">

@@ -1,13 +1,18 @@
 "use client";
 
-import type { CategoryCluster, EmploymentType, WorkMode } from "@lamarin/db";
-import { ArrowRight, Search, Sparkles, X } from "lucide-react";
+import type { DetectedFilterChip } from "@lamarin/ai";
+import type { AiQuotaStatus, CategoryCluster, EmploymentType, WorkMode } from "@lamarin/db";
+import { ArrowRight, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
+import { buildAiLoginHref, buildVerifyEmailHref } from "@/components/search/AiSearchResultsPanel";
+import { AI_SAMPLE_PROMPTS } from "@/components/search/useAiJobSearch";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
+
+export type JobsSearchTab = "catalog" | "ai";
 
 export interface QuickSearchPreset {
   label: string;
@@ -47,34 +52,65 @@ const QUICK_SEARCH_PRESETS: readonly QuickSearchPreset[] = [
 const AI_PREVIEW_CHIPS = ["Magang / Intern", "Software & IT", "Golang", "Remote"] as const;
 
 export interface SearchCapsuleProps {
-  value: string;
-  onSearchChange: (q: string) => void;
+  activeTab: JobsSearchTab;
+  onTabChange: (tab: JobsSearchTab) => void;
+  catalogValue: string;
+  onCatalogSearchChange: (q: string) => void;
   onQuickPreset?: (preset: QuickSearchPreset) => void;
+  isCatalogLoading?: boolean;
+  aiValue: string;
+  onAiValueChange: (q: string) => void;
+  onAiSubmit: () => void;
+  onAiClear?: () => void;
+  onAiSamplePromptClick?: (promptText: string) => void;
+  onAiRemoveChip?: (chip: DetectedFilterChip) => void;
+  onAiReset?: () => void;
+  detectedChips?: readonly DetectedFilterChip[];
+  aiQuota?: AiQuotaStatus | null;
+  isAiLoading?: boolean;
+  aiValidationError?: string | null;
+  hasAiError?: boolean;
   isAuthenticated: boolean;
-  isLoading?: boolean;
+  isVerifiedUser: boolean;
+  userEmail?: string | null;
   className?: string;
 }
 
 export function SearchCapsule({
-  value,
-  onSearchChange,
+  activeTab,
+  onTabChange,
+  catalogValue,
+  onCatalogSearchChange,
   onQuickPreset,
+  isCatalogLoading = false,
+  aiValue,
+  onAiValueChange,
+  onAiSubmit,
+  onAiClear,
+  onAiSamplePromptClick,
+  onAiRemoveChip,
+  onAiReset,
+  detectedChips = [],
+  aiQuota = null,
+  isAiLoading = false,
+  aiValidationError = null,
+  hasAiError = false,
   isAuthenticated,
-  isLoading = false,
+  isVerifiedUser,
+  userEmail = null,
   className,
 }: SearchCapsuleProps) {
   const router = useRouter();
-  const [inputValue, setInputValue] = useState(value);
-  const [capsuleMode, setCapsuleMode] = useState<"catalog" | "ai_preview">("catalog");
+  const [catalogInputValue, setCatalogInputValue] = useState(catalogValue);
   const debounceTimerRef = useRef<number | undefined>(undefined);
-  const latestCommittedRef = useRef(value);
+  const latestCommittedCatalogRef = useRef(catalogValue);
 
   useEffect(() => {
-    if (value !== latestCommittedRef.current) {
-      latestCommittedRef.current = value;
-      setInputValue(value);
+    if (catalogValue !== latestCommittedCatalogRef.current) {
+      latestCommittedCatalogRef.current = catalogValue;
+      setCatalogInputValue(catalogValue);
     }
-  }, [value]);
+  }, [catalogValue]);
 
   useEffect(() => {
     return () => {
@@ -87,76 +123,87 @@ export function SearchCapsule({
     debounceTimerRef.current = undefined;
   }
 
+  const isAiTab = activeTab === "ai";
+  const currentInputValue = isAiTab ? aiValue : catalogInputValue;
+  const loginHref = buildAiLoginHref(aiValue);
+  const verifyEmailHref = buildVerifyEmailHref(userEmail);
+
   function handleInputChange(nextValue: string) {
-    setInputValue(nextValue);
-    if (capsuleMode === "ai_preview") {
+    if (isAiTab) {
+      onAiValueChange(nextValue);
       return;
     }
+
+    setCatalogInputValue(nextValue);
     clearPendingDebounce();
 
     debounceTimerRef.current = window.setTimeout(() => {
       const catalogQuery = nextValue.trim().slice(0, 120);
-      if (catalogQuery !== latestCommittedRef.current.trim()) {
-        latestCommittedRef.current = catalogQuery;
-        onSearchChange(catalogQuery);
+      if (catalogQuery !== latestCommittedCatalogRef.current.trim()) {
+        latestCommittedCatalogRef.current = catalogQuery;
+        onCatalogSearchChange(catalogQuery);
       }
     }, 300);
   }
 
   function handleClear() {
-    clearPendingDebounce();
-    setInputValue("");
-    if (capsuleMode === "catalog" && latestCommittedRef.current.trim() !== "") {
-      latestCommittedRef.current = "";
-      onSearchChange("");
+    if (isAiTab) {
+      if (onAiClear) {
+        onAiClear();
+      } else {
+        onAiValueChange("");
+      }
+      return;
     }
-  }
 
-  function buildAiTargetHref(): string {
-    const trimmed = inputValue.trim().slice(0, 300);
-    const targetPath =
-      trimmed.length > 0 ? `/ai-search?q=${encodeURIComponent(trimmed)}` : "/ai-search";
-    return isAuthenticated ? targetPath : `/login?next=${encodeURIComponent(targetPath)}`;
+    clearPendingDebounce();
+    setCatalogInputValue("");
+    if (latestCommittedCatalogRef.current.trim() !== "") {
+      latestCommittedCatalogRef.current = "";
+      onCatalogSearchChange("");
+    }
   }
 
   function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     clearPendingDebounce();
 
-    if (capsuleMode === "ai_preview") {
-      router.push(buildAiTargetHref());
+    if (isAiTab) {
+      if (!isAuthenticated) {
+        router.push(loginHref);
+        return;
+      }
+      if (!isVerifiedUser) {
+        router.push(verifyEmailHref);
+        return;
+      }
+      onAiSubmit();
       return;
     }
 
-    const catalogQuery = inputValue.trim().slice(0, 120);
-    latestCommittedRef.current = catalogQuery;
-    onSearchChange(catalogQuery);
+    const catalogQuery = catalogInputValue.trim().slice(0, 120);
+    latestCommittedCatalogRef.current = catalogQuery;
+    onCatalogSearchChange(catalogQuery);
   }
 
   function handleQuickPillClick(preset: QuickSearchPreset) {
     clearPendingDebounce();
-    setCapsuleMode("catalog");
+    onTabChange("catalog");
     if (onQuickPreset) {
-      latestCommittedRef.current = preset.q;
-      setInputValue(preset.q);
+      latestCommittedCatalogRef.current = preset.q;
+      setCatalogInputValue(preset.q);
       onQuickPreset(preset);
       return;
     }
-    latestCommittedRef.current = preset.q;
-    setInputValue(preset.q);
-    onSearchChange(preset.q);
+    latestCommittedCatalogRef.current = preset.q;
+    setCatalogInputValue(preset.q);
+    onCatalogSearchChange(preset.q);
   }
 
-  function handleAiSearchModeClick() {
-    if (isAuthenticated) {
-      router.push(buildAiTargetHref());
-      return;
-    }
+  function handleTabClick(nextTab: JobsSearchTab) {
     clearPendingDebounce();
-    setCapsuleMode("ai_preview");
+    onTabChange(nextTab);
   }
-
-  const isAiPreview = capsuleMode === "ai_preview" && !isAuthenticated;
 
   return (
     <div className={cn("space-y-3", className)}>
@@ -171,11 +218,11 @@ export function SearchCapsule({
             <button
               type="button"
               role="tab"
-              aria-selected={!isAiPreview}
-              onClick={() => setCapsuleMode("catalog")}
+              aria-selected={!isAiTab}
+              onClick={() => handleTabClick("catalog")}
               className={cn(
                 "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[36px]",
-                !isAiPreview
+                !isAiTab
                   ? "bg-white text-[#0F766E] shadow-xs"
                   : "text-[#334155] hover:bg-white/70 hover:text-[#0F766E]",
               )}
@@ -185,11 +232,11 @@ export function SearchCapsule({
             <button
               type="button"
               role="tab"
-              aria-selected={isAiPreview}
-              onClick={handleAiSearchModeClick}
+              aria-selected={isAiTab}
+              onClick={() => handleTabClick("ai")}
               className={cn(
                 "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[36px]",
-                isAiPreview
+                isAiTab
                   ? "bg-white text-[#0F766E] shadow-xs"
                   : "text-[#334155] hover:bg-white/70 hover:text-[#0F766E]",
               )}
@@ -199,15 +246,41 @@ export function SearchCapsule({
             </button>
           </div>
 
-          {isLoading ? (
-            <span className="text-xs font-medium text-[#0F766E]">Memperbarui hasil…</span>
-          ) : null}
+          {!isAiTab ? (
+            isCatalogLoading ? (
+              <span className="text-xs font-medium text-[#0F766E]">Memperbarui hasil…</span>
+            ) : null
+          ) : isVerifiedUser ? (
+            aiQuota ? (
+              <p className="text-xs font-medium text-[#5B6779]">
+                Sisa kuota:{" "}
+                <span
+                  className={cn(
+                    "tnum-strict font-semibold",
+                    aiQuota.remaining <= 0 ? "text-[#BE123C]" : "text-[#0F766E]",
+                  )}
+                >
+                  {aiQuota.remaining}
+                </span>
+                /<span className="tnum-strict font-medium text-[#334155]">{aiQuota.limit}</span>{" "}
+                pencarian per jam
+              </p>
+            ) : (
+              <span className="text-xs font-medium text-[#5B6779]">Memuat kuota pencarian AI…</span>
+            )
+          ) : isAuthenticated ? (
+            <span className="text-xs font-semibold text-[#B45309]">Perlu verifikasi email</span>
+          ) : (
+            <span className="text-xs font-medium text-[#5B6779]">
+              Gratis dengan akun terverifikasi
+            </span>
+          )}
         </div>
 
         {/* Search input & submit row */}
         <form onSubmit={handleSubmit} className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
           <div className="relative flex min-w-0 flex-1 items-center">
-            {isAiPreview ? (
+            {isAiTab ? (
               <Sparkles
                 className="pointer-events-none absolute left-3.5 h-4 w-4 text-[#0F766E]"
                 aria-hidden="true"
@@ -220,21 +293,23 @@ export function SearchCapsule({
             )}
             <input
               type="search"
-              name="q"
-              value={inputValue}
+              name={isAiTab ? "ai_query" : "q"}
+              value={currentInputValue}
               onChange={(event) => handleInputChange(event.target.value)}
-              maxLength={300}
+              maxLength={isAiTab ? 300 : 120}
               aria-label={
-                isAiPreview
-                  ? "Tulis kriteria lowongan dengan kalimat alami"
+                isAiTab
+                  ? "Ceritakan lowongan yang kamu cari dengan bahasa sehari-hari"
                   : "Cari posisi, perusahaan, atau keahlian"
               }
               placeholder={
-                isAiPreview ? 'Contoh: "magang backend remote"' : "Cari posisi atau skill..."
+                isAiTab
+                  ? "magang backend golang yang bisa remote di Jakarta"
+                  : "Cari posisi atau skill..."
               }
               className="h-11 min-h-[44px] w-full rounded-[10px] border border-[#CBD5E1] bg-[#F9FAFB] pl-10 pr-11 text-sm text-[#111827] placeholder:text-[#5B6779] transition-colors focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60"
             />
-            {inputValue.length > 0 ? (
+            {currentInputValue.length > 0 ? (
               <button
                 type="button"
                 onClick={handleClear}
@@ -246,9 +321,9 @@ export function SearchCapsule({
             ) : null}
           </div>
 
-          {isAiPreview ? (
+          {isAiTab && !isAuthenticated ? (
             <Link
-              href={buildAiTargetHref()}
+              href={loginHref}
               className={buttonVariants({
                 variant: "primary",
                 size: "lg",
@@ -258,11 +333,24 @@ export function SearchCapsule({
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               <span>Masuk &amp; Cari Pakai AI →</span>
             </Link>
+          ) : isAiTab && !isVerifiedUser ? (
+            <Link
+              href={verifyEmailHref}
+              className={buttonVariants({
+                variant: "primary",
+                size: "lg",
+                className: "min-h-[44px] w-full shrink-0 sm:w-auto",
+              })}
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              <span>Verifikasi Email &amp; Cari →</span>
+            </Link>
           ) : (
             <Button
               type="submit"
               variant="primary"
               size="lg"
+              disabled={isAiTab && isAiLoading}
               className="min-h-[44px] w-full shrink-0 sm:w-auto"
             >
               <span>Temukan Loker</span>
@@ -271,8 +359,69 @@ export function SearchCapsule({
           )}
         </form>
 
-        {/* Guest AI Search Preview Info Strip */}
-        {isAiPreview ? (
+        {isAiTab && aiValidationError ? (
+          <p role="alert" className="mt-2 text-xs font-medium text-[#BE123C]">
+            {aiValidationError}
+          </p>
+        ) : null}
+
+        {/* Verified AI Search: Detected Filter Chips Bar */}
+        {isAiTab && isVerifiedUser && detectedChips.length > 0 && !hasAiError ? (
+          <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[#F1F5F9] pt-3.5">
+            <span className="text-xs font-semibold text-[#334155]">Filter terdeteksi:</span>
+
+            {detectedChips.map((chip) => (
+              <span
+                key={`${chip.key}:${chip.value}`}
+                className="inline-flex items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] py-0 pl-3 pr-0.5 text-xs font-semibold text-[#0F766E] sm:py-0.5 sm:pr-1.5"
+              >
+                <span>{chip.label}</span>
+                <button
+                  type="button"
+                  disabled={isAiLoading}
+                  onClick={() => onAiRemoveChip?.(chip)}
+                  aria-label={`Hapus filter ${chip.label}`}
+                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-[#0F766E] transition-colors hover:bg-[#CCFBF1] hover:text-[#115E59] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0F766E] disabled:cursor-not-allowed disabled:opacity-50 sm:h-5 sm:w-5 sm:min-h-0 sm:min-w-0"
+                >
+                  <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+
+            {onAiReset ? (
+              <button
+                type="button"
+                disabled={isAiLoading}
+                onClick={onAiReset}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full px-3 text-xs font-semibold text-[#5B6779] transition-colors hover:bg-[#F1F5F9] hover:text-[#111827] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[32px] sm:px-2.5"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>Atur ulang</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Verified AI Search: Quick Sample Prompts */}
+        {isAiTab && isVerifiedUser ? (
+          <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[#F1F5F9] pt-3.5">
+            <span className="text-xs font-medium text-[#5B6779]">Contoh pencarian:</span>
+            {AI_SAMPLE_PROMPTS.map((promptText) => (
+              <button
+                key={promptText}
+                type="button"
+                disabled={isAiLoading}
+                onClick={() => onAiSamplePromptClick?.(promptText)}
+                className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-xs font-medium text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[32px]"
+              >
+                {promptText}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {/* Guest / Unverified AI Search Preview Info Strip */}
+        {isAiTab && !isVerifiedUser ? (
           <div className="mt-3 flex flex-col gap-2 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-3 text-xs sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1.5">
               <p className="font-semibold text-[#0F766E]">
@@ -292,9 +441,7 @@ export function SearchCapsule({
             </div>
             <button
               type="button"
-              onClick={() => {
-                setCapsuleMode("catalog");
-              }}
+              onClick={() => handleTabClick("catalog")}
               className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#99F6E4] bg-white px-3 text-xs font-semibold text-[#0F766E] hover:bg-[#CCFBF1]/40 sm:min-h-[36px]"
             >
               Kembali ke Filter Gratis
@@ -303,20 +450,22 @@ export function SearchCapsule({
         ) : null}
       </div>
 
-      {/* Quick search pills */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-[#5B6779]">Populer:</span>
-        {QUICK_SEARCH_PRESETS.map((preset) => (
-          <button
-            key={preset.label}
-            type="button"
-            onClick={() => handleQuickPillClick(preset)}
-            className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[34px] sm:px-3"
-          >
-            {preset.label}
-          </button>
-        ))}
-      </div>
+      {/* Quick search pills (Catalog mode) */}
+      {!isAiTab ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-[#5B6779]">Populer:</span>
+          {QUICK_SEARCH_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => handleQuickPillClick(preset)}
+              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[34px] sm:px-3"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

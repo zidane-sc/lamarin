@@ -15,11 +15,11 @@ export interface NavItem {
   label: string;
   href: string;
   matchHome?: boolean;
+  matchPrefixes?: readonly string[];
 }
 
 export const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
-  { label: "Lowongan", href: "/jobs" },
-  { label: "Cari AI", href: "/ai-search" },
+  { label: "Lowongan", href: "/jobs", matchPrefixes: ["/ai-search"] },
   { label: "Cek CV", href: "/cv" },
   { label: "Tracker", href: "/tracker" },
   { label: "Cara Kerja", href: "/cara-kerja" },
@@ -30,7 +30,15 @@ export function isNavItemActive(pathname: string, item: NavItem): boolean {
   if (item.matchHome && pathname === "/") {
     return true;
   }
-  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+  if (pathname === item.href || pathname.startsWith(`${item.href}/`)) {
+    return true;
+  }
+  if (item.matchPrefixes) {
+    return item.matchPrefixes.some(
+      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    );
+  }
+  return false;
 }
 
 export function getDisplayName(session: AuthSessionContext): string {

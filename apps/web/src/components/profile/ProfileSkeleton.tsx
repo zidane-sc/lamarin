@@ -4,7 +4,7 @@ export function ProfileSkeleton() {
   return (
     <div className="min-h-[calc(100vh-144px)] bg-[#F5F7FA]">
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1200px] flex-col justify-between gap-4 px-4 py-7 sm:flex-row sm:items-center sm:px-6 lg:px-[52px]">
+        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-6 sm:flex-row sm:items-center sm:px-6 lg:px-8">
           <div className="flex items-center gap-4">
             <SkeletonBox className="h-14 w-14 shrink-0 rounded-xl" />
             <div className="space-y-2">
@@ -19,7 +19,7 @@ export function ProfileSkeleton() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:px-[52px]">
+      <section className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-4">
             <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-2.5 shadow-card">

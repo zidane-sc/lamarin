@@ -103,7 +103,7 @@ export default function PartnerPage() {
     <div className="bg-[#F5F7FA]">
       {/* Page Header */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto max-w-[1200px] px-4 py-10 sm:px-6 sm:py-12 lg:px-[52px]">
+        <div className="mx-auto max-w-[1400px] px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
           <div className="max-w-3xl">
             <Chip variant="teal">Untuk Perusahaan &amp; Kampus</Chip>
             <h1 className="mt-3 text-2xl font-extrabold leading-[1.18] tracking-tight text-[#111827] sm:text-3xl lg:text-[38px]">
@@ -143,7 +143,7 @@ export default function PartnerPage() {
         </div>
       </section>
 
-      <div className="mx-auto max-w-[1200px] space-y-10 px-4 py-10 sm:px-6 lg:px-[52px]">
+      <div className="mx-auto max-w-[1400px] space-y-10 px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
         {/* Dual Audience Value Cards */}
         <section
           aria-label="Manfaat untuk kampus dan perusahaan"

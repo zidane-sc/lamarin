@@ -23,15 +23,15 @@ export default function JobsCatalogPage({ searchParams }: JobsCatalogPageProps) 
   return (
     <div className="bg-[#F5F7FA]">
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1200px] flex-col justify-between gap-4 px-4 py-8 sm:flex-row sm:items-end sm:px-6 lg:px-[52px]">
+        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-5 sm:flex-row sm:items-end sm:px-6 sm:py-6 lg:px-8">
           <div className="max-w-2xl">
             <Chip variant="teal">6 Portal Karier Terkurasi</Chip>
-            <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
+            <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
               Katalog Lowongan Magang &amp; Kerja Pemula
             </h1>
-            <p className="mt-1.5 text-sm leading-relaxed text-[#5B6779]">
-              Cari posisi impianmu berdasarkan bidang karier, tipe kontrak, lokasi kota, atau portal
-              sumber resmi.
+            <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
+              Cari posisi impianmu lewat filter katalog instan atau Pencarian Pintar AI dari 6
+              portal sumber resmi.
             </p>
           </div>
 
@@ -62,7 +62,7 @@ export default function JobsCatalogPage({ searchParams }: JobsCatalogPageProps) 
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 lg:px-[52px]">
+      <section className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
         <Suspense fallback={<CatalogSectionSkeleton />}>
           <CatalogSectionServer searchParamsPromise={searchParams} />
         </Suspense>

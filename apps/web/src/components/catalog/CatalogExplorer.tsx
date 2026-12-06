@@ -1,6 +1,7 @@
 "use client";
 
 import type {
+  AiQuotaStatus,
   CatalogFacetsDto,
   CatalogSortOption,
   CategoryCluster,
@@ -22,7 +23,10 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
+import { AiSearchResultsPanel } from "@/components/search/AiSearchResultsPanel";
+import { useAiJobSearch } from "@/components/search/useAiJobSearch";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
 import { JobCardSkeleton } from "@/components/ui/Skeleton";
@@ -50,7 +54,7 @@ import {
 } from "./CatalogEmptyState";
 import type { SavedBookmarkRef } from "./JobBookmarkButton";
 import { MonogramJobCard } from "./MonogramJobCard";
-import { type QuickSearchPreset, SearchCapsule } from "./SearchCapsule";
+import { type JobsSearchTab, type QuickSearchPreset, SearchCapsule } from "./SearchCapsule";
 
 const ORDERED_EMPLOYMENT_TYPES: readonly EmploymentType[] = [
   "internship",
@@ -144,8 +148,12 @@ export interface CatalogExplorerProps {
   initialHasNextPage: boolean;
   facets: CatalogFacetsDto;
   initialQuery: CatalogFilterQuery;
+  initialSearchTab?: JobsSearchTab;
+  initialAiQuery?: string;
+  initialAiQuota?: AiQuotaStatus | null;
   isAuthenticated: boolean;
   isVerifiedUser?: boolean;
+  userEmail?: string | null;
   initialPersonalized?: boolean;
   userJobPreferences?: UserJobPreferencesRecord | null;
   initialSavedJobMap?: Record<string, SavedBookmarkRef>;
@@ -159,14 +167,24 @@ export function CatalogExplorer({
   initialHasNextPage,
   facets,
   initialQuery,
+  initialSearchTab = "catalog",
+  initialAiQuery = "",
+  initialAiQuota = null,
   isAuthenticated,
   isVerifiedUser = false,
+  userEmail = null,
   initialPersonalized = false,
   userJobPreferences = null,
   initialSavedJobMap = {},
   initialLoadError = null,
   initialNowMs,
 }: CatalogExplorerProps) {
+  const searchParams = useSearchParams();
+  const urlTab: JobsSearchTab = searchParams.get("tab") === "ai" ? "ai" : "catalog";
+  const urlQ = (searchParams.get("q") ?? "").trim().slice(0, 300);
+  const [activeTab, setActiveTab] = useState<JobsSearchTab>(initialSearchTab);
+  const prevUrlTabRef = useRef<JobsSearchTab>(urlTab);
+
   const [query, setQuery] = useState<CatalogFilterQuery>(initialQuery);
   const [jobs, setJobs] = useState<CatalogJobCardItem[]>(initialJobs);
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
@@ -183,6 +201,52 @@ export function CatalogExplorer({
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef<number>(0);
+
+  function syncAiUrl(committedQuery: string) {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const clean = committedQuery.trim().slice(0, 300);
+    const nextUrl = clean
+      ? `${window.location.pathname}?tab=ai&q=${encodeURIComponent(clean)}`
+      : `${window.location.pathname}?tab=ai`;
+    window.history.replaceState(null, "", nextUrl);
+  }
+
+  const aiSearch = useAiJobSearch({
+    isVerifiedUser,
+    initialQuery: initialAiQuery,
+    initialQuota: initialAiQuota,
+    autoSearchOnMount: initialSearchTab === "ai",
+    onQueryCommitted: (committedQuery) => {
+      syncAiUrl(committedQuery);
+    },
+    onReset: () => {
+      syncAiUrl("");
+    },
+  });
+
+  const {
+    activeQuery: aiActiveQuery,
+    setQueryInput: setAiQueryInput,
+    refreshQuotaIfNeeded: refreshAiQuotaIfNeeded,
+  } = aiSearch;
+
+  useEffect(() => {
+    if (urlTab !== prevUrlTabRef.current) {
+      prevUrlTabRef.current = urlTab;
+      setActiveTab(urlTab);
+      if (urlTab === "ai" && urlQ.length > 0 && urlQ !== aiActiveQuery) {
+        setAiQueryInput(urlQ);
+      }
+    }
+  }, [urlTab, urlQ, aiActiveQuery, setAiQueryInput]);
+
+  useEffect(() => {
+    if (activeTab === "ai" && isVerifiedUser) {
+      void refreshAiQuotaIfNeeded();
+    }
+  }, [activeTab, isVerifiedUser, refreshAiQuotaIfNeeded]);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -940,438 +1004,463 @@ export function CatalogExplorer({
     );
   }
 
+  function handleTabChange(nextTab: JobsSearchTab) {
+    if (nextTab === activeTab) {
+      return;
+    }
+
+    setIsMobileDrawerOpen(false);
+
+    if (nextTab === "ai") {
+      if (aiSearch.queryInput.trim().length === 0 && query.q.trim().length > 0) {
+        aiSearch.setQueryInput(query.q.trim());
+      }
+      setActiveTab("ai");
+      syncAiUrl(aiSearch.activeQuery);
+      return;
+    }
+
+    setActiveTab("catalog");
+    syncBrowserUrl(query);
+  }
+
   return (
     <div className="space-y-5">
       {/* Elevated Search Capsule */}
       <SearchCapsule
-        value={query.q}
-        onSearchChange={handleSearchChange}
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+        catalogValue={query.q}
+        onCatalogSearchChange={handleSearchChange}
         onQuickPreset={handleQuickPreset}
+        isCatalogLoading={isRefreshing}
+        aiValue={aiSearch.queryInput}
+        onAiValueChange={aiSearch.handleQueryInputChange}
+        onAiSubmit={aiSearch.submitSearch}
+        onAiClear={aiSearch.handleClearQueryInput}
+        onAiSamplePromptClick={aiSearch.handleSamplePromptClick}
+        onAiRemoveChip={aiSearch.handleRemoveChip}
+        onAiReset={aiSearch.handleResetWorkspace}
+        detectedChips={aiSearch.detectedChips}
+        aiQuota={aiSearch.quota}
+        isAiLoading={aiSearch.isLoading}
+        aiValidationError={aiSearch.validationError}
+        hasAiError={Boolean(aiSearch.errorState)}
         isAuthenticated={isAuthenticated}
-        isLoading={isRefreshing}
+        isVerifiedUser={isVerifiedUser}
+        userEmail={userEmail}
       />
 
-      {/* Full-Width Cluster Tabs (No clipping at 1440px!) */}
-      <div
-        role="tablist"
-        aria-label="Filter bidang karier"
-        className="flex flex-wrap items-center gap-2"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={query.cluster === "all"}
-          onClick={() => handleClusterSelect("all")}
-          className={cn(
-            "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[38px]",
-            query.cluster === "all"
-              ? "border-[#0F766E] bg-[#0F766E] text-white"
-              : "border-[#E5E7EB] bg-white text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
-          )}
-        >
-          <span>Semua</span>
-          <span
-            className={cn(
-              "tnum-strict rounded-full px-1.5 py-0.5 text-[11px]",
-              query.cluster === "all" ? "bg-white/20 text-white" : "bg-[#EEF2F6] text-[#5B6779]",
-            )}
+      {activeTab === "ai" ? (
+        <AiSearchResultsPanel
+          isAuthenticated={isAuthenticated}
+          isVerifiedUser={isVerifiedUser}
+          userEmail={userEmail}
+          aiQueryInput={aiSearch.queryInput}
+          activeQuery={aiSearch.activeQuery}
+          quota={aiSearch.quota}
+          searchResult={aiSearch.searchResult}
+          detectedChips={aiSearch.detectedChips}
+          hasSearched={aiSearch.hasSearched}
+          isLoading={aiSearch.isLoading}
+          errorState={aiSearch.errorState}
+          savedJobMap={savedJobMap}
+          nowMs={nowMs}
+          onSavedChange={handleSavedChange}
+          onRetry={aiSearch.handleRetry}
+          onClearDetectedFilters={aiSearch.handleClearDetectedFilters}
+          onReset={aiSearch.handleResetWorkspace}
+          onSwitchToCatalog={() => handleTabChange("catalog")}
+        />
+      ) : (
+        <>
+          {/* Full-Width Cluster Tabs (Single row on desktop!) */}
+          <div
+            role="tablist"
+            aria-label="Filter bidang karier"
+            className="flex flex-wrap items-center gap-1.5 sm:gap-2"
           >
-            {facets.totalActive}
-          </span>
-        </button>
-
-        {CATEGORY_CLUSTERS.map((cluster) => {
-          const active = query.cluster === cluster;
-          const count = facets.clusters[cluster] ?? 0;
-
-          return (
             <button
-              key={cluster}
               type="button"
               role="tab"
-              aria-selected={active}
-              onClick={() => handleClusterSelect(cluster)}
+              aria-selected={query.cluster === "all"}
+              onClick={() => handleClusterSelect("all")}
               className={cn(
-                "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[38px]",
-                active
+                "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:px-3.5 lg:min-h-[38px]",
+                query.cluster === "all"
                   ? "border-[#0F766E] bg-[#0F766E] text-white"
                   : "border-[#E5E7EB] bg-white text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
               )}
             >
-              <span>{CLUSTER_META[cluster].label}</span>
+              <span>Semua</span>
               <span
                 className={cn(
                   "tnum-strict rounded-full px-1.5 py-0.5 text-[11px]",
-                  active ? "bg-white/20 text-white" : "bg-[#EEF2F6] text-[#5B6779]",
+                  query.cluster === "all"
+                    ? "bg-white/20 text-white"
+                    : "bg-[#EEF2F6] text-[#5B6779]",
                 )}
               >
-                {count}
+                {facets.totalActive}
               </span>
             </button>
-          );
-        })}
-      </div>
 
-      {/* Results Toolbar + Active Filter Chips + Sort + Mobile Filter Trigger */}
-      <div className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <p className="text-xs font-medium text-[#5B6779]">
-            {knownFilteredTotal !== null ? (
-              <>
-                Menampilkan{" "}
-                <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span> dari{" "}
-                <span className="tnum-strict font-bold text-[#111827]">{knownFilteredTotal}</span>{" "}
-                lowongan aktif
-              </>
-            ) : (
-              <>
-                Menampilkan{" "}
-                <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>
-                {hasNextPage ? "+" : ""} lowongan sesuai filter
-              </>
-            )}
-          </p>
+            {CATEGORY_CLUSTERS.map((cluster) => {
+              const active = query.cluster === cluster;
+              const count = facets.clusters[cluster] ?? 0;
 
-          {activeChips.map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => handleRemoveFilter(chip.removal)}
-              aria-label={`Hapus filter ${chip.label}`}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-3 text-[11.5px] font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] lg:min-h-[32px] lg:px-2.5"
-            >
-              <span>{chip.label}</span>
-              <X className="h-3 w-3 shrink-0" aria-hidden="true" />
-            </button>
-          ))}
-
-          {activeChips.length > 1 ? (
-            <button
-              type="button"
-              onClick={handleResetAll}
-              className="inline-flex min-h-[44px] cursor-pointer items-center px-2 text-xs font-semibold text-[#5B6779] underline-offset-2 hover:text-[#111827] hover:underline lg:min-h-[32px] lg:px-1.5"
-            >
-              Reset
-            </button>
-          ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
-          <button
-            type="button"
-            onClick={() => setIsMobileDrawerOpen(true)}
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[#D1D5DB] bg-white px-3.5 text-sm font-semibold text-[#111827] transition-colors hover:bg-[#F9FAFB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:hidden"
-          >
-            <SlidersHorizontal className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
-            <span>Filter</span>
-            {activeFilterCount > 0 ? (
-              <span className="tnum-strict inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#0F766E] px-1.5 text-[11px] font-bold text-white">
-                {activeFilterCount}
-              </span>
-            ) : null}
-          </button>
-
-          <div className="flex min-w-0 items-center gap-2">
-            <label
-              htmlFor="catalog-sort-select"
-              className="hidden text-xs font-medium text-[#5B6779] sm:inline"
-            >
-              Urutkan:
-            </label>
-            <select
-              id="catalog-sort-select"
-              value={query.sort}
-              onChange={(event) => handleSortChange(event.target.value as CatalogSortOption)}
-              className="h-11 min-h-[44px] cursor-pointer rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60 lg:h-9 lg:min-h-[36px]"
-            >
-              <option value="featured_recent">{SORT_LABELS.featured_recent}</option>
-              <option value="salary_desc">{SORT_LABELS.salary_desc}</option>
-              {showMatchSortOption ? (
-                <option value="match_desc">{SORT_LABELS.match_desc}</option>
-              ) : null}
-            </select>
+              return (
+                <button
+                  key={cluster}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleClusterSelect(cluster)}
+                  className={cn(
+                    "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:px-3.5 lg:min-h-[38px]",
+                    active
+                      ? "border-[#0F766E] bg-[#0F766E] text-white"
+                      : "border-[#E5E7EB] bg-white text-[#334155] hover:border-[#99F6E4] hover:text-[#0F766E]",
+                  )}
+                >
+                  <span>{CLUSTER_META[cluster].label}</span>
+                  <span
+                    className={cn(
+                      "tnum-strict rounded-full px-1.5 py-0.5 text-[11px]",
+                      active ? "bg-white/20 text-white" : "bg-[#EEF2F6] text-[#5B6779]",
+                    )}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-        </div>
-      </div>
 
-      {/* Saved job preferences quick-apply bar */}
-      {isVerifiedUser &&
-      userJobPreferences &&
-      (userJobPreferences.preferredCity ||
-        userJobPreferences.preferredWorkMode ||
-        userJobPreferences.preferredClusters.length > 0)
-        ? (() => {
-            const targetCluster = userJobPreferences.preferredClusters[0] ?? "all";
-            const targetCity = userJobPreferences.preferredCity?.trim() ?? "";
-            const targetWorkModes = userJobPreferences.preferredWorkMode
-              ? [userJobPreferences.preferredWorkMode]
-              : [];
+          {/* Saved job preferences quick-apply bar */}
+          {isVerifiedUser &&
+          userJobPreferences &&
+          (userJobPreferences.preferredCity ||
+            userJobPreferences.preferredWorkMode ||
+            ? (() => {
+                const targetCluster = userJobPreferences.preferredClusters[0] ?? "all";
+                const targetCity = userJobPreferences.preferredCity?.trim() ?? "";
+                const targetWorkModes = userJobPreferences.preferredWorkMode
+                  ? [userJobPreferences.preferredWorkMode]
+                  : [];
 
-            const isPreferenceActive =
-              query.cluster === targetCluster &&
-              query.city.trim().toLowerCase() === targetCity.toLowerCase() &&
-              query.workModes.length === targetWorkModes.length &&
-              targetWorkModes.every((mode) => query.workModes.includes(mode));
+                const isPreferenceActive =
+                  query.cluster === targetCluster &&
+                  query.city.trim().toLowerCase() === targetCity.toLowerCase() &&
 
-            const summaryParts: string[] = [];
-            if (targetCluster !== "all") {
-              summaryParts.push(CLUSTER_META[targetCluster].label);
-            }
-            if (userJobPreferences.preferredWorkMode) {
-              summaryParts.push(WORK_MODE_LABELS[userJobPreferences.preferredWorkMode]);
-            }
-            if (targetCity) {
-              summaryParts.push(targetCity);
-            }
+                const summaryParts: string[] = [];
+                if (targetCluster !== "all") {
+                  summaryParts.push(CLUSTER_META[targetCluster].label);
+                }
+                if (userJobPreferences.preferredWorkMode) {
+                  summaryParts.push(WORK_MODE_LABELS[userJobPreferences.preferredWorkMode]);
+                }
+                if (targetCity) {
+                  summaryParts.push(targetCity);
+                }
 
-            return (
-              <div className="flex flex-col justify-between gap-2.5 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 text-xs shadow-card sm:flex-row sm:items-center">
-                <div className="flex min-w-0 items-center gap-2 text-[#334155]">
-                  <MapPin className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
-                  <p className="min-w-0 truncate">
-                    <span className="font-semibold text-[#111827]">Preferensi kamu:</span>{" "}
-                    <span className="text-[#5B6779]">{summaryParts.join(" · ")}</span>
+                return (
+
+
+                    </div>
+                  </div>
+                );
+              })()
+            : null}
+
+          {/* Helpful prompt for verified users without CV yet */}
+          {isVerifiedUser && !personalized ? (
+            <div className="flex flex-col justify-between gap-2 rounded-[12px] border border-[#99F6E4] bg-[#F0FDFA] px-4 py-3 text-xs sm:flex-row sm:items-center">
+              <div className="flex items-center gap-2 text-[#115E59]">
+                <Sparkles className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                <span>
+                  Ingin melihat persentase kecocokan AI di setiap kartu lowongan? Unggah file PDF CV
+                  di studio analisis.
+                </span>
+              </div>
+              <Link
+                href="/cv"
+                className="inline-flex min-h-[44px] shrink-0 items-center font-bold text-[#0F766E] hover:underline lg:min-h-[36px]"
+              >
+                Buka AI CV Review →
+              </Link>
+            </div>
+          ) : null}
+
+          {/* Main Catalog Workspace: Sticky Desktop Sidebar + Results Column */}
+          <div className="flex items-start gap-5 xl:gap-6">
+            <aside
+              aria-label="Panel filter lowongan"
+              className="tracker-kanban-scroll hidden shrink-0 rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-card lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:w-[256px] lg:overflow-y-auto xl:w-[264px]"
+            >
+              {renderFilterPanelContent("desktop")}
+            </aside>
+
+            <div className="min-w-0 flex-1 space-y-4">
+              {/* Results Toolbar + Active Filter Chips + Sort + Mobile Filter Trigger */}
+              <div className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <p className="text-xs font-medium text-[#5B6779]">
+                    {knownFilteredTotal !== null ? (
+                      <>
+                        Menampilkan{" "}
+                        <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>{" "}
+                        dari{" "}
+                        <span className="tnum-strict font-bold text-[#111827]">
+                          {knownFilteredTotal}
+                        </span>{" "}
+                        lowongan aktif
+                      </>
+                    ) : (
+                      <>
+                        Menampilkan{" "}
+                        <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>
+                        {hasNextPage ? "+" : ""} lowongan sesuai filter
+                      </>
+                    )}
                   </p>
+
+                  {activeChips.map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => handleRemoveFilter(chip.removal)}
+                      aria-label={`Hapus filter ${chip.label}`}
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-3 text-[11.5px] font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] lg:min-h-[32px] lg:px-2.5"
+                    >
+                      <span>{chip.label}</span>
+                      <X className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  ))}
+
+                  {activeChips.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={handleResetAll}
+                      className="inline-flex min-h-[44px] cursor-pointer items-center px-2 text-xs font-semibold text-[#5B6779] underline-offset-2 hover:text-[#111827] hover:underline lg:min-h-[32px] lg:px-1.5"
+                    >
+                      Reset
+                    </button>
+                  ) : null}
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
                   <button
                     type="button"
-                    disabled={isRefreshing || isPreferenceActive}
-                    onClick={() => {
-                      const nextQuery: CatalogFilterQuery = {
-                        ...DEFAULT_CATALOG_FILTER_QUERY,
-                        sort: query.sort,
-                        cluster: targetCluster,
-                        city: targetCity,
-                        workModes: targetWorkModes,
-                      };
-                      void runCatalogFetch(nextQuery);
-                    }}
-                    className={cn(
-                      "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[34px]",
-                      isPreferenceActive
-                        ? "border-[#86EFAC] bg-[#DCFCE7] text-[#15803D] cursor-default"
-                        : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]",
-                    )}
+                    onClick={() => setIsMobileDrawerOpen(true)}
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[#D1D5DB] bg-white px-3.5 text-sm font-semibold text-[#111827] transition-colors hover:bg-[#F9FAFB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:hidden"
                   >
-                    {isPreferenceActive ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Preferensi Aktif</span>
-                      </>
-                    ) : (
-                      <span>Terapkan Preferensi</span>
-                    )}
+                    <SlidersHorizontal className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+                    <span>Filter</span>
+                    {activeFilterCount > 0 ? (
+                      <span className="tnum-strict inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#0F766E] px-1.5 text-[11px] font-bold text-white">
+                        {activeFilterCount}
+                      </span>
+                    ) : null}
                   </button>
 
-                  <Link
-                    href="/profile?tab=preferensi"
-                    className="inline-flex min-h-[44px] items-center px-2 text-xs font-semibold text-[#5B6779] hover:text-[#111827] hover:underline lg:min-h-[34px]"
-                  >
-                    Atur
-                  </Link>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <label
+                      htmlFor="catalog-sort-select"
+                      className="hidden text-xs font-medium text-[#5B6779] sm:inline"
+                    >
+                      Urutkan:
+                    </label>
+                    <select
+                      id="catalog-sort-select"
+                      value={query.sort}
+                      onChange={(event) =>
+                        handleSortChange(event.target.value as CatalogSortOption)
+                      }
+                      className="h-11 min-h-[44px] cursor-pointer rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60 lg:h-9 lg:min-h-[36px]"
+                    >
+                      <option value="featured_recent">{SORT_LABELS.featured_recent}</option>
+                      <option value="salary_desc">{SORT_LABELS.salary_desc}</option>
+                      {showMatchSortOption ? (
+                        <option value="match_desc">{SORT_LABELS.match_desc}</option>
+                      ) : null}
+                    </select>
+                  </div>
                 </div>
               </div>
-            );
-          })()
-        : null}
 
-      {/* Helpful prompt for verified users without CV yet */}
-      {isVerifiedUser && !personalized ? (
-        <div className="flex flex-col justify-between gap-2 rounded-[12px] border border-[#99F6E4] bg-[#F0FDFA] px-4 py-3 text-xs sm:flex-row sm:items-center">
-          <div className="flex items-center gap-2 text-[#115E59]">
-            <Sparkles className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
-            <span>
-              Ingin melihat persentase kecocokan AI di setiap kartu lowongan? Unggah file PDF CV di
-              studio analisis.
-            </span>
-          </div>
-          <Link
-            href="/cv"
-            className="inline-flex min-h-[44px] shrink-0 items-center font-bold text-[#0F766E] hover:underline lg:min-h-[36px]"
-          >
-            Buka AI CV Review →
-          </Link>
-        </div>
-      ) : null}
-
-      {/* Main Catalog Workspace: Desktop Sidebar + Results Grid */}
-      <div className="flex items-start gap-6">
-        <aside
-          aria-label="Panel filter lowongan"
-          className="hidden shrink-0 rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-card lg:block lg:w-[272px]"
-        >
-          {renderFilterPanelContent("desktop")}
-        </aside>
-
-        <div className="min-w-0 flex-1 space-y-4">
-          {errorMessage ? (
-            <div
-              role="alert"
-              className="flex flex-col justify-between gap-3 rounded-[12px] border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3.5 text-sm text-[#BE123C] sm:flex-row sm:items-center"
-            >
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="font-medium">{errorMessage}</span>
-              </div>
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => void runCatalogFetch(query)}
-                className="min-h-[44px] shrink-0 sm:min-h-[36px]"
-              >
-                Coba Lagi
-              </Button>
-            </div>
-          ) : null}
-
-          {isRefreshing && jobs.length === 0 ? (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <JobCardSkeleton />
-              <JobCardSkeleton />
-              <JobCardSkeleton />
-              <JobCardSkeleton />
-              <JobCardSkeleton />
-              <JobCardSkeleton />
-            </div>
-          ) : !isRefreshing && jobs.length === 0 && !errorMessage ? (
-            <CatalogEmptyState
-              query={query}
-              onClearCity={() => handleSelectCity("")}
-              onRemoveFilter={handleRemoveFilter}
-              onResetAll={handleResetAll}
-            />
-          ) : jobs.length > 0 ? (
-            <>
-              <div
-                aria-busy={isRefreshing}
-                className={cn(
-                  "grid grid-cols-1 gap-4 transition-opacity duration-150 md:grid-cols-2",
-                  isRefreshing ? "pointer-events-none opacity-65" : "opacity-100",
-                )}
-              >
-                {jobs.map((job) => (
-                  <MonogramJobCard
-                    key={job.id}
-                    job={job}
-                    nowMs={nowMs}
-                    savedApplication={savedJobMap[job.id] ?? null}
-                    canBookmark={isVerifiedUser}
-                    bookmarkLoginHref={
-                      !isAuthenticated ? `/login?next=/jobs/${job.id}` : "/verify-email"
-                    }
-                    onSavedChange={handleSavedChange}
-                  />
-                ))}
-              </div>
-
-              {/* Keyset Pagination Footer */}
-              <div className="flex flex-col items-center justify-between gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-4 shadow-card sm:flex-row">
-                <p className="text-xs font-medium text-[#5B6779]">
-                  {knownFilteredTotal !== null ? (
-                    <>
-                      Menampilkan{" "}
-                      <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>{" "}
-                      dari{" "}
-                      <span className="tnum-strict font-bold text-[#111827]">
-                        {knownFilteredTotal}
-                      </span>{" "}
-                      lowongan
-                    </>
-                  ) : (
-                    <>
-                      Menampilkan{" "}
-                      <span className="tnum-strict font-bold text-[#111827]">{jobs.length}</span>{" "}
-                      lowongan
-                    </>
-                  )}
-                  {!hasNextPage ? " · Semua hasil yang cocok sudah ditampilkan" : ""}
-                </p>
-
-                {hasNextPage && nextCursor ? (
+              {errorMessage ? (
+                <div
+                  role="alert"
+                  className="flex flex-col justify-between gap-3 rounded-[12px] border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3.5 text-sm text-[#BE123C] sm:flex-row sm:items-center"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="font-medium">{errorMessage}</span>
+                  </div>
                   <Button
-                    variant="secondary"
-                    size="md"
-                    onClick={() => void handleLoadMore()}
-                    disabled={isLoadingMore || isRefreshing}
-                    className="min-h-[44px] w-full sm:w-auto"
+                    variant="danger"
+                    size="sm"
+                    onClick={() => void runCatalogFetch(query)}
+                    className="min-h-[44px] shrink-0 sm:min-h-[36px]"
                   >
-                    {isLoadingMore ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        <span>Memuat Lowongan…</span>
-                      </>
-                    ) : (
-                      <span>Muat Lebih Banyak</span>
-                    )}
+                    Coba Lagi
                   </Button>
-                ) : null}
-              </div>
-            </>
-          ) : null}
-        </div>
-      </div>
+                </div>
+              ) : null}
 
-      {/* Mobile Filter Drawer */}
-      {isMobileDrawerOpen ? (
-        <div className="fixed inset-0 z-50 flex justify-end lg:hidden">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Tutup panel filter"
-            onClick={() => setIsMobileDrawerOpen(false)}
-            className="fixed inset-0 bg-[#042F2E]/40 backdrop-blur-[1px]"
-          />
+              {isRefreshing && jobs.length === 0 ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 min-[1360px]:grid-cols-3">
+                  <JobCardSkeleton />
+                  <JobCardSkeleton />
+                  <JobCardSkeleton />
+                  <JobCardSkeleton />
+                  <JobCardSkeleton />
+                  <JobCardSkeleton />
+                </div>
+              ) : !isRefreshing && jobs.length === 0 && !errorMessage ? (
+                <CatalogEmptyState
+                  query={query}
+                  onClearCity={() => handleSelectCity("")}
+                  onRemoveFilter={handleRemoveFilter}
+                  onResetAll={handleResetAll}
+                />
+              ) : jobs.length > 0 ? (
+                <>
+                  <div
+                    aria-busy={isRefreshing}
+                    className={cn(
+                      "grid grid-cols-1 gap-4 transition-opacity duration-150 md:grid-cols-2 min-[1360px]:grid-cols-3",
+                      isRefreshing ? "pointer-events-none opacity-65" : "opacity-100",
+                    )}
+                  >
+                    {jobs.map((job) => (
+                      <MonogramJobCard
+                        key={job.id}
+                        job={job}
+                        nowMs={nowMs}
+                        savedApplication={savedJobMap[job.id] ?? null}
+                        canBookmark={isVerifiedUser}
+                        bookmarkLoginHref={
+                          !isAuthenticated ? `/login?next=/jobs/${job.id}` : "/verify-email"
+                        }
+                        onSavedChange={handleSavedChange}
+                      />
+                    ))}
+                  </div>
 
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Filter lowongan"
-            className="relative z-10 flex h-full w-full max-w-[340px] flex-col bg-white shadow-proof"
-          >
-            <div className="flex h-16 items-center justify-between border-b border-[#E5E7EB] px-4">
-              <div className="flex items-center gap-2">
-                <SlidersHorizontal className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
-                <span className="text-base font-bold text-[#111827]">Filter Lowongan</span>
-              </div>
+                  {/* Keyset Pagination Footer */}
+                  <div className="flex flex-col items-center justify-between gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-4 shadow-card sm:flex-row">
+                    <p className="text-xs font-medium text-[#5B6779]">
+                      {knownFilteredTotal !== null ? (
+                        <>
+                          Menampilkan{" "}
+                          <span className="tnum-strict font-bold text-[#111827]">
+                            {jobs.length}
+                          </span>{" "}
+                          dari{" "}
+                          <span className="tnum-strict font-bold text-[#111827]">
+                            {knownFilteredTotal}
+                          </span>{" "}
+                          lowongan
+                        </>
+                      ) : (
+                        <>
+                          Menampilkan{" "}
+                          <span className="tnum-strict font-bold text-[#111827]">
+                            {jobs.length}
+                          </span>{" "}
+                          lowongan
+                        </>
+                      )}
+                      {!hasNextPage ? " · Semua hasil yang cocok sudah ditampilkan" : ""}
+                    </p>
+
+                    {hasNextPage && nextCursor ? (
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        onClick={() => void handleLoadMore()}
+                        disabled={isLoadingMore || isRefreshing}
+                        className="min-h-[44px] w-full sm:w-auto"
+                      >
+                        {isLoadingMore ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                            <span>Memuat Lowongan…</span>
+                          </>
+                        ) : (
+                          <span>Muat Lebih Banyak</span>
+                        )}
+                      </Button>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Mobile Filter Drawer */}
+          {isMobileDrawerOpen ? (
+            <div className="fixed inset-0 z-50 flex justify-end lg:hidden">
               <button
                 type="button"
-                onClick={() => setIsMobileDrawerOpen(false)}
+                tabIndex={-1}
                 aria-label="Tutup panel filter"
-                className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#334155] hover:bg-[#F1F5F9]"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-4 py-4">
-              {renderFilterPanelContent("mobile")}
-            </div>
-
-            <div className="flex items-center gap-2.5 border-t border-[#E5E7EB] bg-[#F9FAFB] p-4">
-              {activeFilterCount > 0 ? (
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  onClick={handleClearSidebarFilters}
-                  className="min-h-[44px] flex-1"
-                >
-                  Reset
-                </Button>
-              ) : null}
-              <Button
-                variant="primary"
-                size="lg"
                 onClick={() => setIsMobileDrawerOpen(false)}
-                className="min-h-[44px] flex-1"
+                className="fixed inset-0 bg-[#042F2E]/40 backdrop-blur-[1px]"
+              />
+
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Filter lowongan"
+                className="relative z-10 flex h-full w-full max-w-[340px] flex-col bg-white shadow-proof"
               >
-                Lihat Hasil (<span className="tnum-strict">{jobs.length}</span>)
-              </Button>
+                <div className="flex h-16 items-center justify-between border-b border-[#E5E7EB] px-4">
+                  <div className="flex items-center gap-2">
+                    <SlidersHorizontal className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+                    <span className="text-base font-bold text-[#111827]">Filter Lowongan</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsMobileDrawerOpen(false)}
+                    aria-label="Tutup panel filter"
+                    className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[#334155] hover:bg-[#F1F5F9]"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto px-4 py-4">
+                  {renderFilterPanelContent("mobile")}
+                </div>
+
+                <div className="flex items-center gap-2.5 border-t border-[#E5E7EB] bg-[#F9FAFB] p-4">
+                  {activeFilterCount > 0 ? (
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      onClick={handleClearSidebarFilters}
+                      className="min-h-[44px] flex-1"
+                    >
+                      Reset
+                    </Button>
+                  ) : null}
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    onClick={() => setIsMobileDrawerOpen(false)}
+                    className="min-h-[44px] flex-1"
+                  >
+                    Lihat Hasil (<span className="tnum-strict">{jobs.length}</span>)
+                  </Button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      ) : null}
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

@@ -193,7 +193,7 @@ export function AdminAiUsageWorkspace({
   return (
     <div className="bg-[#F5F7FA] pb-14">
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto max-w-[1200px] px-4 py-7 sm:px-6 lg:px-[52px]">
+        <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
           <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
             <div className="max-w-2xl min-w-0">
               <Chip variant="teal">Observability AI &amp; Kuota</Chip>
@@ -250,7 +250,7 @@ export function AdminAiUsageWorkspace({
         </div>
       </section>
 
-      <div className="mx-auto max-w-[1200px] space-y-6 px-4 pt-6 sm:px-6 lg:px-[52px]">
+      <div className="mx-auto max-w-[1400px] space-y-6 px-4 pt-6 sm:px-6 lg:px-8">
         {/* Executive KPI Cards */}
         <section
           aria-label="Ringkasan kesehatan AI"

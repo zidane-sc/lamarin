@@ -73,9 +73,9 @@ export async function HomeFeaturedCatalogSection() {
         })}
       </div>
 
-      {/* Curated Preview Grid (6 cards) */}
+      {/* Curated Preview Grid (6 cards: 2x3 on wide desktop) */}
       {previewJobs.length > 0 ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {previewJobs.map((job) => (
             <MonogramJobCard
               key={job.id}

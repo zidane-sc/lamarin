@@ -21,7 +21,7 @@ export default async function ConfirmAuthPage() {
 
   if (!pending) {
     return (
-      <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-6 lg:px-[52px]">
+      <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-6 lg:px-8">
         <div className="mx-auto w-full max-w-[460px] rounded-[12px] border border-[#E5E7EB] bg-white p-6 shadow-card sm:p-7">
           <div className="flex items-center gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C]">
@@ -72,7 +72,7 @@ export default async function ConfirmAuthPage() {
   const submitLabel = isRecovery ? "Lanjutkan Atur Ulang Kata Sandi" : "Lanjutkan Verifikasi Email";
 
   return (
-    <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-6 lg:px-[52px]">
+    <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-6 lg:px-8">
       <div className="mx-auto w-full max-w-[460px] rounded-[12px] border border-[#E5E7EB] bg-white p-6 shadow-card sm:p-7">
         <div className="flex items-center gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-[#CCFBF1] bg-[#F0FDFA] text-[#0F766E]">

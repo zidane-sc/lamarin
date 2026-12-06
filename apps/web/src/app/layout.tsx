@@ -83,8 +83,16 @@ export default async function RootLayout({
   return (
     <html lang="id" className={schibstedGrotesk.variable}>
       <body className="bg-[#F5F7FA] text-[#111827] font-sans antialiased overflow-x-hidden">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#0F766E] focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:shadow-proof"
+        >
+          Langsung ke konten utama
+        </a>
         <Masthead session={session} />
-        <main className="min-h-[calc(100vh-64px)]">{children}</main>
+        <main id="main-content" className="min-h-[calc(100vh-64px)]">
+          {children}
+        </main>
         <Footer />
       </body>
     </html>

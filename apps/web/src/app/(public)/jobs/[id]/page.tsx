@@ -87,7 +87,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
       jobId: job.id,
       categoryCluster: job.categoryCluster,
       companyName: job.companyName,
-      limit: 4,
+      limit: 6,
     }).catch(() => []),
   ]);
 
@@ -129,7 +129,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
 
   return (
     <div className="bg-[#F5F7FA]">
-      <section className="mx-auto max-w-[1200px] px-4 pt-7 pb-24 sm:px-6 lg:px-[52px] lg:pb-10">
+      <section className="mx-auto max-w-[1400px] px-4 pt-6 pb-24 sm:px-6 lg:px-8 lg:pb-10">
         {/* Top Breadcrumb & Portal Metadata */}
         <div className="flex flex-col justify-between gap-2 pb-5 sm:flex-row sm:items-center">
           <Link
@@ -146,7 +146,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
           </p>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-7">
           {/* Left Main Sheet */}
           <article className="min-w-0 rounded-[14px] border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-7">
             {job.status === "archived" ? (
@@ -299,7 +299,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
               </h2>
 
               {descriptionBlocks.length > 0 ? (
-                <div className="mt-3 space-y-3 text-sm leading-relaxed text-[#334155]">
+                <div className="mt-3 max-w-[76ch] space-y-3 text-sm leading-relaxed text-[#334155]">
                   {descriptionBlocks.map((block) => {
                     if (block.type === "list") {
                       return (
@@ -366,7 +366,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
               </Link>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {similarJobs.map((simJob) => (
                 <MonogramJobCard
                   key={simJob.id}

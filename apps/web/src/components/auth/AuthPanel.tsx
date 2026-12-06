@@ -70,8 +70,8 @@ export function AuthPanel({
   const isBusy = isSubmitting || isGoogleLoading;
 
   return (
-    <div className="mx-auto flex w-full max-w-[940px] flex-col gap-8 lg:flex-row lg:items-start lg:justify-between lg:gap-14">
-      <div className="w-full lg:w-[444px] lg:shrink-0 lg:pt-2">
+    <div className="mx-auto flex w-full max-w-[1060px] flex-col gap-8 lg:flex-row lg:items-start lg:justify-between lg:gap-14">
+      <div className="w-full lg:w-[490px] lg:shrink-0 lg:pt-2">
         <Chip variant="teal">AKUN LAMARIN</Chip>
         <h1 className="mt-4 text-[28px] font-bold leading-[1.2] tracking-[-0.02em] text-[#111827] sm:text-[32px]">
           Satu akun untuk analisis CV, pencarian AI, &amp; pelacak lamaran.

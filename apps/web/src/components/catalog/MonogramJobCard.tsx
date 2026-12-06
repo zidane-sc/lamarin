@@ -142,7 +142,7 @@ export function MonogramJobCard({
   return (
     <article
       className={cn(
-        "flex h-full min-w-0 flex-col justify-between rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card transition hover:border-[#99F6E4] hover:shadow-[0_4px_14px_rgba(15,118,110,0.08)]",
+        "flex h-full min-w-0 flex-col justify-between rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-card transition hover:border-[#99F6E4] hover:shadow-[0_4px_14px_rgba(15,118,110,0.08)] sm:p-[18px]",
         className,
       )}
     >
