@@ -167,6 +167,11 @@ export class QueryEmbeddingCache {
 
 export const defaultQueryEmbeddingCache = new QueryEmbeddingCache();
 
+const inFlightQueryEmbeddings = new WeakMap<
+  QueryEmbeddingCache,
+  Map<string, Promise<EmbedSearchQueryResult>>
+>();
+
 function extractSafeErrorMessage(err: unknown): string {
   if (err instanceof Error) {
     return err.message;
@@ -269,40 +274,66 @@ export async function embedSearchQueryWithCache(
     };
   }
 
+  // Single-flight: identical concurrent queries share one Gemini call instead of
+  // each burning embedding quota. Joiners did not call the API, so they report
+  // cacheHit (and are therefore not charged against the user's AI quota).
+  let inFlightForCache = inFlightQueryEmbeddings.get(activeCache);
+  if (!inFlightForCache) {
+    inFlightForCache = new Map();
+    inFlightQueryEmbeddings.set(activeCache, inFlightForCache);
+  }
+  const pending = inFlightForCache.get(cacheKey);
+  if (pending) {
+    const shared = await pending;
+    return shared.embedding
+      ? { ...shared, embedding: [...shared.embedding], cacheHit: true }
+      : shared;
+  }
+
   const trimmedQuery = input.query.trim();
 
-  try {
-    const vector = input.embedFn
-      ? await input.embedFn(trimmedQuery)
-      : await embedSingleText(trimmedQuery, {
-          taskType: "RETRIEVAL_QUERY",
-          timeoutMs: INTERACTIVE_EMBED_TIMEOUT_MS,
-          maxRetries: INTERACTIVE_EMBED_MAX_RETRIES,
-        });
+  const compute = async (): Promise<EmbedSearchQueryResult> => {
+    try {
+      const vector = input.embedFn
+        ? await input.embedFn(trimmedQuery)
+        : await embedSingleText(trimmedQuery, {
+            taskType: "RETRIEVAL_QUERY",
+            timeoutMs: INTERACTIVE_EMBED_TIMEOUT_MS,
+            maxRetries: INTERACTIVE_EMBED_MAX_RETRIES,
+          });
 
-    if (!isValidFiniteVector(vector)) {
+      if (!isValidFiniteVector(vector)) {
+        return {
+          embedding: null,
+          cacheHit: false,
+          usedVectorSearch: false,
+          degradedReason: "Vektor pencarian tidak valid, menampilkan hasil berbasis kata kunci.",
+        };
+      }
+
+      activeCache.set(input.query, vector, embeddingModel);
+
+      return {
+        embedding: [...vector],
+        cacheHit: false,
+        usedVectorSearch: true,
+        degradedReason: null,
+      };
+    } catch (err) {
       return {
         embedding: null,
         cacheHit: false,
         usedVectorSearch: false,
-        degradedReason: "Vektor pencarian tidak valid, menampilkan hasil berbasis kata kunci.",
+        degradedReason: classifyDegradedReason(err),
       };
     }
+  };
 
-    activeCache.set(input.query, vector, embeddingModel);
-
-    return {
-      embedding: [...vector],
-      cacheHit: false,
-      usedVectorSearch: true,
-      degradedReason: null,
-    };
-  } catch (err) {
-    return {
-      embedding: null,
-      cacheHit: false,
-      usedVectorSearch: false,
-      degradedReason: classifyDegradedReason(err),
-    };
+  const promise = compute();
+  inFlightForCache.set(cacheKey, promise);
+  try {
+    return await promise;
+  } finally {
+    inFlightForCache.delete(cacheKey);
   }
 }

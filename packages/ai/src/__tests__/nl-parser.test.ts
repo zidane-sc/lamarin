@@ -670,6 +670,49 @@ describe("embedSearchQueryWithCache", () => {
     });
   });
 
+  it("single-flights identical concurrent queries into one embedFn call and does not cache failures", async () => {
+    const cache = new QueryEmbeddingCache({ ttlMs: 60_000, maxEntries: 10 });
+    // Promise.withResolvers is unavailable: this package's tsconfig `lib` predates es2024.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const embedFn = vi.fn(async () => {
+      await gate;
+      return [0.6, 0.8];
+    });
+
+    const pending = Promise.all([
+      embedSearchQueryWithCache({ query: "Backend Golang", cache, embedFn }),
+      embedSearchQueryWithCache({ query: "  backend   golang! ", cache, embedFn }),
+      embedSearchQueryWithCache({ query: "backend golang", cache, embedFn }),
+    ]);
+    release();
+    const results = await pending;
+
+    expect(embedFn).toHaveBeenCalledTimes(1);
+    expect(results.map((r) => r.cacheHit)).toEqual([false, true, true]);
+    for (const r of results) {
+      expect(r.embedding).toEqual([0.6, 0.8]);
+    }
+
+    const failing = vi.fn(async () => {
+      throw new Error("429 RESOURCE_EXHAUSTED");
+    });
+    const [a, b] = await Promise.all([
+      embedSearchQueryWithCache({ query: "fail query", cache, embedFn: failing }),
+      embedSearchQueryWithCache({ query: "fail query", cache, embedFn: failing }),
+    ]);
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(a.embedding).toBeNull();
+    expect(b.embedding).toBeNull();
+
+    const retry = vi.fn(async () => [0.2, 0.3]);
+    const after = await embedSearchQueryWithCache({ query: "fail query", cache, embedFn: retry });
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(after.embedding).toEqual([0.2, 0.3]);
+  });
+
   it("handles empty queries, rate-limit/timeout errors, and missing GEMINI_API_KEY cleanly without leaking secrets", async () => {
     const cache = new QueryEmbeddingCache();
     const emptySpy = vi.fn();
