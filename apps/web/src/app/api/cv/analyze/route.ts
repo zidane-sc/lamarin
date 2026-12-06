@@ -172,6 +172,22 @@ export async function POST(req: Request) {
     });
   }
 
+  if (
+    formData.has("mode") ||
+    formData.has("rawText") ||
+    formData.has("presetKey") ||
+    formData.has("sourceType")
+  ) {
+    return apiError({
+      code: "VALIDATION_ERROR",
+      status: 400,
+      message:
+        "AI CV Review hanya mendukung unggah file CV berformat PDF tanpa tempel teks atau CV contoh.",
+      requestId,
+      timing,
+    });
+  }
+
   const rawFile = formData.get("file");
   if (!(rawFile instanceof File)) {
     return apiError({

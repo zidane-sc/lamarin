@@ -860,7 +860,7 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(mocks.findTopVectorJobCandidatesForCv).toHaveBeenCalledTimes(1);
   });
 
-  it("POST /api/cv/analyze rejects JSON preset and pasted-text payloads and enforces PDF file upload only", async () => {
+  it("POST /api/cv/analyze rejects JSON, multipart paste/preset payloads, and non-PDF uploads and enforces PDF file upload only", async () => {
     const presetReq = new Request("http://localhost:3000/api/cv/analyze", {
       method: "POST",
       headers: makeSameOriginHeaders({ "Content-Type": "application/json" }),
@@ -884,6 +884,52 @@ describe("M4 CV & Job Matches API routes", () => {
     const textJson = (await textRes.json()) as { error: { code: string } };
     expect(textRes.status).toBe(400);
     expect(textJson.error.code).toBe("VALIDATION_ERROR");
+
+    const multipartTextForm = new FormData();
+    multipartTextForm.append(
+      "rawText",
+      "Budi Santoso - Frontend Engineer berpengalaman React, Next.js, TypeScript.",
+    );
+    const multipartTextRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: multipartTextForm,
+      }),
+    );
+    const multipartTextJson = (await multipartTextRes.json()) as { error: { code: string } };
+    expect(multipartTextRes.status).toBe(400);
+    expect(multipartTextJson.error.code).toBe("VALIDATION_ERROR");
+
+    const multipartPresetWithFileForm = new FormData();
+    multipartPresetWithFileForm.append("file", makePdfFile());
+    multipartPresetWithFileForm.append("presetKey", "frontend-intern");
+    const multipartPresetRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: multipartPresetWithFileForm,
+      }),
+    );
+    const multipartPresetJson = (await multipartPresetRes.json()) as { error: { code: string } };
+    expect(multipartPresetRes.status).toBe(400);
+    expect(multipartPresetJson.error.code).toBe("VALIDATION_ERROR");
+
+    const nonPdfForm = new FormData();
+    nonPdfForm.append(
+      "file",
+      new File(["Plain text CV content"], "cv.txt", { type: "text/plain" }),
+    );
+    const nonPdfRes = await postAnalyzeCv(
+      new Request("http://localhost:3000/api/cv/analyze", {
+        method: "POST",
+        headers: makeSameOriginHeaders(),
+        body: nonPdfForm,
+      }),
+    );
+    const nonPdfJson = (await nonPdfRes.json()) as { error: { code: string } };
+    expect(nonPdfRes.status).toBe(400);
+    expect(nonPdfJson.error.code).toBe("VALIDATION_ERROR");
 
     expect(mocks.analyzeCvWithGemini).not.toHaveBeenCalled();
     expect(mocks.embedSingleText).not.toHaveBeenCalled();

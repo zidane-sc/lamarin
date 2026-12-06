@@ -615,15 +615,30 @@ describe("cv & matches repositories", () => {
       expect(saved.isShareUnlocked).toBe(false);
       const insertedRow = mockState.queries.find((q) => q.kind === "insert")?.values as
         | {
+            sourceType?: string;
+            presetKey?: string | null;
             targetRole?: string | null;
             rawText?: string;
             parsedJson?: { target_role_used?: string | null; skills?: string[] };
           }
         | undefined;
+      expect(insertedRow?.sourceType).toBe("pdf");
+      expect(insertedRow?.presetKey).toBeNull();
       expect(insertedRow?.targetRole).toBe("Backend Engineer");
       expect(insertedRow?.rawText).toBe("CV text");
       expect(insertedRow?.parsedJson?.target_role_used).toBe("Backend Engineer");
       expect(insertedRow?.parsedJson?.skills).toEqual(["Golang"]);
+
+      await expect(
+        saveAnalyzedCvProfile({
+          userId: USER_ID,
+          sourceType: "preset" as "pdf",
+          rawText: "Preset CV text",
+          parsedJson: { skills: [] },
+          reviewJson: makeSampleCvRecord().reviewJson,
+          embedding: rawVec,
+        }),
+      ).rejects.toThrow("Only PDF CV sourceType is supported");
 
       const updateCall = mockState.queries.find((q) => q.kind === "update");
       expect(updateCall?.set?.isActive).toBe(false);

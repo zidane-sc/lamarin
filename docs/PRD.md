@@ -66,7 +66,7 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 1. **Google Gemini API (`gemini-2.5-flash` + `gemini-embedding-001`):**
    - Tersedia **Free Tier ($0)** dengan dukungan native *Structured JSON Output* dan *multimodal PDF* (dapat membaca PDF hasil scan Canva!).
    - `gemini-embedding-001` mendukung **Matryoshka Representation Learning (MRL)** sehingga dimensi vector dapat dipangkas ke **`768`** (`outputDimensionality: 768`) + L2 normalization — menghemat ~4x ruang PostgreSQL `pgvector` dibanding 3072-dim dengan kualitas retrieval tetap tinggi.
-   - **Catatan Limit & Privasi:** Batas RPM/TPM/RPD Free Tier dinamis per akun di Google AI Studio dan Google dapat memakai data Free Tier untuk peningkatan layanan. **Mitigasi (`Opsi A — Disiplin Kuota`):** (a) **Scraper Ingestion** dan **Parser Filter Pencarian AI** menggunakan parser deterministik + kamus skill + `gemini-embedding-001` saja (**0 panggilan Flash LLM**); (b) `gemini-2.5-flash` hanya dipakai pada **AI CV Review** & **Saran Taktis AI** (on-demand + cache permanen); (c) *smart caching* 3 preset CV & rate-limit ketat per user; (d) pengungkapan privasi eksplisit + opsi upgrade mudah ke Paid Tier via *Provider Abstraction*.
+   - **Catatan Limit & Privasi:** Batas RPM/TPM/RPD Free Tier dinamis per akun di Google AI Studio dan Google dapat memakai data Free Tier untuk peningkatan layanan. **Mitigasi (`Opsi A — Disiplin Kuota`):** (a) **Scraper Ingestion** dan **Parser Filter Pencarian AI** menggunakan parser deterministik + kamus skill + `gemini-embedding-001` saja (**0 panggilan Flash LLM**); (b) `gemini-2.5-flash` hanya dipakai pada **AI CV Review** & **Saran Taktis AI** (on-demand + cache permanen); (c) *smart caching* hash SHA-256 PDF & rate-limit ketat per user; (d) pengungkapan privasi eksplisit + opsi upgrade mudah ke Paid Tier via *Provider Abstraction*.
 2. **Supabase (Free Tier):**
    - Mendukung PostgreSQL dengan ekstensi **`pgvector`** (HNSW index), Supabase Auth (Google OAuth + Email), dan Private Storage Bucket + Row Level Security (RLS).
    - **Batasan & Mitigasi:** Kuota DB 500 MB & Storage 1 GB dijaga melalui embedding 768-dim, auto-archive lowongan >30 hari, serta batas file PDF CV `<= 3 MB`. Kebijakan *inactivity pause* 7 hari pada Free Tier **termitigasi otomatis** karena GitHub Actions Cron Scraper menulis ke DB setiap hari.
@@ -102,21 +102,21 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 | Pencarian & filter terstruktur (query DB langsung) | ✅ | ✅ | ✅ |
 | Halaman `/status`, *Cara Kerja AI*, *Partner B2B*, *Profil Tim*, & *Feedback Pameran* | ✅ | ✅ | ✅ |
 | **AI Natural Language & Vector Search** (*"cari kerjaan butuh golang"*) | 🔒 (CTA Login) | ✅ (0 Flash LLM · Embedding rate-limited) | ✅ |
-| **Upload PDF / Paste Teks / 3 Preset CV** → AI CV Review & Extraction | 🔒 | ✅ (10 req/hari; preset cache 0 LLM) | ✅ |
+| **Upload File PDF CV** → AI CV Review & Extraction | 🔒 | ✅ (10 req/hari; PDF SHA-256 cache 0 LLM) | ✅ |
 | **Two-Stage Vector Job Matching** (45/35/20) + *Matched/Missing Skills* | 🔒 | ✅ | ✅ |
 | **On-Demand Deep LLM Match Advice** per lowongan | 🔒 | ✅ (Cached permanen di DB + Rate-limited) | ✅ |
 | **Draf Surat Lamaran (Smart Template · 0 LLM)** `ID`/`EN` + 3 Tone | 🔒 | ✅ (Instan, Unlimited) | ✅ |
 | **Application Tracker** + Preview/Download PDF CV + **Hapus Semua Data (1-klik)** | 🔒 | ✅ (Owned via RLS) | ✅ |
 | **`/admin/scraper`** (Log sync, Trigger GitHub Actions, Toggle Aktif/Featured, Rekap Feedback) | ❌ | ❌ | ✅ |
 
-> **Catatan Demo Pameran & Anti-Bypass:** Tidak ada tombol *1-klik Akun Demo publik* (menutup celah spam & penyalahgunaan kuota LLM). Guest tetap dapat mengeksplorasi seluruh katalog & filter DB tanpa login; pendaftaran **Email + Kata Sandi wajib melalui verifikasi tautan inbox** (`/verify-email`) sebelum sesi atau fitur AI terbuka (tidak dapat di-bypass lewat API/direct URL). Untuk akses tercepat saat demo langsung, presenter/pengunjung dapat masuk 1-klik memakai **Google OAuth** yang sudah terverifikasi otomatis, lalu memilih **3 Preset CV contoh** (dengan hasil analisis ter-cache) bila belum membawa file PDF di HP.
+> **Catatan Demo Pameran & Anti-Bypass:** Tidak ada tombol *1-klik Akun Demo publik* (menutup celah spam & penyalahgunaan kuota LLM). Guest tetap dapat mengeksplorasi seluruh katalog & filter DB tanpa login; pendaftaran **Email + Kata Sandi wajib melalui verifikasi tautan inbox** (`/verify-email`) sebelum sesi atau fitur AI terbuka (tidak dapat di-bypass lewat API/direct URL). Untuk masuk cepat saat demo langsung, presenter/pengunjung dapat login dengan akun terverifikasi (Email atau **Google OAuth** jika aktif) lalu mengunggah file PDF CV di Studio CV.
 
 ### 4.2 Bucket Scope
 - **P0 Plus (Wajib Rilis MVP — Sebelum Flyer, Video, & Pameran):**
   1. **Multi-Vendor Polite Scraper Engine** (Adapter Pattern, Scheduled GitHub Actions Cron 1x/hari, `content_hash` deduplication, parser/kamus skill & ringkasan 2 kalimat deterministik — **0 Flash LLM**, `768-dim` embedding ke `pgvector`, auto-archive 30 hari, Snapshot Guard).
   2. **Katalog Agregator & Filter DB (Guest + User):** Search keyword SQL, filter Klaster Bidang (6 klaster), Tipe (`Magang`, `Full-time`, `Part-time`, `Kontrak`, `Freelance`), Mode (`Remote`, `Hybrid`, `Onsite`), Lokasi/Kota, Sumber Portal, dan prioritas `Featured Partner`.
   3. **AI Natural Language & Vector Search (Login-Only):** Prompt bahasa alami → **Parser Filter Deterministik** (`Filter terdeteksi:`) + `gemini-embedding-001` (`768-dim`) `pgvector` Hybrid Search (**0 Flash LLM**), menampilkan chip filter yang dipahami agar transparan.
-  4. **AI CV Review, Ekstraksi Profil Opsional, & Privacy Vault (Login-Only):** Upload PDF (≤3 MB, direct signed upload ke Supabase Storage Private Bucket; ekstraksi PDF → teks mentah via `unpdf`/`pdf-parse` + **fallback multimodal Gemini** untuk PDF scan Canva), Paste Teks, atau 3 Preset CV Contoh ter-cache, disertai input **`target_role` Opsional** (dengan *auto-detect fallback* jika kosong). AI mengekstrak data profil terstruktur (identitas/kontak, pengalaman kerja & industri, pendidikan, lama pengalaman/YoE, dan skill — **seluruh field opsional & dapat ditinjau/diedit**), lalu menghasilkan **Skor Total (0–100) + Skor 4 Bagian + Review General + Review Poin per Bagian (`✓`/`⚠`) + Saran Rewrite**, inspeksi **Lihat Teks PDF**, tombol **Bagikan Hasil Review** (kartu sosmed `Feed 1:1` / `Story 9:16` dengan privasi default sembunyikan nama & kontak), serta **Hapus CV & Data Saya (1-klik)**.
+  4. **AI CV Review, Ekstraksi Profil Opsional, & Privacy Vault (Login-Only):** Upload PDF-only (≤3 MB ke Supabase Storage Private Bucket; ekstraksi PDF → teks mentah via `unpdf` + **fallback multimodal Gemini** untuk PDF scan Canva), disertai input **`target_role` Opsional** (dengan *auto-detect fallback* jika kosong). AI mengekstrak data profil terstruktur (identitas/kontak, pengalaman kerja & industri, pendidikan, lama pengalaman/YoE, dan skill — **seluruh field opsional & dapat ditinjau/diedit**), lalu menghasilkan **Skor Total (0–100) + Skor 4 Bagian + Review General + Review Poin per Bagian (`✓`/`⚠`) + Saran Rewrite**, inspeksi **Lihat Teks PDF**, tombol **Bagikan Hasil Review** (kartu sosmed `Feed 1:1` / `Story 9:16` dengan privasi default sembunyikan nama & kontak), serta **Hapus CV & Data Saya (1-klik)**.
   5. **Two-Stage Transparent Job Matching (Login-Only):** Stage 1 `pgvector` HNSW top-K retrieval → Stage 2 **Rumus Transparan (`45% Vector + 35% Skill Overlap + 20% Level/Mode/Lokasi Fit`)** + visual breakdown + *Matched/Missing Skills* + tombol **Analisis Mendalam AI** (*on-demand*, di-cache permanen di DB).
   6. **Draf Surat Lamaran Instan (Login-Only, Smart Template — 0 LLM):** Menyusun draf surat lamaran otomatis secara deterministik dari profil CV × data lowongan (pilih bahasa `ID`/`EN`, tone `Formal`/`Semi-Formal`/`Startup Santai`, + variasi kalimat instan), bisa diedit, disalin, & disimpan ke riwayat tanpa memakan kuota LLM.
   7. **Application Tracker (Login-Only):** Simpan lowongan & ubah status (`Disimpan` → `Dilamar` → `Wawancara` → `Penawaran` / `Ditolak`) beserta catatan pribadi di DB.
@@ -178,7 +178,7 @@ lamarin/
 │   ├── PRD.md                       # Dokumen ini
 │   └── DEV_LOG.md                   # Log Vibe Coding, Role Prompting, & Testing (BAB II 2.3)
 ├── packages/
-│   ├── db/                          # Drizzle schema, migrations, pgvector helpers, seed presets
+│   ├── db/                          # Drizzle schema, migrations, pgvector helpers
 │   ├── ai/                          # Provider abstraction (Gemini 2.5 Flash untuk 2 fitur inti + Embedding 768-dim), Zod schemas, prompts, smart template & scoring engine
 │   └── scraper/                     # Adapter interface, multi-vendor adapters, polite rate-limiter, hash dedup, rule-based normalizer, CLI runner
 ├── apps/
@@ -216,18 +216,18 @@ Agar kuota `gemini-2.5-flash` Free Tier tidak habis oleh fitur berulang atau bac
 
 | Lapisan | Fitur / Operasi | Model / Mesin | Kuota & Strategi Hemat Kuota |
 |---|---|---|---|
-| **Flash LLM (2 Fitur Inti Saja)** | **1. AI CV Review & Ekstraksi Profil** (`/cv`) | `gemini-2.5-flash` (1 JSON call; multimodal PDF *hanya* fallback scan `<120` char) | `10 req/hari`; **3 Preset CV = 0 LLM** (pre-computed cache). |
+| **Flash LLM (2 Fitur Inti Saja)** | **1. AI CV Review & Ekstraksi Profil** (`/cv`) | `gemini-2.5-flash` (1 JSON call; multimodal PDF *hanya* fallback scan `<120` char) | `10 req/hari`; **SHA-256 PDF cache hit = 0 LLM**. |
 | **Flash LLM (2 Fitur Inti Saja)** | **2. Saran Taktis AI per Lowongan** (`/jobs/[id]`) | `gemini-2.5-flash` (1 JSON call *on-demand*) | **`5 req/hari`** + **cache permanen** di `job_match_reviews` (`Tersimpan · Cache AI`, buka ulang = `0 LLM`). |
 | **Embedding Only (`0 Flash LLM`)** | **Scraper Ingestion Harian** & **Pencarian Pintar AI** (`/ai-search`) | Adapter/Parser Deterministik + `gemini-embedding-001` (`768-dim`) | Worker scraper: `content_hash` dedup + max 25 job baru/vendor/run; NL Search: parser filter deterministik (`Filter terdeteksi:`) + `30 req/jam` embedding. |
 | **0 AI Request (100% Lokal / SQL / Template)** | **Draf Surat Lamaran (`Template Pintar · Instan`)**, **Katalog & Filter**, **Skor `45/35/20`**, **`Ringkasan Peran`**, **Share Card `/cv/share`**, & **Tracker `/tracker`** | SQL / `pgvector` HNSW / Rumus Deterministik / Smart Template (`ID`/`EN`, 3 tone + `Variasi Kalimat`) | **Unlimited & instan**, bebas kuota API dan bebas error limit. |
 
 #### A. AI CV Review, Target Posisi Opsional, & Ekstraksi Profil (`PDF → Teks → Profil → Review`)
-1. User login → pilih **Upload PDF (≤ 3 MB)**, **Paste Teks**, atau **Pilih 1 dari 3 Preset CV** (*Backend/SI Intern*, *UI/UX & Product Intern*, *Digital Marketing & Business Ops Fresh Grad*), plus input opsional **`Target Pekerjaan yang Dilamar`** (quick chips mis. `Backend`, `UI/UX`, `Data Analyst`, atau **`Otomatis`**).
+1. User login → unggah **File PDF CV (≤ 3 MB)**, plus input opsional **`Target Pekerjaan yang Dilamar`** (quick chips mis. `Backend`, `UI/UX`, `Data Analyst`, atau **`Otomatis`**).
    - **Perilaku Target Pekerjaan Opsional:** Jika user mengisi target pekerjaan (mis. `"Backend Engineer Intern"`), AI mengkalibrasi review, gap skill, dan skor bagian *Skill & Kesesuaian Target* secara spesifik terhadap peran tersebut. Jika dikosongkan/`Otomatis`, AI melakukan *auto-detect* peran & bidang paling relevan dari isi CV agar review tetap akurat tanpa memaksa user menebak jabatan.
 2. **Tahap 1 — Konversi PDF → Teks Mentah & Transparansi:**
-   - Jika PDF: browser meminta Signed Upload URL (`POST /api/cv/upload-url`), unggah langsung ke Supabase Private Bucket `cv-files/{user_id}/{uuid}.pdf`.
-   - Server mengekstrak `raw_text` memakai `unpdf` / `pdf-parse`.
-   - **Deteksi PDF Scan (Canva/Gambar):** Jika hasil teks `< 120 karakter`, server mengunduh buffer PDF dari Private Bucket dan mengirimnya langsung ke **`gemini-2.5-flash` Multimodal PDF** untuk membaca teks mentah sekaligus mengekstrak struktur CV.
+   - Browser mengunggah file PDF via `multipart/form-data` ke server (`POST /api/cv/analyze`), lalu server memvalidasi magic bytes `%PDF-` dan menyimpannya ke Supabase Private Bucket `cv-files/{user_id}/{uuid}.pdf`.
+   - Server mengekstrak `raw_text` memakai `unpdf`.
+   - **Deteksi PDF Scan (Canva/Gambar):** Jika hasil teks `< 120 karakter`, server mengirim buffer PDF ke **`gemini-2.5-flash` Multimodal PDF** untuk membaca teks mentah sebelum analisis struktur CV.
    - `raw_text` disimpan pada `cv_profiles` dan selalu dapat diperiksa ulang oleh user lewat toggle **Lihat Teks PDF** (`Tahap 1 · Konversi PDF → Teks Mentah`).
 3. **Tahap 2 — Ekstraksi Profil Terstruktur (Semua Field Opsional & Dapat Diedit):**
    - `gemini-2.5-flash` (JSON mode, tervalidasi Zod) mengekstrak `parsed_json` di mana seluruh field profil bersifat opsional/nullable agar tahan terhadap CV mahasiswa dengan format beragam:
@@ -246,7 +246,7 @@ Agar kuota `gemini-2.5-flash` Free Tier tidak habis oleh fitur berulang atau bac
      - `rewrite_suggestions[]` (contoh *Before `Kalimat Saat Ini` → After `Saran AI`* berbasis metrik).
    - **Shareable Social Score Card (`/cv/share` / modal Share):** User dapat mengekspor/membagikan ringkasan skor AI CV Review (skor total + 4 skor bagian + kutipan saran utama) dalam format **Feed 1:1 (LinkedIn/X)** atau **Story 9:16 (IG/TikTok)** maupun **Salin Teks**, dengan **toggle privasi default ON (`hide_personal_info = true`)** yang otomatis menyamarkan nama lengkap, email, nomor HP, dan kontak pribadi sebelum dibagikan.
 5. Buat embedding CV `768-dim` (L2 normalized) dari ringkasan profil + target peran + skills + pengalaman → simpan ke `cv_profiles` untuk langsung menggerakkan ranking lowongan `45/35/20` (*Stage B* di bawah).
-6. *Preset CV* memakai pre-computed `parsed_json`, `review_json`, & `embedding` dari DB (instan `<200ms`, 0 token Gemini).
+6. Unggahan file PDF identik (hash `file_sha256` + `target_role` sama) langsung memulihkan hasil review & embedding tersimpan di DB (instan `<200ms`, 0 token Gemini).
 
 #### B. Two-Stage Transparent Matching Formula
 - **Stage 1 — Fast Candidate Retrieval (`<100ms`):** Query `pgvector` HNSW di tabel `jobs` (`status = 'active'`, plus filter opsional user) mengambil **Top 30 kandidat** berdasarkan `1 - (jobs.embedding <=> cv_profiles.embedding)`.
@@ -327,9 +327,8 @@ Ekstensi wajib: `CREATE EXTENSION IF NOT EXISTS vector;`, `CREATE EXTENSION IF N
    - `label text NOT NULL DEFAULT 'CV Utama'`
    - `target_role text` *(nullable; target posisi opsional dari user atau hasil auto-detect AI)*
    - `target_role_source text NOT NULL DEFAULT 'auto_detected' CHECK (target_role_source IN ('user', 'auto_detected'))`
-   - `source_type text NOT NULL CHECK (source_type IN ('pdf', 'text', 'preset'))`
-   - `preset_key text`
-   - `storage_path text` *(nullable; diisi untuk `source_type = 'pdf'` di bucket privat `cv-files`)*
+   - `source_type text NOT NULL DEFAULT 'pdf'` *(aplikasi & API hanya menerima `'pdf'`; kolom `preset_key` tidak dipakai)*
+   - `storage_path text` *(diisi untuk berkas PDF di bucket privat `cv-files`)*
    - `file_name text`, `file_size_bytes integer`
    - `raw_text text NOT NULL`
    - `parsed_json jsonb NOT NULL` *(seluruh field identitas/kontak, YoE, industri, work_experiences, educations, skills bersifat opsional)*
@@ -420,8 +419,7 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 | Method & Path | Kuota Default | Deskripsi & Contract Ringkas |
 |---|---|---|
 | `POST /api/search/ai` | 30 req/jam *(0 Flash · Embedding only)* | Body `{ query: string }`. Menjalankan parser filter deterministik (`Filter terdeteksi:`) + `gemini-embedding-001` (`768-dim`) Hybrid `pgvector` Search → returns `{ parsed_filters, relaxed, items[] }`. |
-| `POST /api/cv/upload-url` | 10 req/hari | Body `{ file_name, file_size_bytes, content_type: 'application/pdf' }` (≤3 MB) → returns `{ upload_url, storage_path }`. |
-| `POST /api/cv/analyze` | 10 req/hari *(preset: unlimited cache)* | Body `{ source_type: 'pdf'\|'text'\|'preset', storage_path?, raw_text?, preset_key?, label?, target_role? }` → konversi `PDF → Teks`, ekstrak profil terstruktur (semua field opsional), hasilkan skor total + skor 4 bagian + review general & per bagian + embedding `768-dim`, simpan ke `cv_profiles` (set aktif), returns `cv_profile`. |
+| `POST /api/cv/analyze` | 10 req/hari *(SHA-256 PDF cache hit tidak memotong kuota)* | `multipart/form-data` berisi `file` (PDF ≤ 3 MB) + `targetRole?` opsional → validasi `%PDF-`, konversi `PDF → Teks`, ekstrak profil terstruktur (semua field opsional), hasilkan skor total + skor 4 bagian + review general & per bagian + embedding `768-dim`, simpan ke `cv_profiles` (set aktif), returns `{ cv, cached, usedOcrFallback }`. |
 | `GET /api/cv` | — | Ambil daftar CV milik `auth.uid()` beserta `raw_text`, `parsed_json`, `review_json`, dan signed preview URL sementara (expired 5 menit) untuk CV PDF. |
 | `PATCH /api/cv/[id]` | 10 req/hari *(re-review)* | Perbarui data profil terekstrak (koreksi field opsional) dan/atau ubah `target_role` lalu hitung ulang review/embedding bila diminta. |
 | `DELETE /api/cv/[id]` & `DELETE /api/account/cv-data` | — | Hapus 1 CV (termasuk objek di Supabase Storage) atau **Hapus Semua Data CV, Match Review, & Cover Letter** milik user (1-klik privacy control). |
@@ -449,7 +447,7 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
    - **States:** Skeleton loading cards; Empty state saat filter ketat (*"Tidak ada loker cocok — reset filter atau coba AI Search"*); Error banner ramah bila jaringan/API bermasalah.
 2. **AI CV Review, Ekstraksi Profil, & Kartu Bagikan (`/cv` & `/cv/share`):**
    - Stepper 3 tahap transparan: **`1. PDF → Teks Mentah`** → **`2. Ekstraksi Profil Terstruktur (Semua Field Opsional)`** → **`3. AI CV Review & Bagikan ke Sosmed`**.
-   - Panel kiri: Upload PDF (drag-and-drop ≤3 MB) / Paste Teks / 3 Kartu Preset CV + input opsional **Target Pekerjaan yang Dilamar** (quick chips + *auto-detect* bila kosong) + tombol **Lihat Teks PDF** & **Hapus Data**.
+   - Panel kiri: Upload File PDF (drag-and-drop ≤3 MB) + input opsional **Target Pekerjaan yang Dilamar** (quick chips + *auto-detect* bila kosong) + tombol **Lihat Teks PDF** & **Hapus Data**.
    - Panel kanan: Skor Total (`0–100`), Skor 4 Bagian (*Profil & Kontak*, *Pengalaman Kerja & Proyek*, *Pendidikan & Prestasi*, *Skill & Kesesuaian Target*), Review General AI, grid **Informasi Terekstrak** (identitas, YoE, industri, kerja, pendidikan, skill — opsional & dapat diedit) dengan tab *Profil Terstruktur / Teks Mentah PDF*, **Review per Bagian** (`✓` kelebihan & `⚠` perbaikan konkret), Saran Rewrite (*Before → After*), tombol **Bagikan Hasil Review** (modal/halaman `/cv/share` dengan rasio `Feed 1:1` & `Story 9:16`, privasi default *Sembunyikan Nama & Kontak*, PNG download & copy text), dan tombol **Lihat Loker Cocok**.
    - **States:** Progress bertahap (*"Membaca PDF → Mengekstrak Profil Opsional → Review per Bagian..."*); Fallback banner bila PDF kosong/korup atau kuota AI sedang padat.
 3. **Job Detail & AI Career Copilot (`/jobs/[id]`):**
@@ -474,7 +472,7 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 3. **Prompt-Injection Hardening:** Teks mentah lowongan hasil scrape dan teks CV user selalu dibungkus delimiter XML (`<job_posting>...</job_posting>`, `<candidate_cv>...</candidate_cv>`) dengan instruksi sistem eksplisit untuk mengabaikan perintah yang tertanam di dalam dokumen, dan seluruh output LLM wajib melewati validasi **Zod** + sanitasi HTML/Markdown sebelum dirender.
 4. **Abuse & Cost Cap Protection:**
    - Guest tidak pernah memicu panggilan Gemini API (0 risiko *wallet/quota drain* dari traffic anonim).
-   - Authenticated user dibatasi lewat tabel `ai_usage_logs` (kuota harian/per jam per aksi) + caching `job_match_reviews` & preset CV.
+   - Authenticated user dibatasi lewat tabel `ai_usage_logs` (kuota harian/per jam per aksi) + caching `job_match_reviews` & hash SHA-256 PDF.
    - Jika Gemini mengembalikan `429 RESOURCE_EXHAUSTED`, sistem menampilkan pesan ramah + *graceful fallback* (untuk matching, Stage 1 + skor overlap skill tetap tampil tanpa crash).
 5. **Anti-Bypass Verifikasi Email (Auth + Server + RLS):**
    - Supabase Auth wajib mengaktifkan **Confirm email = ON** (`signUp()` tidak menerbitkan session aktif sampai tautan verifikasi diklik melalui `GET /auth/confirm` → `verifyOtp`).
@@ -504,7 +502,7 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 | **M1 — Multi-Vendor Scraper & Embedding Pipeline** *(Risiko #1)* | Membuktikan endpoint publik portal Indonesia (Glints, Karirhub, TIA + ekspansi Kalibrr/Dealls/Remotive) benar-benar dapat di-scrape secara sopan & dinormalisasi deterministik + embedding Free Tier | Package `packages/scraper` + `packages/ai` berjalan lokal & via `.github/workflows/scrape-jobs.yml`; ≥100 lowongan nyata lintas 6 klaster masuk ke DB lengkap dengan `required_skills` & `embedding (768-dim)` (**0 Flash LLM**); `content_hash` dedup & auto-archive teruji. |
 | **M2 — Guest Catalog & DB Filter** | Memastikan pengalaman awal pengunjung tanpa login super cepat, responsif mobile, & kaya data | Halaman `/`, `/jobs`, `/jobs/[id]`, dan `/status` berjalan dengan filter SQL cepat, badge sumber portal + `Featured`, dan tombol *Lamar di Sumber Asli*. |
 | **M3 — AI Natural Language & Vector Search** *(Risiko #2)* | Membuktikan prompt alami (*"cari kerjaan butuh golang"*) akurat diterjemahkan parser filter deterministik + `pgvector` + relaxation fallback (**0 Flash LLM**) | Endpoint `POST /api/search/ai` + UI AI Search (login-only) menampilkan chip `Filter terdeteksi:`, hasil relevan `<2.5s`, dan rate-limit embedding aktif. |
-| **M4 — AI CV Review, PDF Scan Fallback, Share Card, & Transparent Match Ranking** *(Risiko #3)* | Membuktikan upload PDF (termasuk PDF scan Canva) via signed URL, konversi PDF → teks → ekstraksi profil opsional + target opsional, review per bagian, share card aman privasi, 3 preset cache, & rumus `45/35/20` akurat & transparan | Halaman `/cv` & `/cv/share` (atau modal Share), endpoints `/api/cv/*`, `/api/matches`, & `/api/matches/[jobId]/deep-review` lulus uji (PDF teks, PDF scan, teks paste, preset, target opsional + auto-detect, share PNG/text privat, & hapus data 1-klik). |
+| **M4 — AI CV Review, PDF Scan Fallback, Share Card, & Transparent Match Ranking** *(Risiko #3)* | Membuktikan upload PDF-only (termasuk PDF scan Canva), konversi PDF → teks → ekstraksi profil opsional + target opsional, review per bagian, share card aman privasi, SHA-256 PDF cache, & rumus `45/35/20` akurat & transparan | Halaman `/cv` & `/cv/share` (atau modal Share), endpoints `/api/cv/*`, `/api/matches`, & `/api/matches/[jobId]/deep-review` lulus uji (PDF teks, PDF scan, penolakan payload teks/preset, target opsional + auto-detect, share PNG/text privat, & hapus data 1-klik). |
 | **M5 — Smart Template Cover Letter & Application Tracker** | Menyempurnakan *core career loop* dari analisis hingga lamaran tersimpan tanpa membebani kuota LLM | Mesin Draf Surat Lamaran Smart Template (`0 LLM`, `ID`/`EN`, 3 tone, `Variasi Kalimat`) + halaman `/tracker` (status pipeline & catatan persisten di DB). |
 | **M6 — Admin Scraper Dashboard, Halaman `0689`, & Exhibition Feedback** | Memenuhi kebutuhan operasional startup & seluruh syarat penilaian `0689` | `/admin/scraper` (trigger `workflow_dispatch`, log `scrape_runs`, toggle `featured`/`archived`, rekap & ekspor CSV feedback) + `/cara-kerja`, `/partner`, `/tim`, & `/feedback`. |
 | **M7 — QA, Security Hardening, & Public Deploy** | Verifikasi produksi 24/7 sebelum pembuatan Flyer, Video, & Pameran | Lulus `solo-qa` (unit test rumus skor + E2E browser desktop/mobile + 0 console/5xx error), lulus `solo-security` (RLS, secret scan, rate-limit, prompt-injection check), deploy URL publik Vercel, QR Code teruji, & `docs/DEV_LOG.md` lengkap. |

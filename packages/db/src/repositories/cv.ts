@@ -128,8 +128,7 @@ export interface SaveAnalyzedCvProfileInput {
   label?: string;
   targetRole?: string | null;
   targetRoleSource?: TargetRoleSource;
-  sourceType?: CvSourceType;
-  presetKey?: string | null;
+  sourceType?: "pdf";
   storagePath?: string | null;
   fileName?: string | null;
   fileSizeBytes?: number | null;
@@ -640,6 +639,9 @@ export async function saveAnalyzedCvProfile(
   if (!isValidUuid(input.userId)) {
     throw new Error("Invalid userId for saving CV profile");
   }
+  if (input.sourceType && input.sourceType !== "pdf") {
+    throw new Error("Only PDF CV sourceType is supported");
+  }
 
   const normalizedUserId = input.userId.trim();
   const normalizedEmbedding = validateAndNormalizeCvEmbedding(input.embedding);
@@ -665,8 +667,8 @@ export async function saveAnalyzedCvProfile(
         label: toTrimmedStringOrNull(input.label) ?? "CV Utama",
         targetRole: normalizedTargetRole,
         targetRoleSource,
-        sourceType: input.sourceType ?? "pdf",
-        presetKey: toTrimmedStringOrNull(input.presetKey),
+        sourceType: "pdf",
+        presetKey: null,
         storagePath: toTrimmedStringOrNull(input.storagePath),
         fileName: toTrimmedStringOrNull(input.fileName),
         fileSizeBytes:

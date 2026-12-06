@@ -39,12 +39,6 @@ export {
   validatePdfMagicBytes,
 } from "./cv/pdf-extract";
 export {
-  CV_PRESETS,
-  type CvPresetDefinition,
-  type CvPresetKey,
-  getCvPresetByKey,
-} from "./cv/presets";
-export {
   buildCvEmbeddingText,
   buildJobEmbeddingText,
   CANONICAL_EMBEDDING_MAX_CHARS,

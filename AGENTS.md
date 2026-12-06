@@ -15,7 +15,7 @@ Panduan kerja ringkas untuk setiap coding agent yang melanjutkan build **LamarIn
 lamarin/
 ├── .github/workflows/scrape-jobs.yml   # Cron harian 19:00 UTC (02:00 WIB) + workflow_dispatch
 ├── apps/web/                           # Next.js App Router + Tailwind CSS + Supabase SSR + Route Handlers
-├── packages/db/                        # Drizzle schema (9 tabel), SQL migrations, pgvector HNSW, RLS, preset CV seed
+├── packages/db/                        # Drizzle schema (9 tabel), SQL migrations, pgvector HNSW, RLS
 ├── packages/ai/                        # Gemini provider (Opsi A), Zod schemas, NL filter parser, 45/35/20 scoring, Smart Template Cover Letter
 ├── packages/scraper/                   # Adapter contract, multi-vendor adapters, polite delay, content_hash dedup, rule normalizer, CLI
 ├── docs/                               # PRD.md, PRODUCT.md, DESIGN.md, task-queue.md, DEV_LOG.md, design/
@@ -26,7 +26,7 @@ lamarin/
 
 ### A. Strict Opsi A — Batas Penggunaan LLM (Rp0 Free-Tier)
 - **`gemini-2.5-flash` HANYA dipakai untuk 2 fitur user:**
-  1. **1-call AI CV Review + Ekstraksi Profil Opsional** (`POST /api/cv/analyze` & `PATCH /api/cv/[id]`, kuota `10 req/hari`; multimodal PDF OCR hanya *fallback* bila ekstraksi teks PDF menghasilkan `< 120` karakter atau PDF scan Canva; **3 Preset CV** wajib pakai hasil ter-cache dengan **0 token LLM**).
+  1. **1-call AI CV Review + Ekstraksi Profil Opsional** (`POST /api/cv/analyze` & `PATCH /api/cv/[id]`, kuota `10 req/hari`; unggah **file PDF-only**; multimodal PDF OCR hanya *fallback* bila ekstraksi teks PDF menghasilkan `< 120` karakter atau PDF scan Canva; **SHA-256 PDF cache hit** untuk file & target sama memakai **0 token LLM**).
   2. **On-demand `Saran Taktis AI`** (`POST /api/matches/[jobId]/deep-review`, kuota `5 req/hari`, disimpan permanen di `job_match_reviews.deep_advice_json`).
 - **0 Flash LLM untuk fitur lainnya:**
   - **Scraper Ingestion (`packages/scraper`):** Ekstraksi skill memakai kamus & rule deterministik + `summary_short` 2 kalimat deterministik + embedding `gemini-embedding-001` (`768-dim`).

@@ -930,7 +930,7 @@ export function CvReviewStudio({
                         </Chip>
                       ) : null}
                       <Chip variant="teal">
-                        <span>{cv.sourceType === "pdf" ? "PDF" : "Arsip CV"}</span>
+                        <span>PDF</span>
                       </Chip>
                       <Chip variant="match">
                         <span>Review Lengkap Aktif</span>
@@ -1335,9 +1335,7 @@ export function CvReviewStudio({
                 {extractTab === "raw" ? (
                   <div className="mt-4">
                     <div className="mb-2 flex items-center justify-between text-xs text-[#5B6779]">
-                      <span>
-                        {cv.sourceType === "pdf" ? "Hasil konversi teks PDF" : "Arsip teks CV"}
-                      </span>
+                      <span>Hasil konversi teks PDF</span>
                       <span>
                         <span className="tnum-strict font-semibold text-[#111827]">
                           {cv.rawText.length}
