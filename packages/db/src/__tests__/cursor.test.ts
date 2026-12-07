@@ -181,6 +181,107 @@ describe("cursor pagination helpers", () => {
     expect(decodeCursor(invalidUuid, jobsKeysetCursorSchema)).toBeNull();
   });
 
+  it("encodes and decodes all expanded catalog sort cursor schemas within 512 chars", () => {
+    const sortCursors = [
+      {
+        sort: "newest" as const,
+        effectivePostedAt: SAMPLE_MICROSECOND_ISO,
+        lastSeenAt: SAMPLE_MICROSECOND_ISO,
+        id: SAMPLE_UUID,
+      },
+      {
+        sort: "oldest" as const,
+        effectivePostedAt: SAMPLE_MICROSECOND_ISO,
+        lastSeenAt: SAMPLE_MICROSECOND_ISO,
+        id: SAMPLE_UUID,
+      },
+      {
+        sort: "salary_asc" as const,
+        hasSalaryTier: 0,
+        salaryRank: 4_500_000,
+        lastSeenAt: SAMPLE_ISO,
+        id: SAMPLE_UUID,
+      },
+      {
+        sort: "salary_disclosed_recent" as const,
+        hasSalaryTier: 0,
+        isFeatured: true,
+        lastSeenAt: SAMPLE_ISO,
+        id: SAMPLE_UUID,
+      },
+      {
+        sort: "info_richest" as const,
+        completenessScore: 8,
+        isFeatured: true,
+        lastSeenAt: SAMPLE_ISO,
+        id: SAMPLE_UUID,
+      },
+      {
+        sort: "skills_most" as const,
+        skillsCount: 7,
+        isFeatured: true,
+        lastSeenAt: SAMPLE_ISO,
+        id: SAMPLE_UUID,
+      },
+      {
+        sort: "title_asc" as const,
+        titleKey: "backend engineer golang senior",
+        lastSeenAt: SAMPLE_ISO,
+        id: SAMPLE_UUID,
+      },
+      {
+        sort: "company_asc" as const,
+        companyKey: "pt teknologi nusantara digital",
+        lastSeenAt: SAMPLE_ISO,
+        id: SAMPLE_UUID,
+      },
+      {
+        sort: "city_asc" as const,
+        hasCityTier: 0,
+        cityKey: "jakarta selatan",
+        lastSeenAt: SAMPLE_ISO,
+        id: SAMPLE_UUID,
+      },
+    ];
+
+    for (const payload of sortCursors) {
+      const token = encodeCursor(payload, jobsKeysetCursorSchema);
+      expect(token.length).toBeLessThanOrEqual(512);
+      expect(decodeCursor(token, jobsKeysetCursorSchema)).toEqual(payload);
+    }
+
+    for (const unsupportedSort of [
+      "entry_first",
+      "senior_first",
+      "fulltime_first",
+      "remote_first",
+      "onsite_first",
+    ]) {
+      const forgedToken = Buffer.from(
+        JSON.stringify({
+          sort: unsupportedSort,
+          isFeatured: true,
+          lastSeenAt: SAMPLE_ISO,
+          id: SAMPLE_UUID,
+        }),
+        "utf8",
+      ).toString("base64url");
+      expect(decodeCursor(forgedToken, jobsKeysetCursorSchema)).toBeNull();
+    }
+
+    // Even max-length 60-char 4-byte emoji key stays <= 512 base64url chars
+    const emojiKey = "🚀".repeat(30);
+    const maxUtf8Payload = {
+      sort: "company_asc" as const,
+      companyKey: emojiKey,
+      lastSeenAt: SAMPLE_MICROSECOND_ISO,
+      id: SAMPLE_UUID,
+    };
+    const emojiToken = encodeCursor(maxUtf8Payload, jobsKeysetCursorSchema);
+    expect(emojiToken.length).toBeLessThanOrEqual(512);
+    expect(decodeCursor(emojiToken, jobsKeysetCursorSchema)).toEqual(maxUtf8Payload);
+  });
+
   it("throws InvalidCursorError from decodeCursorOrThrow on invalid input", () => {
     expect(() => decodeCursorOrThrow("tampered!!", trackerCursorSchema)).toThrow(
       InvalidCursorError,

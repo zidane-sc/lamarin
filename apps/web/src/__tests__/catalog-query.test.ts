@@ -1,3 +1,4 @@
+import { CATALOG_SORT_OPTIONS } from "@lamarin/db";
 import { describe, expect, it } from "vitest";
 import * as formatModule from "../lib/catalog/format";
 import {
@@ -6,9 +7,13 @@ import {
   EXPERIENCE_LEVEL_LABELS,
   formatRelativeAgeId,
   formatSalaryRangeText,
+  getVisibleSortGroups,
   InvalidCatalogQueryError,
   PORTAL_LABELS,
   parseCatalogSearchParams,
+  SORT_LABELS,
+  SORT_OPTION_GROUPS,
+  SORT_OPTIONS,
   WORK_MODE_LABELS,
 } from "../lib/catalog/query";
 
@@ -406,5 +411,63 @@ describe("catalog query parser & formatters", () => {
 
     const pickedRich = formatModule.selectDiverseHomeJobs(homepageSample, 2);
     expect(pickedRich.map((j) => j.id)).toEqual(["admin-pajak", "tech-writer"]);
+  });
+
+  it("exposes all expanded catalog sort options with grouped UI metadata and strict query parsing", () => {
+    expect(SORT_OPTIONS).toEqual(CATALOG_SORT_OPTIONS);
+    expect(SORT_OPTIONS).toHaveLength(12);
+    expect(SORT_OPTION_GROUPS).toHaveLength(3);
+
+    for (const excluded of [
+      "entry_first",
+      "senior_first",
+      "fulltime_first",
+      "remote_first",
+      "onsite_first",
+    ]) {
+      expect(SORT_OPTIONS).not.toContain(excluded);
+      expect(() =>
+        parseCatalogSearchParams(new URLSearchParams(`sort=${excluded}`), { strict: true }),
+      ).toThrow(InvalidCatalogQueryError);
+      expect(
+        parseCatalogSearchParams(new URLSearchParams(`sort=${excluded}`), { strict: false }).sort,
+      ).toBe("featured_recent");
+    }
+
+    for (const sort of SORT_OPTIONS) {
+      expect(SORT_LABELS[sort]).toBeTruthy();
+      const parsed = parseCatalogSearchParams(new URLSearchParams(`sort=${sort}`), {
+        strict: true,
+      });
+      expect(parsed.sort).toBe(sort);
+
+      const qs = formatModule.buildCatalogQueryString(parsed);
+      if (sort === "featured_recent") {
+        expect(qs).toBe("");
+      } else {
+        expect(qs).toBe(`sort=${sort}`);
+      }
+    }
+
+    expect(() =>
+      parseCatalogSearchParams(new URLSearchParams("sort=nonexistent_sort"), { strict: true }),
+    ).toThrow(InvalidCatalogQueryError);
+
+    expect(
+      parseCatalogSearchParams(new URLSearchParams("sort=nonexistent_sort"), { strict: false })
+        .sort,
+    ).toBe("featured_recent");
+
+    const allGroupedOptions = SORT_OPTION_GROUPS.flatMap((group) => group.options);
+    expect(new Set(allGroupedOptions)).toEqual(new Set(SORT_OPTIONS));
+    expect(allGroupedOptions).toHaveLength(SORT_OPTIONS.length);
+
+    const guestOptions = getVisibleSortGroups(false).flatMap((group) => group.options);
+    expect(guestOptions).not.toContain("match_desc");
+    expect(guestOptions).toHaveLength(11);
+
+    const personalizedOptions = getVisibleSortGroups(true).flatMap((group) => group.options);
+    expect(personalizedOptions).toContain("match_desc");
+    expect(personalizedOptions).toHaveLength(12);
   });
 });

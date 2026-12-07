@@ -79,8 +79,17 @@ export type CatalogPortalKey = (typeof PORTAL_KEYS)[number];
 
 export const SORT_OPTIONS = [
   "featured_recent",
-  "salary_desc",
+  "newest",
+  "oldest",
   "match_desc",
+  "salary_desc",
+  "salary_asc",
+  "salary_disclosed_recent",
+  "info_richest",
+  "skills_most",
+  "title_asc",
+  "company_asc",
+  "city_asc",
 ] as const satisfies readonly CatalogSortOption[];
 
 export const CLUSTER_META: Readonly<
@@ -159,9 +168,51 @@ export const PORTAL_LABELS: Readonly<Record<string, string>> = {
 
 export const SORT_LABELS: Readonly<Record<CatalogSortOption, string>> = {
   featured_recent: "Unggulan & Terbaru",
-  salary_desc: "Gaji Tertinggi",
+  newest: "Terbaru Tayang",
+  oldest: "Terlama Tayang",
   match_desc: "Skor Cocok Tertinggi",
+  salary_desc: "Gaji Tertinggi",
+  salary_asc: "Gaji Terendah",
+  salary_disclosed_recent: "Gaji Terbuka & Terbaru",
+  info_richest: "Info Paling Lengkap",
+  skills_most: "Skill Terbanyak",
+  title_asc: "Nama Posisi (A–Z)",
+  company_asc: "Nama Perusahaan (A–Z)",
+  city_asc: "Kota / Lokasi (A–Z)",
 };
+
+export interface CatalogSortGroup {
+  id: string;
+  label: string;
+  options: readonly CatalogSortOption[];
+}
+
+export const SORT_OPTION_GROUPS: readonly CatalogSortGroup[] = [
+  {
+    id: "relevance_time",
+    label: "Rekomendasi & Waktu",
+    options: ["featured_recent", "newest", "oldest", "match_desc"],
+  },
+  {
+    id: "compensation",
+    label: "Gaji & Transparansi",
+    options: ["salary_desc", "salary_asc", "salary_disclosed_recent"],
+  },
+  {
+    id: "completeness_alpha",
+    label: "Kelengkapan & Abjad",
+    options: ["info_richest", "skills_most", "title_asc", "company_asc", "city_asc"],
+  },
+] as const;
+
+export function getVisibleSortGroups(includeMatchSort: boolean): CatalogSortGroup[] {
+  return SORT_OPTION_GROUPS.map((group) => ({
+    ...group,
+    options: includeMatchSort
+      ? [...group.options]
+      : group.options.filter((option) => option !== "match_desc"),
+  })).filter((group) => group.options.length > 0);
+}
 
 export type CatalogJobCardItem = Omit<JobCardDto, "postedAt" | "lastSeenAt"> & {
   postedAt: Date | string | null;

@@ -16,6 +16,7 @@ import {
 interface CapturedSelectCall {
   projectionKeys: string[];
   whereExpr: SQL | undefined;
+  orderByExprs: SQL[];
   leftJoins: Array<{ table: unknown; on: SQL | undefined }>;
   limitRequested: number;
 }
@@ -35,6 +36,7 @@ const mockState = vi.hoisted(() => ({
 vi.mock("../client", () => {
   const makeSelectChain = (projectionKeys: string[]) => {
     let whereExpr: SQL | undefined;
+    let orderByExprs: SQL[] = [];
     const leftJoins: Array<{ table: unknown; on: SQL | undefined }> = [];
 
     const chain = {
@@ -47,7 +49,10 @@ vi.mock("../client", () => {
         whereExpr = expr;
         return chain;
       }),
-      orderBy: vi.fn(() => chain),
+      orderBy: vi.fn((...exprs: SQL[]) => {
+        orderByExprs = exprs;
+        return chain;
+      }),
       limit: vi.fn((n: number) => {
         let isSubquery = false;
         const resultPromise = Promise.resolve().then(() => {
@@ -59,6 +64,7 @@ vi.mock("../client", () => {
           mockState.selectCalls.push({
             projectionKeys,
             whereExpr,
+            orderByExprs,
             leftJoins,
             limitRequested: n,
           });
@@ -114,6 +120,7 @@ vi.mock("../client", () => {
 import {
   buildRolesFilterCondition,
   buildSkillSearchCandidates,
+  CATALOG_SORT_OPTIONS,
   DEFAULT_CATALOG_PAGE_SIZE,
   escapeLikePattern,
   getCatalogFacets,
@@ -946,5 +953,119 @@ describe("jobs & status repositories", () => {
       "33333333-3333-4333-8333-333333333333",
       "44444444-4444-4444-8444-444444444444",
     ]);
+  });
+
+  it("supports all 12 catalog sort modes with deterministic keyset cursors and clean DTO projection", async () => {
+    const pgMicrosecondPostedAt = "2026-12-02T08:30:00.654321Z";
+    const pgMicrosecondLastSeenAt = "2026-12-03T10:15:30.123789Z";
+
+    expect(CATALOG_SORT_OPTIONS).toHaveLength(12);
+
+    for (const sort of CATALOG_SORT_OPTIONS) {
+      mockState.selectCalls = [];
+      mockState.selectRows = [
+        buildSampleJobRow({
+          id: "11111111-1111-4111-8111-111111111111",
+          title: "Backend Engineer Intern (Golang)",
+          companyName: "PT Alpha Cloud",
+          city: "Jakarta",
+          workMode: "remote",
+          employmentType: "internship",
+          experienceLevel: "intern",
+          salaryMin: 4_000_000,
+          salaryMax: 5_500_000,
+          salaryCurrency: "IDR",
+          requiredSkills: ["Golang", "PostgreSQL", "Docker"],
+          lastSeenAtExact: pgMicrosecondLastSeenAt,
+          sortEffectivePostedAtExact: pgMicrosecondPostedAt,
+          sortSalaryRank: sort === "salary_asc" ? "4000000" : "5500000",
+          sortHasSalaryTier: 0,
+          sortCompletenessScore: 8,
+          sortSkillsCount: 3,
+          sortHasCityTier: 0,
+          sortKey:
+            sort === "title_asc"
+              ? "backend engineer intern (golang)"
+              : sort === "company_asc"
+                ? "pt alpha cloud"
+                : "jakarta",
+        }),
+        buildSampleJobRow({
+          id: "22222222-2222-4222-8222-222222222222",
+        }),
+      ];
+
+      const page1 = await listActiveJobs({
+        limit: 1,
+        sort,
+        activeCvId: sort === "match_desc" ? "44444444-4444-4444-8444-444444444444" : undefined,
+        activeCvUserId: sort === "match_desc" ? "55555555-5555-4555-8555-555555555555" : undefined,
+      });
+
+      expect(page1.items).toHaveLength(1);
+      expect(page1.hasNextPage).toBe(true);
+      expect(page1.nextCursor).toBeTruthy();
+
+      const item = page1.items[0];
+      expect(item).toBeDefined();
+      if (item) {
+        for (const key of Object.keys(item)) {
+          expect(key).not.toMatch(/^sort/);
+          expect(key).not.toBe("lastSeenAtExact");
+        }
+      }
+
+      const decoded = decodeCursorOrThrow(page1.nextCursor ?? "", jobsKeysetCursorSchema);
+      expect(decoded.sort).toBe(sort);
+
+      if (decoded.sort === "newest" || decoded.sort === "oldest") {
+        expect(decoded.effectivePostedAt).toBe(pgMicrosecondPostedAt);
+        expect(decoded.lastSeenAt).toBe(pgMicrosecondLastSeenAt);
+      } else if (decoded.sort === "salary_asc") {
+        expect(decoded.hasSalaryTier).toBe(0);
+        expect(decoded.salaryRank).toBe(4_000_000);
+      } else if (decoded.sort === "salary_desc") {
+        expect(decoded.salaryRank).toBe(5_500_000);
+      } else if (decoded.sort === "info_richest") {
+        expect(decoded.completenessScore).toBe(8);
+      } else if (decoded.sort === "skills_most") {
+        expect(decoded.skillsCount).toBe(3);
+      } else if (decoded.sort === "company_asc") {
+        expect(decoded.companyKey).toBe("pt alpha cloud");
+      } else if (decoded.sort === "title_asc") {
+        expect(decoded.titleKey).toBe("backend engineer intern (golang)");
+      } else if (decoded.sort === "city_asc") {
+        expect(decoded.hasCityTier).toBe(0);
+        expect(decoded.cityKey).toBe("jakarta");
+      }
+
+      // Page 2 with cursor compiles valid WHERE and ORDER BY SQL
+      mockState.selectCalls = [];
+      await listActiveJobs({
+        limit: 1,
+        sort,
+        cursor: page1.nextCursor,
+        activeCvId: sort === "match_desc" ? "44444444-4444-4444-8444-444444444444" : undefined,
+        activeCvUserId: sort === "match_desc" ? "55555555-5555-4555-8555-555555555555" : undefined,
+      });
+
+      const call2 = mockState.selectCalls[0];
+      expect(call2?.whereExpr).toBeDefined();
+      expect(call2?.orderByExprs.length).toBeGreaterThanOrEqual(2);
+      if (call2?.whereExpr) {
+        const compiledWhere = dialect.sqlToQuery(call2.whereExpr);
+        expect(compiledWhere.sql).toContain("status");
+      }
+    }
+
+    // Verify currency multiplier and untrusted Kalibrr PHP guard in salary_desc/salary_asc SQL
+    mockState.selectCalls = [];
+    await listActiveJobs({ sort: "salary_desc" });
+    const salaryDescOrderSql = mockState.selectCalls[0]?.orderByExprs
+      .map((expr) => dialect.sqlToQuery(expr).sql)
+      .join(" ");
+    expect(salaryDescOrderSql).toContain("16000");
+    expect(salaryDescOrderSql).toContain("'kalibrr'");
+    expect(salaryDescOrderSql).toContain("'PHP'");
   });
 });

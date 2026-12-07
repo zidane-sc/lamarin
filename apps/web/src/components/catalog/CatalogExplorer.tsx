@@ -12,6 +12,7 @@ import type {
 } from "@lamarin/db";
 import {
   AlertTriangle,
+  ArrowUpDown,
   CalendarClock,
   Check,
   Loader2,
@@ -42,6 +43,7 @@ import {
   EMPLOYMENT_TYPE_LABELS,
   EXPERIENCE_LEVEL_SHORT_LABELS,
   getPortalDisplayLabel,
+  getVisibleSortGroups,
   normalizeCatalogRoles,
   PORTAL_KEYS,
   POSTED_WITHIN_OPTIONS,
@@ -1433,12 +1435,13 @@ export function CatalogExplorer({
                     ) : null}
                   </button>
 
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:flex-initial">
                     <label
                       htmlFor="catalog-sort-select"
-                      className="hidden text-xs font-medium text-[#5B6779] sm:inline"
+                      className="sr-only sm:not-sr-only sm:inline-flex sm:items-center sm:gap-1.5 sm:text-xs sm:font-medium sm:text-[#5B6779]"
                     >
-                      Urutkan:
+                      <ArrowUpDown className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                      <span>Urutkan:</span>
                     </label>
                     <select
                       id="catalog-sort-select"
@@ -1446,13 +1449,17 @@ export function CatalogExplorer({
                       onChange={(event) =>
                         handleSortChange(event.target.value as CatalogSortOption)
                       }
-                      className="h-11 min-h-[44px] cursor-pointer rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60 lg:h-9 lg:min-h-[36px]"
+                      className="h-11 min-h-[44px] w-full min-w-0 cursor-pointer rounded-lg border border-[#CBD5E1] bg-white px-3 text-xs font-semibold text-[#111827] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60 sm:w-auto lg:h-9 lg:min-h-[36px]"
                     >
-                      <option value="featured_recent">{SORT_LABELS.featured_recent}</option>
-                      <option value="salary_desc">{SORT_LABELS.salary_desc}</option>
-                      {showMatchSortOption ? (
-                        <option value="match_desc">{SORT_LABELS.match_desc}</option>
-                      ) : null}
+                      {getVisibleSortGroups(showMatchSortOption).map((group) => (
+                        <optgroup key={group.id} label={group.label}>
+                          {group.options.map((optionValue) => (
+                            <option key={optionValue} value={optionValue}>
+                              {SORT_LABELS[optionValue]}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
                     </select>
                   </div>
                 </div>

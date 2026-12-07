@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
 import { db, getPgClient } from "../client";
 import {
   decodeCursorOrThrow,
@@ -30,7 +30,22 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
 export const DEFAULT_CATALOG_PAGE_SIZE = 12 as const;
 export const MAX_CATALOG_PAGE_SIZE = 40 as const;
 
-export type CatalogSortOption = "featured_recent" | "salary_desc" | "match_desc";
+export const CATALOG_SORT_OPTIONS = [
+  "featured_recent",
+  "newest",
+  "oldest",
+  "match_desc",
+  "salary_desc",
+  "salary_asc",
+  "salary_disclosed_recent",
+  "info_richest",
+  "skills_most",
+  "title_asc",
+  "company_asc",
+  "city_asc",
+] as const;
+
+export type CatalogSortOption = (typeof CATALOG_SORT_OPTIONS)[number];
 
 export interface ListActiveJobsInput {
   q?: string | null;
@@ -1288,32 +1303,251 @@ export async function listActiveJobs(
     };
   }
 
-  if (decodedCursor) {
-    if (decodedCursor.sort === "featured_recent") {
-      conditions.push(
-        sql`(${jobs.isFeatured}, ${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.isFeatured}, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)`,
-      );
-    } else if (decodedCursor.sort === "salary_desc") {
-      conditions.push(
-        sql`(COALESCE(${jobs.salaryMax}, ${jobs.salaryMin}, 0), ${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.salaryRank}, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)`,
-      );
-    } else if (decodedCursor.sort === "match_desc") {
-      conditions.push(
-        sql`(COALESCE(${jobMatchReviews.overallScore}, 0), ${jobs.id}) < (${decodedCursor.overallScore}, ${decodedCursor.id}::uuid)`,
-      );
-    }
-  }
-
-  const salaryRankExpr = sql<number>`COALESCE(${jobs.salaryMax}, ${jobs.salaryMin}, 0)`;
+  const effectivePostedAtExpr = sql`COALESCE(${jobs.postedAt}, ${jobs.lastSeenAt})`;
+  const effectivePostedAtExactExpr = sql<string>`to_char(COALESCE(${jobs.postedAt}, ${jobs.lastSeenAt}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+  const isValidSalarySql = sql`(
+    (${jobs.salaryMin} IS NOT NULL OR ${jobs.salaryMax} IS NOT NULL)
+    AND GREATEST(COALESCE(${jobs.salaryMin}, 0), COALESCE(${jobs.salaryMax}, 0)) > 0
+    AND NOT (${jobs.sourcePortal} = 'kalibrr' AND upper(COALESCE(${jobs.salaryCurrency}, 'IDR')) = 'PHP')
+    AND NOT (
+      upper(COALESCE(${jobs.salaryCurrency}, 'IDR')) = 'IDR'
+      AND GREATEST(COALESCE(${jobs.salaryMin}, 0), COALESCE(${jobs.salaryMax}, 0)) < 100000
+    )
+  )`;
+  const salaryCurrencyMultiplierSql = sql`CASE upper(COALESCE(${jobs.salaryCurrency}, 'IDR'))
+    WHEN 'IDR' THEN 1::bigint
+    WHEN 'USD' THEN 16000::bigint
+    WHEN 'SGD' THEN 12000::bigint
+    WHEN 'EUR' THEN 17500::bigint
+    WHEN 'GBP' THEN 20500::bigint
+    WHEN 'AUD' THEN 10500::bigint
+    WHEN 'MYR' THEN 3600::bigint
+    WHEN 'JPY' THEN 105::bigint
+    WHEN 'PHP' THEN 280::bigint
+    ELSE 1::bigint
+  END`;
+  const rawMaxSalaryAmountSql = sql`GREATEST(COALESCE(${jobs.salaryMax}, 0), COALESCE(${jobs.salaryMin}, 0))::bigint`;
+  const rawMinSalaryAmountSql = sql`(CASE
+    WHEN COALESCE(${jobs.salaryMin}, 0) > 0 AND COALESCE(${jobs.salaryMax}, 0) > 0
+      THEN LEAST(${jobs.salaryMin}, ${jobs.salaryMax})::bigint
+    WHEN COALESCE(${jobs.salaryMin}, 0) > 0
+      THEN ${jobs.salaryMin}::bigint
+    ELSE GREATEST(COALESCE(${jobs.salaryMax}, 0), 0)::bigint
+  END)`;
+  const salaryMaxRankExpr = sql<number>`CASE
+    WHEN ${isValidSalarySql} THEN LEAST(2000000000000::bigint, ${rawMaxSalaryAmountSql} * ${salaryCurrencyMultiplierSql})
+    ELSE 0::bigint
+  END`;
+  const salaryMinRankExpr = sql<number>`CASE
+    WHEN ${isValidSalarySql} THEN LEAST(2000000000000::bigint, ${rawMinSalaryAmountSql} * ${salaryCurrencyMultiplierSql})
+    ELSE 0::bigint
+  END`;
+  const hasSalaryTierExpr = sql<number>`CASE WHEN ${isValidSalarySql} THEN 0 ELSE 1 END`;
+  const skillsCountExpr = sql<number>`COALESCE(cardinality(${jobs.requiredSkills}), 0)::int`;
+  const completenessScoreExpr = sql<number>`(
+    (CASE WHEN ${isValidSalarySql} THEN 3 ELSE 0 END)
+    + (CASE
+        WHEN COALESCE(cardinality(${jobs.requiredSkills}), 0) >= 2 THEN 2
+        WHEN COALESCE(cardinality(${jobs.requiredSkills}), 0) = 1 THEN 1
+        ELSE 0
+      END)
+    + (CASE WHEN NULLIF(btrim(COALESCE(${jobs.summaryShort}, '')), '') IS NOT NULL THEN 1 ELSE 0 END)
+    + (CASE WHEN NULLIF(btrim(COALESCE(${jobs.city}, '')), '') IS NOT NULL THEN 1 ELSE 0 END)
+    + (CASE WHEN ${jobs.postedAt} IS NOT NULL THEN 1 ELSE 0 END)
+  )::int`;
+  const titleKeyExpr = sql<string>`left(lower(btrim(${jobs.title})), 60)`;
+  const companyKeyExpr = sql<string>`left(lower(btrim(${jobs.companyName})), 60)`;
+  const hasCityTierExpr = sql<number>`CASE WHEN NULLIF(btrim(COALESCE(${jobs.city}, '')), '') IS NOT NULL THEN 0 ELSE 1 END`;
+  const cityKeyExpr = sql<string>`left(lower(btrim(COALESCE(${jobs.city}, ''))), 60)`;
   const matchScoreOrderExpr = sql<number>`COALESCE(${jobMatchReviews.overallScore}, 0)`;
   const lastSeenAtExactExpr = sql<string>`to_char(${jobs.lastSeenAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
-  const orderByClauses =
-    effectiveSort === "salary_desc"
-      ? [desc(salaryRankExpr), desc(jobs.lastSeenAt), desc(jobs.id)]
-      : effectiveSort === "match_desc"
-        ? [desc(matchScoreOrderExpr), desc(jobs.id)]
-        : [desc(jobs.isFeatured), desc(jobs.lastSeenAt), desc(jobs.id)];
+  if (decodedCursor) {
+    switch (decodedCursor.sort) {
+      case "featured_recent":
+        conditions.push(
+          sql`(${jobs.isFeatured}, ${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.isFeatured}, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)`,
+        );
+        break;
+      case "newest":
+        conditions.push(
+          sql`(${effectivePostedAtExpr}, ${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.effectivePostedAt}::timestamptz, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)`,
+        );
+        break;
+      case "oldest":
+        conditions.push(
+          sql`(${effectivePostedAtExpr}, ${jobs.lastSeenAt}, ${jobs.id}) > (${decodedCursor.effectivePostedAt}::timestamptz, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)`,
+        );
+        break;
+      case "salary_desc":
+        conditions.push(
+          sql`(${salaryMaxRankExpr}, ${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.salaryRank}::bigint, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)`,
+        );
+        break;
+      case "salary_asc":
+        conditions.push(
+          sql`(
+            ${hasSalaryTierExpr} > ${decodedCursor.hasSalaryTier}
+            OR (
+              ${hasSalaryTierExpr} = ${decodedCursor.hasSalaryTier}
+              AND (
+                ${salaryMinRankExpr} > ${decodedCursor.salaryRank}::bigint
+                OR (
+                  ${salaryMinRankExpr} = ${decodedCursor.salaryRank}::bigint
+                  AND (${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)
+                )
+              )
+            )
+          )`,
+        );
+        break;
+      case "salary_disclosed_recent":
+        conditions.push(
+          sql`(
+            ${hasSalaryTierExpr} > ${decodedCursor.hasSalaryTier}
+            OR (
+              ${hasSalaryTierExpr} = ${decodedCursor.hasSalaryTier}
+              AND (${jobs.isFeatured}, ${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.isFeatured}, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)
+            )
+          )`,
+        );
+        break;
+      case "match_desc":
+        conditions.push(
+          sql`(COALESCE(${jobMatchReviews.overallScore}, 0), ${jobs.id}) < (${decodedCursor.overallScore}, ${decodedCursor.id}::uuid)`,
+        );
+        break;
+      case "info_richest":
+        conditions.push(
+          sql`(${completenessScoreExpr}, ${jobs.isFeatured}, ${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.completenessScore}, ${decodedCursor.isFeatured}, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)`,
+        );
+        break;
+      case "skills_most":
+        conditions.push(
+          sql`(${skillsCountExpr}, ${jobs.isFeatured}, ${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.skillsCount}, ${decodedCursor.isFeatured}, ${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)`,
+        );
+        break;
+      case "title_asc":
+        conditions.push(
+          sql`(
+            ${titleKeyExpr} > ${decodedCursor.titleKey}
+            OR (
+              ${titleKeyExpr} = ${decodedCursor.titleKey}
+              AND (${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)
+            )
+          )`,
+        );
+        break;
+      case "company_asc":
+        conditions.push(
+          sql`(
+            ${companyKeyExpr} > ${decodedCursor.companyKey}
+            OR (
+              ${companyKeyExpr} = ${decodedCursor.companyKey}
+              AND (${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)
+            )
+          )`,
+        );
+        break;
+      case "city_asc":
+        conditions.push(
+          sql`(
+            ${hasCityTierExpr} > ${decodedCursor.hasCityTier}
+            OR (
+              ${hasCityTierExpr} = ${decodedCursor.hasCityTier}
+              AND (
+                ${cityKeyExpr} > ${decodedCursor.cityKey}
+                OR (
+                  ${cityKeyExpr} = ${decodedCursor.cityKey}
+                  AND (${jobs.lastSeenAt}, ${jobs.id}) < (${decodedCursor.lastSeenAt}::timestamptz, ${decodedCursor.id}::uuid)
+                )
+              )
+            )
+          )`,
+        );
+        break;
+    }
+  }
+
+  const orderByClauses = (() => {
+    switch (effectiveSort) {
+      case "newest":
+        return [desc(effectivePostedAtExpr), desc(jobs.lastSeenAt), desc(jobs.id)];
+      case "oldest":
+        return [asc(effectivePostedAtExpr), asc(jobs.lastSeenAt), asc(jobs.id)];
+      case "salary_desc":
+        return [desc(salaryMaxRankExpr), desc(jobs.lastSeenAt), desc(jobs.id)];
+      case "salary_asc":
+        return [
+          asc(hasSalaryTierExpr),
+          asc(salaryMinRankExpr),
+          desc(jobs.lastSeenAt),
+          desc(jobs.id),
+        ];
+      case "salary_disclosed_recent":
+        return [
+          asc(hasSalaryTierExpr),
+          desc(jobs.isFeatured),
+          desc(jobs.lastSeenAt),
+          desc(jobs.id),
+        ];
+      case "match_desc":
+        return [desc(matchScoreOrderExpr), desc(jobs.id)];
+      case "info_richest":
+        return [
+          desc(completenessScoreExpr),
+          desc(jobs.isFeatured),
+          desc(jobs.lastSeenAt),
+          desc(jobs.id),
+        ];
+      case "skills_most":
+        return [desc(skillsCountExpr), desc(jobs.isFeatured), desc(jobs.lastSeenAt), desc(jobs.id)];
+      case "title_asc":
+        return [asc(titleKeyExpr), desc(jobs.lastSeenAt), desc(jobs.id)];
+      case "company_asc":
+        return [asc(companyKeyExpr), desc(jobs.lastSeenAt), desc(jobs.id)];
+      case "city_asc":
+        return [asc(hasCityTierExpr), asc(cityKeyExpr), desc(jobs.lastSeenAt), desc(jobs.id)];
+      case "featured_recent":
+        return [desc(jobs.isFeatured), desc(jobs.lastSeenAt), desc(jobs.id)];
+    }
+  })();
+
+  const extraSortSelectColumns: Record<string, SQL> = {};
+  switch (effectiveSort) {
+    case "newest":
+    case "oldest":
+      extraSortSelectColumns.sortEffectivePostedAtExact = effectivePostedAtExactExpr;
+      break;
+    case "salary_desc":
+      extraSortSelectColumns.sortSalaryRank = salaryMaxRankExpr;
+      break;
+    case "salary_asc":
+      extraSortSelectColumns.sortHasSalaryTier = hasSalaryTierExpr;
+      extraSortSelectColumns.sortSalaryRank = salaryMinRankExpr;
+      break;
+    case "salary_disclosed_recent":
+      extraSortSelectColumns.sortHasSalaryTier = hasSalaryTierExpr;
+      break;
+    case "info_richest":
+      extraSortSelectColumns.sortCompletenessScore = completenessScoreExpr;
+      break;
+    case "skills_most":
+      extraSortSelectColumns.sortSkillsCount = skillsCountExpr;
+      break;
+    case "title_asc":
+    case "company_asc":
+      extraSortSelectColumns.sortKey =
+        effectiveSort === "title_asc" ? titleKeyExpr : companyKeyExpr;
+      break;
+    case "city_asc":
+      extraSortSelectColumns.sortHasCityTier = hasCityTierExpr;
+      extraSortSelectColumns.sortKey = cityKeyExpr;
+      break;
+    case "featured_recent":
+    case "match_desc":
+      break;
+  }
 
   if (normalizedActiveCvId) {
     const cvJoinConditions = [
@@ -1327,6 +1561,7 @@ export async function listActiveJobs(
       .select({
         ...JOB_CARD_COLUMNS,
         lastSeenAtExact: lastSeenAtExactExpr,
+        ...(extraSortSelectColumns as Record<never, never>),
         matchOverallScore: jobMatchReviews.overallScore,
         matchMatchedSkills: jobMatchReviews.matchedSkills,
         matchMissingSkills: jobMatchReviews.missingSkills,
@@ -1355,7 +1590,7 @@ export async function listActiveJobs(
           : null,
     }));
 
-    const lastRow = sliced[sliced.length - 1];
+    const lastRow = sliced[sliced.length - 1] as SelectedSortCursorMeta | undefined;
     const lastItem = items[items.length - 1];
 
     return {
@@ -1366,6 +1601,8 @@ export async function listActiveJobs(
         lastRow?.lastSeenAtExact,
         hasNextPage,
         effectiveSort,
+        undefined,
+        lastRow,
       ),
     };
   }
@@ -1374,6 +1611,7 @@ export async function listActiveJobs(
     .select({
       ...JOB_CARD_COLUMNS,
       lastSeenAtExact: lastSeenAtExactExpr,
+      ...(extraSortSelectColumns as Record<never, never>),
     })
     .from(jobs)
     .where(and(...conditions))
@@ -1387,13 +1625,70 @@ export async function listActiveJobs(
     matchSummary: null,
   }));
 
-  const lastRow = sliced[sliced.length - 1];
+  const lastRow = sliced[sliced.length - 1] as SelectedSortCursorMeta | undefined;
   const lastItem = items[items.length - 1];
 
   return {
     items,
     hasNextPage,
-    nextCursor: buildNextJobsCursor(lastItem, lastRow?.lastSeenAtExact, hasNextPage, effectiveSort),
+    nextCursor: buildNextJobsCursor(
+      lastItem,
+      lastRow?.lastSeenAtExact,
+      hasNextPage,
+      effectiveSort,
+      undefined,
+      lastRow,
+    ),
+  };
+}
+
+interface SelectedSortCursorMeta {
+  lastSeenAtExact?: string;
+  sortEffectivePostedAtExact?: string;
+  sortSalaryRank?: number | string | null;
+  sortHasSalaryTier?: number | string | null;
+  sortCompletenessScore?: number | string | null;
+  sortSkillsCount?: number | string | null;
+  sortKey?: string | null;
+  sortHasCityTier?: number | string | null;
+}
+
+const SALARY_CURRENCY_IDR_MULTIPLIER: Readonly<Record<string, number>> = {
+  IDR: 1,
+  USD: 16000,
+  SGD: 12000,
+  EUR: 17500,
+  GBP: 20500,
+  AUD: 10500,
+  MYR: 3600,
+  JPY: 105,
+  PHP: 280,
+};
+
+function computeFallbackSalaryStats(item: JobCardDto): {
+  hasSalaryTier: 0 | 1;
+  salaryMaxRank: number;
+  salaryMinRank: number;
+} {
+  const upperCurrency = (item.salaryCurrency || "IDR").toUpperCase();
+  const portalLower = item.sourcePortal.toLowerCase();
+  const rawMin = item.salaryMin !== null && item.salaryMin > 0 ? item.salaryMin : 0;
+  const rawMax = item.salaryMax !== null && item.salaryMax > 0 ? item.salaryMax : 0;
+  const maxVal = Math.max(rawMin, rawMax);
+  const minVal = rawMin > 0 && rawMax > 0 ? Math.min(rawMin, rawMax) : rawMin > 0 ? rawMin : rawMax;
+
+  const isUntrustedKalibrrPhp = portalLower === "kalibrr" && upperCurrency === "PHP";
+  const isImplausibleIdr = upperCurrency === "IDR" && maxVal < 100_000;
+
+  if (maxVal <= 0 || isUntrustedKalibrrPhp || isImplausibleIdr) {
+    return { hasSalaryTier: 1, salaryMaxRank: 0, salaryMinRank: 0 };
+  }
+
+  const multiplier = SALARY_CURRENCY_IDR_MULTIPLIER[upperCurrency] ?? 1;
+  return {
+    hasSalaryTier: 0,
+    salaryMaxRank: Math.min(2_000_000_000_000, Math.trunc(maxVal * multiplier)),
+    salaryMinRank: Math.min(2_000_000_000_000, Math.trunc(minVal * multiplier)),
   };
 }
 
@@ -1403,6 +1698,7 @@ function buildNextJobsCursor(
   hasNextPage: boolean,
   sort: CatalogSortOption,
   diversityCursor?: { scopeTier: number; companyRank: number },
+  sortMeta?: SelectedSortCursorMeta,
 ): string | null {
   if (!hasNextPage || !lastItem) {
     return null;
@@ -1413,45 +1709,204 @@ function buildNextJobsCursor(
       ? lastSeenAtExact
       : lastItem.lastSeenAt.toISOString();
 
-  if (sort === "salary_desc") {
-    const salaryRank = Math.max(0, lastItem.salaryMax ?? lastItem.salaryMin ?? 0);
-    return encodeCursor(
-      {
-        sort: "salary_desc",
-        salaryRank,
-        lastSeenAt: cursorLastSeenAt,
-        id: lastItem.id,
-      },
-      jobsKeysetCursorSchema,
-    );
-  }
+  switch (sort) {
+    case "newest":
+    case "oldest": {
+      const effectivePostedAt =
+        typeof sortMeta?.sortEffectivePostedAtExact === "string" &&
+        sortMeta.sortEffectivePostedAtExact.length > 0
+          ? sortMeta.sortEffectivePostedAtExact
+          : (lastItem.postedAt ?? lastItem.lastSeenAt).toISOString();
+      return encodeCursor(
+        {
+          sort,
+          effectivePostedAt,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
 
-  if (sort === "match_desc") {
-    return encodeCursor(
-      {
-        sort: "match_desc",
-        overallScore: Math.max(0, Math.min(100, lastItem.matchSummary?.overallScore ?? 0)),
-        id: lastItem.id,
-      },
-      jobsKeysetCursorSchema,
-    );
-  }
+    case "salary_desc": {
+      const sqlSalaryRank = coerceNullableNumber(sortMeta?.sortSalaryRank);
+      const salaryRank =
+        sqlSalaryRank !== null
+          ? Math.max(0, Math.trunc(sqlSalaryRank))
+          : computeFallbackSalaryStats(lastItem).salaryMaxRank;
+      return encodeCursor(
+        {
+          sort: "salary_desc",
+          salaryRank,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
 
-  return encodeCursor(
-    {
-      sort: "featured_recent",
-      ...(diversityCursor
-        ? {
-            scopeTier: diversityCursor.scopeTier,
-            companyRank: diversityCursor.companyRank,
-          }
-        : {}),
-      isFeatured: lastItem.isFeatured,
-      lastSeenAt: cursorLastSeenAt,
-      id: lastItem.id,
-    },
-    jobsKeysetCursorSchema,
-  );
+    case "salary_asc": {
+      const fallbackStats = computeFallbackSalaryStats(lastItem);
+      const sqlTier = coerceNullableNumber(sortMeta?.sortHasSalaryTier);
+      const hasSalaryTier =
+        sqlTier !== null ? (sqlTier === 0 ? 0 : 1) : fallbackStats.hasSalaryTier;
+      const sqlSalaryRank = coerceNullableNumber(sortMeta?.sortSalaryRank);
+      const salaryRank =
+        sqlSalaryRank !== null
+          ? Math.max(0, Math.trunc(sqlSalaryRank))
+          : fallbackStats.salaryMinRank;
+      return encodeCursor(
+        {
+          sort: "salary_asc",
+          hasSalaryTier,
+          salaryRank,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
+
+    case "salary_disclosed_recent": {
+      const sqlTier = coerceNullableNumber(sortMeta?.sortHasSalaryTier);
+      const hasSalaryTier =
+        sqlTier !== null
+          ? sqlTier === 0
+            ? 0
+            : 1
+          : computeFallbackSalaryStats(lastItem).hasSalaryTier;
+      return encodeCursor(
+        {
+          sort: "salary_disclosed_recent",
+          hasSalaryTier,
+          isFeatured: lastItem.isFeatured,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
+
+    case "match_desc":
+      return encodeCursor(
+        {
+          sort: "match_desc",
+          overallScore: Math.max(0, Math.min(100, lastItem.matchSummary?.overallScore ?? 0)),
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+
+    case "info_richest": {
+      const sqlScore = coerceNullableNumber(sortMeta?.sortCompletenessScore);
+      const fallbackScore =
+        (computeFallbackSalaryStats(lastItem).hasSalaryTier === 0 ? 3 : 0) +
+        (lastItem.requiredSkills.length >= 2 ? 2 : lastItem.requiredSkills.length === 1 ? 1 : 0) +
+        (lastItem.summaryShort && lastItem.summaryShort.trim().length > 0 ? 1 : 0) +
+        (lastItem.city && lastItem.city.trim().length > 0 ? 1 : 0) +
+        (lastItem.postedAt !== null ? 1 : 0);
+      const completenessScore =
+        sqlScore !== null ? Math.max(0, Math.min(8, Math.trunc(sqlScore))) : fallbackScore;
+      return encodeCursor(
+        {
+          sort: "info_richest",
+          completenessScore,
+          isFeatured: lastItem.isFeatured,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
+
+    case "skills_most": {
+      const sqlSkillsCount = coerceNullableNumber(sortMeta?.sortSkillsCount);
+      const skillsCount =
+        sqlSkillsCount !== null
+          ? Math.max(0, Math.trunc(sqlSkillsCount))
+          : lastItem.requiredSkills.length;
+      return encodeCursor(
+        {
+          sort: "skills_most",
+          skillsCount,
+          isFeatured: lastItem.isFeatured,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
+
+    case "title_asc": {
+      const titleKey =
+        typeof sortMeta?.sortKey === "string"
+          ? sortMeta.sortKey.slice(0, 60)
+          : lastItem.title.trim().toLowerCase().slice(0, 60);
+      return encodeCursor(
+        {
+          sort: "title_asc",
+          titleKey,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
+
+    case "company_asc": {
+      const companyKey =
+        typeof sortMeta?.sortKey === "string"
+          ? sortMeta.sortKey.slice(0, 60)
+          : lastItem.companyName.trim().toLowerCase().slice(0, 60);
+      return encodeCursor(
+        {
+          sort: "company_asc",
+          companyKey,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
+
+    case "city_asc": {
+      const sqlHasCityTier = coerceNullableNumber(sortMeta?.sortHasCityTier);
+      const trimmedCity = (lastItem.city ?? "").trim();
+      const hasCityTier =
+        sqlHasCityTier !== null ? (sqlHasCityTier === 0 ? 0 : 1) : trimmedCity.length > 0 ? 0 : 1;
+      const cityKey =
+        typeof sortMeta?.sortKey === "string"
+          ? sortMeta.sortKey.slice(0, 60)
+          : trimmedCity.toLowerCase().slice(0, 60);
+      return encodeCursor(
+        {
+          sort: "city_asc",
+          hasCityTier,
+          cityKey,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+    }
+
+    case "featured_recent":
+      return encodeCursor(
+        {
+          sort: "featured_recent",
+          ...(diversityCursor
+            ? {
+                scopeTier: diversityCursor.scopeTier,
+                companyRank: diversityCursor.companyRank,
+              }
+            : {}),
+          isFeatured: lastItem.isFeatured,
+          lastSeenAt: cursorLastSeenAt,
+          id: lastItem.id,
+        },
+        jobsKeysetCursorSchema,
+      );
+  }
 }
 
 interface RawFacetRow {

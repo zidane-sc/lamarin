@@ -238,4 +238,61 @@ describe("Expanded Job Preferences UI integration", () => {
     expect(html).toContain("DevOps Engineer");
     expect(html).toContain("Otomatis");
   });
+
+  it("renders grouped expanded sort options in CatalogExplorer for guests and CV-personalized users", () => {
+    const guestHtml = renderToStaticMarkup(
+      createElement(CatalogExplorer, {
+        initialJobs: [makeJob()],
+        initialNextCursor: null,
+        initialHasNextPage: false,
+        facets: EMPTY_FACETS,
+        initialQuery: DEFAULT_CATALOG_FILTER_QUERY,
+        isAuthenticated: false,
+        isVerifiedUser: false,
+        initialPersonalized: false,
+        initialNowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+      }),
+    );
+
+    expect(guestHtml).toContain('id="catalog-sort-select"');
+    expect(guestHtml).toContain('<optgroup label="Rekomendasi &amp; Waktu">');
+    expect(guestHtml).toContain('<optgroup label="Gaji &amp; Transparansi">');
+    expect(guestHtml).toContain('<optgroup label="Kelengkapan &amp; Abjad">');
+    expect(guestHtml).not.toContain('<optgroup label="Level &amp; Tipe Kerja">');
+    expect(guestHtml).not.toContain('<optgroup label="Sistem Kerja">');
+    expect(guestHtml).toContain("Unggulan &amp; Terbaru");
+    expect(guestHtml).toContain("Terbaru Tayang");
+    expect(guestHtml).toContain("Terlama Tayang");
+    expect(guestHtml).toContain("Gaji Tertinggi");
+    expect(guestHtml).toContain("Gaji Terendah");
+    expect(guestHtml).toContain("Gaji Terbuka &amp; Terbaru");
+    expect(guestHtml).toContain("Info Paling Lengkap");
+    expect(guestHtml).toContain("Skill Terbanyak");
+    expect(guestHtml).toContain("Nama Posisi (A–Z)");
+    expect(guestHtml).toContain("Nama Perusahaan (A–Z)");
+    expect(guestHtml).toContain("Kota / Lokasi (A–Z)");
+    expect(guestHtml).not.toContain('value="entry_first"');
+    expect(guestHtml).not.toContain('value="senior_first"');
+    expect(guestHtml).not.toContain('value="fulltime_first"');
+    expect(guestHtml).not.toContain('value="remote_first"');
+    expect(guestHtml).not.toContain('value="onsite_first"');
+    expect(guestHtml).not.toContain('value="match_desc"');
+
+    const personalizedHtml = renderToStaticMarkup(
+      createElement(CatalogExplorer, {
+        initialJobs: [makeJob()],
+        initialNextCursor: null,
+        initialHasNextPage: false,
+        facets: EMPTY_FACETS,
+        initialQuery: DEFAULT_CATALOG_FILTER_QUERY,
+        isAuthenticated: true,
+        isVerifiedUser: true,
+        initialPersonalized: true,
+        initialNowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+      }),
+    );
+
+    expect(personalizedHtml).toContain('value="match_desc"');
+    expect(personalizedHtml).toContain("Skor Cocok Tertinggi");
+  });
 });

@@ -23,10 +23,48 @@ export const jobsFeaturedRecentCursorSchema = z
   })
   .strict();
 
+export const jobsNewestCursorSchema = z
+  .object({
+    sort: z.literal("newest"),
+    effectivePostedAt: isoDatetimeSchema,
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsOldestCursorSchema = z
+  .object({
+    sort: z.literal("oldest"),
+    effectivePostedAt: isoDatetimeSchema,
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
 export const jobsSalaryDescCursorSchema = z
   .object({
     sort: z.literal("salary_desc"),
     salaryRank: z.number().int().min(0),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsSalaryAscCursorSchema = z
+  .object({
+    sort: z.literal("salary_asc"),
+    hasSalaryTier: z.number().int().min(0).max(1),
+    salaryRank: z.number().int().min(0),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsSalaryDisclosedRecentCursorSchema = z
+  .object({
+    sort: z.literal("salary_disclosed_recent"),
+    hasSalaryTier: z.number().int().min(0).max(1),
+    isFeatured: z.boolean(),
     lastSeenAt: isoDatetimeSchema,
     id: z.string().uuid(),
   })
@@ -40,10 +78,67 @@ export const jobsMatchDescCursorSchema = z
   })
   .strict();
 
+export const jobsInfoRichestCursorSchema = z
+  .object({
+    sort: z.literal("info_richest"),
+    completenessScore: z.number().int().min(0).max(8),
+    isFeatured: z.boolean(),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsSkillsMostCursorSchema = z
+  .object({
+    sort: z.literal("skills_most"),
+    skillsCount: z.number().int().min(0),
+    isFeatured: z.boolean(),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsTitleAscCursorSchema = z
+  .object({
+    sort: z.literal("title_asc"),
+    titleKey: z.string().max(60),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsCompanyAscCursorSchema = z
+  .object({
+    sort: z.literal("company_asc"),
+    companyKey: z.string().max(60),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
+export const jobsCityAscCursorSchema = z
+  .object({
+    sort: z.literal("city_asc"),
+    hasCityTier: z.number().int().min(0).max(1),
+    cityKey: z.string().max(60),
+    lastSeenAt: isoDatetimeSchema,
+    id: z.string().uuid(),
+  })
+  .strict();
+
 export const jobsKeysetCursorSchema = z.discriminatedUnion("sort", [
   jobsFeaturedRecentCursorSchema,
+  jobsNewestCursorSchema,
+  jobsOldestCursorSchema,
   jobsSalaryDescCursorSchema,
+  jobsSalaryAscCursorSchema,
+  jobsSalaryDisclosedRecentCursorSchema,
   jobsMatchDescCursorSchema,
+  jobsInfoRichestCursorSchema,
+  jobsSkillsMostCursorSchema,
+  jobsTitleAscCursorSchema,
+  jobsCompanyAscCursorSchema,
+  jobsCityAscCursorSchema,
 ]);
 
 export const scrapeRunsCursorSchema = z
