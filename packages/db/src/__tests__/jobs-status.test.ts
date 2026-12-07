@@ -114,6 +114,7 @@ vi.mock("../client", () => {
 import {
   buildRolesFilterCondition,
   buildSkillSearchCandidates,
+  DEFAULT_CATALOG_PAGE_SIZE,
   escapeLikePattern,
   getCatalogFacets,
   getJobDetailById,
@@ -226,6 +227,11 @@ describe("jobs & status repositories", () => {
     expect(Object.keys(res.items[0] ?? {})).not.toContain("lastSeenAtExact");
     expect(res.items[0]?.matchSummary).toBeNull();
     expect(res.nextCursor).toBeTruthy();
+
+    mockState.limitRequested = 0;
+    await listActiveJobs({ sort: "featured_recent" });
+    expect(DEFAULT_CATALOG_PAGE_SIZE).toBe(12);
+    expect(mockState.limitRequested).toBe(13);
   });
 
   it("round-trips microsecond precision losslessly in featured_recent and salary_desc cursors", async () => {

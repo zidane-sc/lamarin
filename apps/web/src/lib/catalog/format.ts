@@ -216,6 +216,8 @@ export interface CatalogFilterQuery {
   limit?: number;
 }
 
+export const DEFAULT_CATALOG_PAGE_SIZE = 12 as const;
+
 export const DEFAULT_CATALOG_FILTER_QUERY: CatalogFilterQuery = {
   q: "",
   roles: [],
@@ -230,7 +232,7 @@ export const DEFAULT_CATALOG_FILTER_QUERY: CatalogFilterQuery = {
   postedWithinDays: null,
   sort: "featured_recent",
   cursor: null,
-  limit: 20,
+  limit: DEFAULT_CATALOG_PAGE_SIZE,
 };
 
 export function countActiveCatalogFilters(query: CatalogFilterQuery): number {
@@ -332,7 +334,11 @@ export function buildCatalogQueryString(
     params.set("cursor", query.cursor);
   }
 
-  if (options.includeLimit && typeof query.limit === "number" && query.limit !== 20) {
+  if (
+    options.includeLimit &&
+    typeof query.limit === "number" &&
+    query.limit !== DEFAULT_CATALOG_PAGE_SIZE
+  ) {
     params.set("limit", String(query.limit));
   }
 

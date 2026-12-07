@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   CATEGORY_CLUSTERS,
   CLUSTER_META,
+  DEFAULT_CATALOG_PAGE_SIZE,
   EMPLOYMENT_TYPE_LABELS,
   EMPLOYMENT_TYPES,
   EXPERIENCE_LEVEL_LABELS,
@@ -286,7 +287,7 @@ export function parseCatalogSearchParams(
 
   const rawCursor = params.get("cursor")?.trim() || null;
 
-  let limit = 20;
+  let limit: number = DEFAULT_CATALOG_PAGE_SIZE;
   const rawLimit = params.get("limit")?.trim();
   if (rawLimit) {
     const parsedLimit = Number(rawLimit);

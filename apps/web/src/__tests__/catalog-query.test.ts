@@ -102,7 +102,13 @@ describe("catalog query parser & formatters", () => {
 
     expect(parsed.cluster).toBe("all");
     expect(parsed.employmentTypes).toEqual(["internship"]);
-    expect(parsed.limit).toBe(20);
+    expect(parsed.limit).toBe(12);
+    expect(formatModule.buildCatalogQueryString(parsed, { includeLimit: true })).not.toContain(
+      "limit=",
+    );
+    expect(
+      formatModule.buildCatalogQueryString({ ...parsed, limit: 18 }, { includeLimit: true }),
+    ).toBe("type=internship&limit=18");
   });
 
   it("formats Indonesian Rupiah and foreign salary ranges cleanly", () => {

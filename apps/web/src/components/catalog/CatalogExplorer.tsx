@@ -284,7 +284,7 @@ export function CatalogExplorer({
     if (typeof window === "undefined") {
       return;
     }
-    const qs = buildCatalogQueryString(nextQuery, { includeCursor: false });
+    const qs = buildCatalogQueryString(nextQuery, { includeCursor: false, includeLimit: true });
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(null, "", nextUrl);
   }
@@ -309,7 +309,10 @@ export function CatalogExplorer({
     setErrorMessage(null);
 
     try {
-      const qs = buildCatalogQueryString(cleanQuery, { includeCursor: false });
+      const qs = buildCatalogQueryString(cleanQuery, {
+        includeCursor: false,
+        includeLimit: true,
+      });
       const response = await fetch(`/api/jobs${qs ? `?${qs}` : ""}`, {
         method: "GET",
         signal: controller.signal,
@@ -366,10 +369,13 @@ export function CatalogExplorer({
     setErrorMessage(null);
 
     try {
-      const qs = buildCatalogQueryString({
-        ...query,
-        cursor: nextCursor,
-      });
+      const qs = buildCatalogQueryString(
+        {
+          ...query,
+          cursor: nextCursor,
+        },
+        { includeLimit: true },
+      );
 
       const response = await fetch(`/api/jobs${qs ? `?${qs}` : ""}`, {
         method: "GET",
