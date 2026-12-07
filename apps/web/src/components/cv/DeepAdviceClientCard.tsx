@@ -1,10 +1,12 @@
 "use client";
 
 import type { DeepMatchAdvice } from "@lamarin/db";
+import { CREDIT_COSTS } from "@lamarin/db/credits";
 import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  Coins,
   Database,
   HelpCircle,
   Lightbulb,
@@ -13,16 +15,19 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { CreditConfirmDialog } from "@/components/credits/CreditConfirmDialog";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { SkeletonBox } from "@/components/ui/Skeleton";
+import { CREDITS_UPDATED_EVENT, dispatchCreditsUpdated } from "@/lib/credits/client";
 
 export interface DeepAdviceClientCardProps {
   jobId: string;
   initialAdvice: DeepMatchAdvice | null;
   hasCv: boolean;
   isShareUnlocked?: boolean;
+  initialCreditBalance?: number | null;
   loginHref?: string;
 }
 
@@ -30,10 +35,14 @@ interface DeepReviewApiResponse {
   data?: {
     cached?: boolean;
     advice?: DeepMatchAdvice;
+    creditBalance?: number;
   };
   error?: {
     code?: string;
     message?: string;
+    details?: {
+      balance?: number;
+    };
   };
 }
 
@@ -41,6 +50,7 @@ export function DeepAdviceClientCard({
   jobId,
   initialAdvice,
   hasCv,
+  initialCreditBalance = null,
   loginHref,
 }: DeepAdviceClientCardProps) {
   const router = useRouter();
@@ -48,14 +58,35 @@ export function DeepAdviceClientCard({
   const [isCached, setIsCached] = useState<boolean>(Boolean(initialAdvice));
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isInsufficientCredits, setIsInsufficientCredits] = useState(false);
+  const [creditBalance, setCreditBalance] = useState<number | null>(initialCreditBalance);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
-  const handleGenerate = async () => {
+  useEffect(() => {
+    setCreditBalance(initialCreditBalance);
+  }, [initialCreditBalance]);
+
+  useEffect(() => {
+    function handleCreditsUpdated(event: Event) {
+      const custom = event as CustomEvent<{ balance?: number }>;
+      if (typeof custom.detail?.balance === "number" && Number.isFinite(custom.detail.balance)) {
+        setCreditBalance(custom.detail.balance);
+      }
+    }
+
+    window.addEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+    return () => window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+  }, []);
+
+  const executeGenerate = async () => {
     if (!hasCv || isGenerating) {
       return;
     }
 
+    setConfirmOpen(false);
     setIsGenerating(true);
     setErrorMessage(null);
+    setIsInsufficientCredits(false);
 
     try {
       const response = await fetch(`/api/matches/${encodeURIComponent(jobId)}/deep-review`, {
@@ -65,7 +96,23 @@ export function DeepAdviceClientCard({
 
       const json = (await response.json().catch(() => null)) as DeepReviewApiResponse | null;
 
+      if (typeof json?.data?.creditBalance === "number") {
+        setCreditBalance(json.data.creditBalance);
+        dispatchCreditsUpdated(json.data.creditBalance);
+      } else if (typeof json?.error?.details?.balance === "number") {
+        setCreditBalance(json.error.details.balance);
+        dispatchCreditsUpdated(json.error.details.balance);
+      }
+
       if (!response.ok || !json?.data?.advice) {
+        if (response.status === 402 || json?.error?.code === "INSUFFICIENT_CREDITS") {
+          setIsInsufficientCredits(true);
+          setErrorMessage(
+            json?.error?.message ??
+              `Kredit kamu belum mencukupi untuk Saran Taktis AI (${CREDIT_COSTS.DEEP_MATCH} kredit).`,
+          );
+          return;
+        }
         if (response.status === 403) {
           setErrorMessage(
             json?.error?.message ??
@@ -75,14 +122,15 @@ export function DeepAdviceClientCard({
         }
         if (response.status === 429) {
           setErrorMessage(
-            json?.error?.message ?? "Batas saran taktis AI harian tercapai. Coba lagi besok.",
+            json?.error?.message ??
+              "Terlalu banyak permintaan saran taktis dalam waktu singkat. Coba sebentar lagi.",
           );
           return;
         }
         if (response.status === 503) {
           setErrorMessage(
             json?.error?.message ??
-              "Layanan AI sedang sibuk sementara. Silakan tekan tombol lagi sebentar.",
+              "Layanan AI sedang sibuk sementara. Kredit otomatis dikembalikan — silakan coba lagi sebentar.",
           );
           return;
         }
@@ -162,9 +210,16 @@ export function DeepAdviceClientCard({
         {advice ? (
           <Chip variant={isCached ? "teal" : "match"}>
             <Database className="h-3 w-3" aria-hidden="true" />
-            <span>Tersimpan · Cache AI</span>
+            <span>Tersimpan · Gratis Dibuka Ulang</span>
           </Chip>
-        ) : null}
+        ) : (
+          <Chip variant="teal">
+            <Coins className="h-3 w-3" aria-hidden="true" />
+            <span>
+              <span className="tnum-strict">{CREDIT_COSTS.DEEP_MATCH}</span> Kredit
+            </span>
+          </Chip>
+        )}
       </div>
 
       {isGenerating ? (
@@ -199,27 +254,54 @@ export function DeepAdviceClientCard({
           <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 text-sm leading-relaxed text-[#334155]">
             AI akan membaca pengalaman, skill, dan target kerjamu lalu merangkum kekuatan utama,
             celah yang perlu diantisipasi, poin CV yang wajib ditonjolkan, serta prediksi pertanyaan
-            wawancara khusus posisi ini.
+            wawancara khusus posisi ini. Setelah dibuat sekali, hasil tersimpan permanen dan gratis
+            dibuka kapan saja.
           </div>
 
           {errorMessage ? (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3.5 text-xs font-medium text-[#BE123C]"
+              className="space-y-2.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3.5 text-xs font-medium text-[#BE123C]"
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{errorMessage}</span>
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{errorMessage}</span>
+              </div>
+              {isInsufficientCredits ? (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Link
+                    href="/credits#misi"
+                    className={buttonVariants({
+                      variant: "secondary",
+                      size: "sm",
+                      className: "min-h-[38px]",
+                    })}
+                  >
+                    Klaim Misi Gratis
+                  </Link>
+                  <Link
+                    href="/credits#topup"
+                    className={buttonVariants({
+                      variant: "primary",
+                      size: "sm",
+                      className: "min-h-[38px]",
+                    })}
+                  >
+                    Top Up Kredit
+                  </Link>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           <Button
             variant="primary"
             size="lg"
-            onClick={handleGenerate}
+            onClick={() => setConfirmOpen(true)}
             className="min-h-[44px] w-full sm:w-auto"
           >
             <Sparkles className="h-4 w-4" aria-hidden="true" />
-            <span>Buat Saran Taktis AI</span>
+            <span>Buat Saran Taktis AI (-{CREDIT_COSTS.DEEP_MATCH} Kredit)</span>
           </Button>
         </div>
       ) : null}
@@ -292,6 +374,18 @@ export function DeepAdviceClientCard({
           </div>
         </div>
       ) : null}
+
+      <CreditConfirmDialog
+        open={confirmOpen}
+        title="Buat Saran Taktis AI"
+        description="Analisis strategi melamar, celah keahlian, dan prediksi pertanyaan wawancara khusus posisi ini akan dibuat untukmu dan tersimpan permanen."
+        costCredits={CREDIT_COSTS.DEEP_MATCH}
+        currentBalance={creditBalance}
+        confirmLabel={`Buat Saran (-${CREDIT_COSTS.DEEP_MATCH} Kredit)`}
+        isSubmitting={isGenerating}
+        onConfirm={() => void executeGenerate()}
+        onClose={() => setConfirmOpen(false)}
+      />
     </section>
   );
 }

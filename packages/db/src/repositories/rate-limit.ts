@@ -122,6 +122,51 @@ export async function releaseInFlightLock(bucketKey: string, lockToken: string):
     );
 }
 
+export async function hasActiveRateLimitBucket(bucketKey: string): Promise<boolean> {
+  if (!bucketKey || bucketKey.trim().length === 0) {
+    return false;
+  }
+
+  const rows = await db
+    .select({ bucketKey: rateLimitBuckets.bucketKey })
+    .from(rateLimitBuckets)
+    .where(
+      and(
+        eq(rateLimitBuckets.bucketKey, bucketKey.trim()),
+        sql`${rateLimitBuckets.expiresAt} > now()`,
+      ),
+    )
+    .limit(1);
+
+  return Boolean(rows[0]);
+}
+
+export async function setSessionBucket(bucketKey: string, ttlSeconds: number): Promise<void> {
+  if (
+    !bucketKey ||
+    bucketKey.trim().length === 0 ||
+    !Number.isInteger(ttlSeconds) ||
+    ttlSeconds < 1
+  ) {
+    throw new Error("Invalid session bucket parameters");
+  }
+
+  await db
+    .insert(rateLimitBuckets)
+    .values({
+      bucketKey: bucketKey.trim(),
+      hits: 1,
+      expiresAt: sql`now() + make_interval(secs => ${ttlSeconds})`,
+    })
+    .onConflictDoUpdate({
+      target: rateLimitBuckets.bucketKey,
+      set: {
+        hits: 1,
+        expiresAt: sql`now() + make_interval(secs => ${ttlSeconds})`,
+      },
+    });
+}
+
 export async function deleteRateLimitBucket(bucketKey: string): Promise<void> {
   if (!bucketKey || bucketKey.trim().length === 0) {
     return;

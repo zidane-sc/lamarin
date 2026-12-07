@@ -31,7 +31,7 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 3. **Pencarian Kata Kunci Kaku:** Portal konvensional memaksa pengguna bermain tebak-tebakan filter dan kata kunci manual, padahal pencari kerja sering berpikir dalam bahasa alami (*"cari kerjaan magang backend yang butuh skill golang remote"*).
 
 ### 1.2 Target Pengguna (`BAB I — 1.2`)
-- **Pengguna Primer (B2C — 100% Gratis):**
+- **Pengguna Primer (B2C — Katalog & Tracker 100% Gratis, Fitur AI Berbasis Kredit):**
   - Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* (usia ~19–25 tahun) di Indonesia.
   - **Fokus 6 Klaster Bidang Digital & Bisnis Mahasiswa:**
     1. `software-it` — Software Engineering, Web/Mobile, QA, IT Support, DevOps
@@ -82,8 +82,9 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 
 1. **Value Creation:** Mengubah pencarian kerja/magang yang terfragmentasi dan spekulatif menjadi keputusan berbasis data melalui agregasi multi-sumber, pencarian bahasa alami (*vector search*), skor kecocokan CV yang transparan, dan pembuatan *cover letter* personal.
 2. **Value Delivery:** Aplikasi web responsif (desktop & mobile) ber-URL HTTPS publik yang dapat diakses langsung melalui browser atau scan QR Code pada Flyer, Video, dan Virtual Exhibition.
-3. **Value Capture (100% Gratis B2C — Pure B2B & Campus-Sponsored):**
-   - **B2C (Pencari Kerja/Mahasiswa):** **Rp0 / Gratis penuh** — menghilangkan hambatan adopsi & masalah *natural churn* langganan bulanan pencari kerja.
+3. **Value Capture (Freemium Berbasis Kredit AI + B2B Featured & Campus Partnership):**
+   - **B2C Katalog & Tracker (100% Gratis Selamanya):** Penjelajahan seluruh katalog lowongan, detail + tautan ke portal asal, Application Tracker, & Draf Surat Lamaran Smart Template (`0` LLM) bebas biaya langganan bulanan.
+   - **B2C Fitur AI Berbasis Kredit:** Pengguna terverifikasi mendapat **`+20` kredit awal**, misi gratis (Lengkapi Profil `+10`, Bagikan Kartu Skor `+5`, Check-In Harian `+2/hari` + bonus streak 7 hari `+6`, Upload Screenshot Komentar/Like YouTube `+15` melalui antrean verifikasi admin `/admin/credits`), Referral (`+15` pengundang / `+5` diundang setelah 1st AI CV Review), serta opsional **Top-Up Midtrans Snap** (`Paket Mini Rp10.000/18 cr`, `Starter Rp15.000/30 cr`, `Pejuang Rp29.000/70 cr`, `All-Out Rp59.000/160 cr`). Tarif pemakaian: AI CV Review `25` kredit (re-aktivasi SHA-256 lama `0` kredit), Pencarian Pintar AI `5` kredit (`2` jam pagination & edit chip gratis), Saran Taktis AI `3` kredit (buka ulang cache permanen `0` kredit), dengan **auto-refund** jika AI/DB gagal.
    - **B2B — Featured Job / Internship Slot:** UMKM/perusahaan membayar penempatan prioritas (*badge* `Featured Partner`, dikontrol lewat flag `is_featured` di Admin Dashboard) agar lowongan muncul di slot unggulan relevan.
    - **B2B — Campus Career Center Partnership:** Paket kemitraan kampus/program studi berupa laporan agregat anonim *Student Skill-Gap & Talent Readiness* (memetakan kesenjangan skill mahasiswa terhadap kebutuhan industri lokal).
 4. **Data, Learning, & Metrik Keberhasilan (`0689-P02` & `BAB IV`):**
@@ -101,13 +102,14 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 | Browse katalog lowongan & detail + link lamar ke sumber asli | ✅ | ✅ | ✅ |
 | Pencarian & filter terstruktur (query DB langsung) | ✅ | ✅ | ✅ |
 | Halaman `/status`, *Cara Kerja AI*, *Partner B2B*, *Profil Tim*, & *Feedback Pameran* | ✅ | ✅ | ✅ |
-| **AI Natural Language & Vector Search** (*"cari kerjaan butuh golang"*) | 🔒 (CTA Login) | ✅ (0 Flash LLM · Embedding rate-limited) | ✅ |
-| **Upload File PDF CV** → AI CV Review & Extraction | 🔒 | ✅ (10 req/hari; PDF SHA-256 cache 0 LLM) | ✅ |
-| **Two-Stage Vector Job Matching** (45/35/20) + *Matched/Missing Skills* | 🔒 | ✅ | ✅ |
-| **On-Demand Deep LLM Match Advice** per lowongan | 🔒 | ✅ (Cached permanen di DB + Rate-limited) | ✅ |
-| **Draf Surat Lamaran (Smart Template · 0 LLM)** `ID`/`EN` + 3 Tone | 🔒 | ✅ (Instan, Unlimited) | ✅ |
-| **Application Tracker** + Preview/Download PDF CV + **Hapus Semua Data (1-klik)** | 🔒 | ✅ (Owned via RLS) | ✅ |
-| **`/admin/scraper`** (Log sync, Trigger GitHub Actions, Toggle Aktif/Featured, Rekap Feedback) | ❌ | ❌ | ✅ |
+| **AI Natural Language & Vector Search** (*"cari kerjaan butuh golang"*) | 🔒 (CTA Login) | ✅ (`5` kredit/kueri baru; `2` jam pagination & chip-edit gratis; auto-refund jika gagal) | ✅ |
+| **Upload File PDF CV** → AI CV Review & Extraction | 🔒 | ✅ (`25` kredit; re-aktivasi SHA-256 lama `0` kredit; auto-refund jika gagal) | ✅ |
+| **Two-Stage Vector Job Matching** (45/35/20) + *Matched/Missing Skills* | 🔒 | ✅ (`0` kredit) | ✅ |
+| **On-Demand Deep LLM Match Advice** per lowongan | 🔒 | ✅ (`3` kredit; buka ulang cache permanen `0` kredit; auto-refund jika gagal) | ✅ |
+| **Draf Surat Lamaran (Smart Template · 0 LLM)** `ID`/`EN` + 3 Tone | 🔒 | ✅ (Instan, Unlimited, `0` kredit) | ✅ |
+| **Application Tracker** + Preview/Download PDF CV + **Hapus Semua Data (1-klik)** | 🔒 | ✅ (Owned via RLS, `0` kredit) | ✅ |
+| **`/credits` (Dompet Kredit, Check-In, Misi YouTube, Referral, & Top-Up Midtrans)** | 🔒 | ✅ (`+20` awal, misi gratis, referral `LMR-*`, Snap top-up) | ✅ |
+| **`/admin/scraper` & `/admin/credits`** (Log sync, Trigger GitHub Actions, Kurasi Partner, Verifikasi Misi YouTube, & Monitoring Order) | ❌ | ❌ | ✅ |
 
 > **Catatan Demo Pameran & Anti-Bypass:** Tidak ada tombol *1-klik Akun Demo publik* (menutup celah spam & penyalahgunaan kuota LLM). Guest tetap dapat mengeksplorasi seluruh katalog & filter DB tanpa login; pendaftaran **Email + Kata Sandi wajib melalui verifikasi tautan inbox** (`/verify-email`) sebelum sesi atau fitur AI terbuka (tidak dapat di-bypass lewat API/direct URL). Untuk masuk cepat saat demo langsung, presenter/pengunjung dapat login dengan akun terverifikasi (Email atau **Google OAuth** jika aktif) lalu mengunggah file PDF CV di Studio CV.
 
@@ -129,7 +131,7 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
   - Ekstraksi file `.docx` native & *tailored resume bullet exporter* ke PDF.
 - **Non-Goals (Dipotong Tegas di v1):**
   - Dashboard HR/Recruiter multi-tenant dengan RBAC perusahaan.
-  - Payment gateway / billing subscription sungguhan.
+  - Langganan berulang otomatis (*auto-debit / recurring subscription*) — monetisasi B2C memakai sistem kredit *pay-as-you-go* via Midtrans Snap + misi gratis.
   - *Live on-demand scraping* saat request HTTP user (berisiko timeout & diblokir).
   - Multi-bahasa UI switch (UI dikunci Bahasa Indonesia; AI Engine tetap bilingual ID/EN).
   - Microservices terpisah atau Vector DB eksternal (cukup `pgvector` dalam PostgreSQL Supabase).
@@ -138,7 +140,7 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 
 ## 5. Lean Technical Architecture
 
-### 5.1 Diagram Arsitektur End-to-End (Rp0 Free-Tier)
+### 5.1 Diagram Arsitektur End-to-End (Hybrid Free-Tier + Midtrans Snap)
 
 ```text
                         ┌──────────────────────────────────────────────┐
@@ -148,22 +150,22 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
                                                ▼
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │                      VERCEL (Hobby / Free Tier) — Monorepo TS                     │
-│  Next.js App Router (UI Bahasa Indonesia + Server Actions + Route Handlers)       │
+│  Next.js App Router (UI Bahasa Indonesia + Route Handlers)                        │
 │  • Guest Routes: /, /jobs, /jobs/[id], /status, /cara-kerja, /partner, /tim       │
-│  • Auth Routes: /login, /verify-email, /forgot-password, /auth/confirm, /callback │
-│  • User Routes (Verified Auth): /ai-search, /cv, /cv/share, /tracker              │
-│  • Admin Routes (Role=admin): /admin/scraper (+ trigger GitHub workflow_dispatch) │
+│  • Auth Routes: /login, /register, /verify-email, /auth/confirm, /auth/callback   │
+│  • User Routes (Verified Auth): /ai-search, /cv, /cv/share, /tracker, /credits    │
+│  • Admin Routes (Role=admin): /admin/scraper, /admin/credits, /admin/ai-usage     │
 └───────────────┬─────────────────────────────┬──────────────────────────┬──────────┘
-                │ Drizzle / Supabase SDK      │ Provider Abstraction     │ GitHub REST API
+                │ Drizzle / Supabase SDK      │ Gemini / Midtrans API    │ GitHub REST API
                 ▼                             ▼                          ▼
 ┌─────────────────────────────────┐  ┌────────────────────────┐  ┌─────────────────────────┐
-│     SUPABASE (Free Tier)        │  │   GOOGLE GEMINI API    │  │  GITHUB ACTIONS (Free)  │
+│     SUPABASE (Free Tier)        │  │  GEMINI + MIDTRANS     │  │  GITHUB ACTIONS (Free)  │
 │  • PostgreSQL 15+ & pgvector    │  │  • gemini-2.5-flash    │  │  • Cron 1x/hari 02:00   │
-│    (HNSW 768-dim cosine index)  │  │    (JSON & Multimodal) │  │    WIB (keep-alive DB)  │
-│  • Auth (Google / Verified Mail)│  │  • gemini-embedding-001│  │  • Manual dispatch      │
-│  • Private Storage (cv-files)   │  │    (MRL 768-dim)       │  │  • Worker TS: Multi-    │
-│    via Direct Signed Upload     │  └───────────▲────────────┘  │    Vendor Adapters →    │
-│  • Strict RLS + is_verified_user│              │               │    Dedup → Rule Extract │
+│    (HNSW 768-dim cosine index)  │  │    & embedding-001     │  │    WIB (keep-alive DB)  │
+│  • Auth (Google / Verified Mail)│  │  • Midtrans Snap API   │  │  • Manual dispatch      │
+│  • Private Storage (cv-files &  │  │    (Production + SHA512│  │  • Worker TS: Multi-    │
+│    mission-proofs)              │  │     Webhook Verify)    │  │    Vendor Adapters →    │
+│  • Strict RLS + Credit Ledger   │  └───────────▲────────────┘  │    Dedup → Rule Extract │
 └───────────────▲─────────────────┘              └───────────────┤    → Embed → Upsert DB  │
                 └────────────────────────────────────────────────┴─────────────────────────┘
 ```
@@ -178,11 +180,11 @@ lamarin/
 │   ├── PRD.md                       # Dokumen ini
 │   └── DEV_LOG.md                   # Log Vibe Coding, Role Prompting, & Testing (BAB II 2.3)
 ├── packages/
-│   ├── db/                          # Drizzle schema, migrations, pgvector helpers
+│   ├── db/                          # Drizzle schema, migrations (0000–0005), credit ledger, pgvector helpers
 │   ├── ai/                          # Provider abstraction (Gemini 2.5 Flash untuk 2 fitur inti + Embedding 768-dim), Zod schemas, prompts, smart template & scoring engine
 │   └── scraper/                     # Adapter interface, multi-vendor adapters, polite rate-limiter, hash dedup, rule-based normalizer, CLI runner
 ├── apps/
-│   └── web/                         # Next.js (App Router) + Tailwind CSS + Supabase SSR Auth + API Routes
+│   └── web/                         # Next.js (App Router) + Tailwind CSS + Supabase SSR Auth + API Routes + Midtrans Snap Checkout & Webhook
 └── package.json                     # pnpm workspaces
 ```
 
@@ -214,12 +216,12 @@ lamarin/
 #### Matriks Penggunaan LLM (`Opsi A — Maksimal 2 Fitur Flash LLM + Embedding Only`)
 Agar kuota `gemini-2.5-flash` Free Tier tidak habis oleh fitur berulang atau background job, arsitektur dikunci menjadi **3 lapisan tegas**:
 
-| Lapisan | Fitur / Operasi | Model / Mesin | Kuota & Strategi Hemat Kuota |
+| Lapisan | Fitur / Operasi | Model / Mesin | Tarif Kredit & Strategi Hemat |
 |---|---|---|---|
-| **Flash LLM (2 Fitur Inti Saja)** | **1. AI CV Review & Ekstraksi Profil** (`/cv`) | `gemini-2.5-flash` (1 JSON call; multimodal PDF *hanya* fallback scan `<120` char) | `10 req/hari`; **SHA-256 PDF cache hit = 0 LLM**. |
-| **Flash LLM (2 Fitur Inti Saja)** | **2. Saran Taktis AI per Lowongan** (`/jobs/[id]`) | `gemini-2.5-flash` (1 JSON call *on-demand*) | **`5 req/hari`** + **cache permanen** di `job_match_reviews` (`Tersimpan · Cache AI`, buka ulang = `0 LLM`). |
-| **Embedding Only (`0 Flash LLM`)** | **Scraper Ingestion Harian** & **Pencarian Pintar AI** (`/ai-search`) | Adapter/Parser Deterministik + `gemini-embedding-001` (`768-dim`) | Worker scraper: `content_hash` dedup + max 25 job baru/vendor/run; NL Search: parser filter deterministik (`Filter terdeteksi:`) + `30 req/jam` embedding. |
-| **0 AI Request (100% Lokal / SQL / Template)** | **Draf Surat Lamaran (`Template Pintar · Instan`)**, **Katalog & Filter**, **Skor `45/35/20`**, **`Ringkasan Peran`**, **Share Card `/cv/share`**, & **Tracker `/tracker`** | SQL / `pgvector` HNSW / Rumus Deterministik / Smart Template (`ID`/`EN`, 3 tone + `Variasi Kalimat`) | **Unlimited & instan**, bebas kuota API dan bebas error limit. |
+| **Flash LLM (2 Fitur Inti Saja)** | **1. AI CV Review & Ekstraksi Profil** (`/cv`) | `gemini-2.5-flash` (1 JSON call; multimodal PDF *hanya* fallback scan `<120` char) | **`25` kredit** (auto-refund jika gagal); **SHA-256 PDF cache/re-aktivasi = `0` kredit & `0` LLM**; edit profil `PATCH /api/cv/[id]` re-embed = **`0` kredit**. |
+| **Flash LLM (2 Fitur Inti Saja)** | **2. Saran Taktis AI per Lowongan** (`/jobs/[id]`) | `gemini-2.5-flash` (1 JSON call *on-demand*) | **`3` kredit** (auto-refund jika gagal) + **cache permanen** di `job_match_reviews` (`Tersimpan · Cache AI`, buka ulang = `0` kredit). |
+| **Embedding Only (`0 Flash LLM`)** | **Scraper Ingestion Harian** & **Pencarian Pintar AI** (`/ai-search`) | Adapter/Parser Deterministik + `gemini-embedding-001` (`768-dim`) | Worker scraper: `content_hash` dedup + max 25 job baru/vendor/run; NL Search: **`5` kredit** per kueri baru (`Muat Lebih Banyak` & ubah chip filter dalam sesi `2` jam = `0` kredit). |
+| **0 AI Request (100% Gratis & Lokal / SQL / Template)** | **Draf Surat Lamaran (`Template Pintar · Instan`)**, **Katalog & Filter**, **Skor `45/35/20`**, **`Ringkasan Peran`**, **Share Card `/cv/share`**, & **Tracker `/tracker`** | SQL / `pgvector` HNSW / Rumus Deterministik / Smart Template (`ID`/`EN`, 3 tone + `Variasi Kalimat`) | **Unlimited & `0` kredit**, bebas kuota API. |
 
 #### A. AI CV Review, Target Posisi Opsional, & Ekstraksi Profil (`PDF → Teks → Profil → Review`)
 1. User login → unggah **File PDF CV (≤ 3 MB)**, plus input opsional **`Target Pekerjaan yang Dilamar`** (quick chips mis. `Backend`, `UI/UX`, `Data Analyst`, atau **`Otomatis`**).
@@ -255,7 +257,7 @@ Agar kuota `gemini-2.5-flash` Free Tier tidak habis oleh fitur berulang atau bac
   - **$S_{\text{vector}}$ (Bobot 45%):** `clamp(((cosine_similarity - 0.35) / 0.55) * 100, 0, 100)` — mengkalibrasi rentang cosine embedding nyata (`0.35–0.90`) ke skala intuitif `0–100`.
   - **$S_{\text{skill}}$ (Bobot 35%):** Rasio kecocokan skill CV terhadap `required_skills` (bobot 80%) + `preferred_skills` (bobot 20%) setelah normalisasi kamus sinonim ringan (`go`↔`golang`, `ts`↔`typescript`, `pg`↔`postgresql`, `figma`/`ui design`, dll.). Menghasilkan daftar eksplisit **`matched_skills[]`** dan **`missing_skills[]`**.
   - **$S_{\text{fit}}$ (Bobot 20%):** Kecocokan level pengalaman (`intern`/`fresh_grad`/`junior`, termasuk jembatan preferensi `internship` pada tipe pekerjaan agar lowongan magang tidak terkena penalti level), kecocokan klaster bidang, kesesuaian lokasi/mode kerja, serta penyesuaian deterministik dari `preferred_roles`, `preferred_employment_types`, dan `preferred_experience_levels`.
-- **On-Demand Deep LLM Match Advice (`Saran Taktis AI`):** Saat user mengklik *"Analisis Mendalam Kecocokan"* pada suatu lowongan, backend mengecek cache `job_match_reviews(cv_profile_id, job_id)`. Jika belum ada (dan kuota `5 req/hari` belum habis), panggil `gemini-2.5-flash` untuk menghasilkan saran taktis spesifik (*mengapa cocok, celah terpenting, 2 poin CV yang perlu ditonjolkan, dan 3 pertanyaan wawancara kemungkinan besar muncul*) lalu simpan permanen ke DB (`Tersimpan · Cache AI`).
+- **On-Demand Deep LLM Match Advice (`Saran Taktis AI`):** Saat user mengklik *"Analisis Mendalam Kecocokan"* pada suatu lowongan, backend mengecek cache `job_match_reviews(cv_profile_id, job_id)`. Jika belum ada (dan saldo `3` kredit mencukupi), panggil `gemini-2.5-flash` untuk menghasilkan saran taktis spesifik (*mengapa cocok, celah terpenting, 2 poin CV yang perlu ditonjolkan, dan 3 pertanyaan wawancara kemungkinan besar muncul*) lalu simpan permanen ke DB (`Tersimpan · Gratis Dibuka Ulang`), dengan auto-refund bila gagal.
 
 #### C. Hybrid AI Natural Language Search (`POST /api/search/ai` — `0 Flash LLM`, Embedding Only)
 1. User login mengetik prompt bebas, mis: *"cari kerjaan magang backend yang memerlukan skill golang remote di jakarta"*.
@@ -417,17 +419,22 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 | `POST /api/auth/resend-verification` | Public (Rate-limited) | Body `{ email }`. Memicu `supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo } })` dengan cooldown 60 detik per email/IP. |
 
 ### 7.2 Authenticated & Verified User Endpoints (`401` jika belum login, `403 EMAIL_NOT_VERIFIED` jika `email_confirmed_at` kosong)
-| Method & Path | Kuota Default | Deskripsi & Contract Ringkas |
+| Method & Path | Tarif Kredit / Batas | Deskripsi & Contract Ringkas |
 |---|---|---|
-| `POST /api/search/ai` | 30 req/jam *(0 Flash · Embedding only)* | Body `{ query: string }`. Menjalankan parser filter deterministik (`Filter terdeteksi:`) + `gemini-embedding-001` (`768-dim`) Hybrid `pgvector` Search → returns `{ parsed_filters, relaxed, items[] }`. |
-| `POST /api/cv/analyze` | 10 req/hari *(SHA-256 PDF cache hit tidak memotong kuota)* | `multipart/form-data` berisi `file` (PDF ≤ 3 MB) + `targetRole?` opsional → validasi `%PDF-`, konversi `PDF → Teks`, ekstrak profil terstruktur (semua field opsional), hasilkan skor total + skor 4 bagian + review general & per bagian + embedding `768-dim`, simpan ke `cv_profiles` (set aktif), returns `{ cv, cached, usedOcrFallback }`. |
+| `POST /api/search/ai` | **5 kredit** (`2` jam pagination & edit chip gratis; burst `60 req/menit`) | Body `{ query, offset?, overrides? }`. Parser filter deterministik (`Filter terdeteksi:`) + `gemini-embedding-001` (`768-dim`) Hybrid `pgvector` Search → auto-refund jika DB/mode terdegradasi gagal. |
+| `POST /api/cv/check-duplicate` & `POST /api/cv/activate` | **0 kredit** | Cek SHA-256 PDF duplikat sebelum analisis (`fileSha256`, `targetRole?`) dan aktifkan kembali `cv_profiles` lama tanpa biaya kredit. |
+| `POST /api/cv/analyze` | **25 kredit** *(SHA-256 cache / `activate` = 0 kredit; `forceReanalyze=1` paksa analisis baru)* | `multipart/form-data` berisi `file` (PDF ≤ 3 MB) + `targetRole?` → ekstraksi PDF & review AI per bagian + embedding `768-dim` → auto-refund jika PDF/OCR/AI/DB gagal; memicu hadiah referral (`+15/+5`) bila memenuhi syarat. |
 | `GET /api/cv` | — | Ambil daftar CV milik `auth.uid()` beserta `raw_text`, `parsed_json`, `review_json`, dan signed preview URL sementara (expired 5 menit) untuk CV PDF. |
-| `PATCH /api/cv/[id]` | 10 req/hari *(re-review)* | Perbarui data profil terekstrak (koreksi field opsional) dan/atau ubah `target_role` lalu hitung ulang review/embedding bila diminta. |
+| `PATCH /api/cv/[id]` | **0 kredit** *(10 re-embed/hari)* | Perbarui data profil terekstrak (koreksi field opsional) dan/atau ubah `target_role` lalu hitung ulang embedding bila diminta. |
 | `DELETE /api/cv/[id]` & `DELETE /api/account/cv-data` | — | Hapus 1 CV (termasuk objek di Supabase Storage) atau **Hapus Semua Data CV, Match Review, & Cover Letter** milik user (1-klik privacy control). |
-| `GET /api/matches` | — | Query `?cv_id=&cluster=&type=&mode=&city=&limit=30` → jalankan Two-Stage `pgvector` + Rumus `45/35/20`, returns ranked jobs lengkap dengan breakdown skor & `matched_skills`/`missing_skills`. |
-| `POST /api/matches/[jobId]/deep-review` | 5 req/hari *(cached permanen)* | Cek cache `job_match_reviews` → jika belum ada, panggil Gemini untuk saran taktis spesifik & simpan permanen di cache (`Tersimpan · Cache AI`) → returns `deep_advice_json`. |
-| `POST /api/cover-letters/generate` | — *(0 LLM · Smart Template)* | Body `{ job_id, cv_profile_id?, tone, language, variation? }` → susun & simpan draf surat lamaran deterministik berbasis data CV × lowongan (`ID`/`EN`, 3 tone + variasi kalimat instan) → returns `cover_letter`. |
-| `GET / POST / PATCH / DELETE /api/applications` | — | CRUD Application Tracker (`job_id`, `status`, `notes`) terikat ketat ke `auth.uid()`. |
+| `GET /api/matches` | **0 kredit** | Query `?cv_id=&cluster=&type=&mode=&city=&limit=30` → jalankan Two-Stage `pgvector` + Rumus `45/35/20`, returns ranked jobs lengkap dengan breakdown skor & `matched_skills`/`missing_skills`. |
+| `POST /api/matches/[jobId]/deep-review` | **3 kredit** *(buka ulang cache = 0 kredit)* | Cek cache `job_match_reviews` → jika belum ada, potong 3 kredit & panggil Gemini untuk saran taktis spesifik & simpan permanen di cache (`Tersimpan · Cache AI`); auto-refund jika AI/DB gagal. |
+| `POST /api/cover-letters/generate` | **0 kredit** *(0 LLM · Smart Template)* | Body `{ job_id, cv_profile_id?, tone, language, variation? }` → susun & simpan draf surat lamaran deterministik berbasis data CV × lowongan (`ID`/`EN`, 3 tone + variasi kalimat instan) → returns `cover_letter`. |
+| `GET / POST / PATCH / DELETE /api/applications` | **0 kredit** | CRUD Application Tracker (`job_id`, `status`, `notes`) terikat ketat ke `auth.uid()`. |
+| `GET /api/credits` | — | Ringkasan saldo, riwayat mutasi ledger (`credit_transactions`), misi (+20/+10/+5/+15, streak check-in WIB, kuota referral), daftar paket top-up Midtrans, dan status pesanan terbaru. |
+| `POST /api/credits/checkin`, `/missions/claim`, `/missions/youtube`, `/referrals/apply` | — | Klaim check-in harian WIB (`+2` / `+8` di hari ke-7), klaim misi profil (`+10`) / bagikan kartu skor (`+5`), unggah screenshot YouTube PNG/JPG/WEBP ≤ 3 MB ke bucket privat `mission-proofs` (`+15` menunggu approval admin), serta kaitkan kode referral `LMR-*`. |
+| `POST /api/credits/orders` & `/orders/[orderId]/sync` | — | Buat order top-up Midtrans Snap (`mini`, `starter`, `pejuang`, `allout`) + verifikasi sinkronisasi status ke Core API Midtrans (`/v2/{orderId}/status`) secara idempoten. |
+| `POST /api/webhooks/midtrans` | Server Webhook (SHA-512) | Webhook publik stateless Midtrans (`settlement` / `capture` / `expire` / `cancel` / `deny`) dengan verifikasi tanda tangan SHA-512 + nominal paket sebelum mengkreditkan saldo secara atomik. |
 
 ### 7.3 Admin Endpoints (`403` jika `profiles.role !== 'admin'`)
 | Method & Path | Deskripsi |
@@ -436,6 +443,7 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 | `POST /api/admin/scraper/trigger` | Body `{ vendors?: string[] }` → memanggil GitHub Actions REST API `workflow_dispatch` untuk `scrape-jobs.yml` & membuat row awal `status='queued'` di `scrape_runs`. |
 | `PATCH /api/admin/jobs/[id]` | Toggle `status` (`active`/`archived`) atau `is_featured` (`true`/`false` — demo B2B Featured Slot). |
 | `GET /api/admin/feedback` | Rekap rata-rata rating BAB IV 4.2 + daftar komentar + `?format=csv` untuk ekspor laporan. |
+| `GET /api/admin/credits/missions`, `GET .../proof`, & `POST .../review` | Antrean verifikasi manual bukti screenshot YouTube (`approve` memberi `+15` kredit / `reject` + catatan), stream gambar aman (`nosniff`, `no-store`), dan ringkasan pesanan Midtrans terbaru. |
 
 ---
 
@@ -456,29 +464,33 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
    - Untuk user login ber-CV: Kartu Breakdown Skor (`45% Semantik | 35% Skill | 20% Fit`), pill hijau (*Matched Skills*) & oranye (*Missing Skills*), bagian **"Saran Taktis AI untuk Melamar"** (*on-demand*, cache permanen **`Tersimpan · Cache AI`**), dan drawer **"Draf Surat Lamaran (Cover Letter)"** bertag **`Template Pintar · Instan`** (0 LLM: `ID`/`EN`, 3 tone + tombol `Variasi Kalimat`).
 4. **Application Tracker (`/tracker`):**
    - Tampilan Kanban/List responsif per status (`Disimpan`, `Dilamar`, `Wawancara`, `Penawaran`, `Ditolak`) + catatan pribadi & akses cepat ke draf surat lamaran yang tersimpan.
-5. **Admin Scraper Dashboard (`/admin/scraper`) & Public Status (`/status`):**
-   - Kartu status setiap vendor scraper, tabel `scrape_runs`, tombol **"Jalankan Scrape Sekarang"**, kurasi `Featured Partner`, dan tab Rekap Feedback Pengunjung (statistik rata-rata + tombol *Download CSV*).
-6. **Autentikasi & Verifikasi Email Wajib (`/login`, `/login?tab=register`, `/verify-email`, `/forgot-password`):**
-   - Pendaftaran via email/sandi tidak langsung mengaktifkan sesi; pengguna diarahkan ke `/verify-email` untuk mengonfirmasi tautan inbox (berlaku 60 menit) dengan tombol *Kirim Ulang* (cooldown 60 detik) & *Ganti Email*. Login dengan email belum terverifikasi otomatis ditolak & diarahkan ke `/verify-email`.
-7. **Halaman Ekosistem `0689`:** `/cara-kerja` (alur 3 tahap AI CV Review `PDF → Teks → Profil Opsional → Review per Bagian`, transparansi pencocokan `45/35/20`, privasi 1-klik, + disclaimer *Human-in-the-Loop*), `/partner` (model bisnis B2B & Campus Partnership), `/tim` (profil kreator & kredit anggota kelompok UBSI), dan widget/halaman `/feedback` (Form Tanggapan Pengunjung Pameran).
+5. **Admin Scraper & Credit Verification Dashboard (`/admin/scraper`, `/admin/credits`) & Public Status (`/status`):**
+   - Kartu status setiap vendor scraper, tabel `scrape_runs`, tombol **"Jalankan Scrape Sekarang"**, kurasi `Featured Partner`, tab Rekap Feedback Pengunjung (statistik rata-rata + *Download CSV*), serta tab **Misi & Kredit** untuk meninjau antrean bukti screenshot YouTube (`Terima +15` / `Tolak`) dan memonitor transaksi Midtrans.
+6. **Dompet Kredit, Misi Gratis, Referral, & Top-Up Midtrans (`/credits`):**
+   - Menampilkan saldo kredit real-time (tersinkron ke badge Navbar), riwayat mutasi ledger, check-in harian WIB (`+2` / `+8` hari ke-7), klaim misi otomatis (`+10` profil, `+5` bagikan skor), unggah screenshot YouTube (`+15` menunggu approval admin), kode & tautan referral (`?ref=LMR-*`), serta checkout paket top-up Midtrans Snap (`Mini`, `Starter`, `Pejuang`, `All-Out`) dengan konfirmasi modal pra-eksekusi sebelum pemotongan kredit AI.
+7. **Autentikasi & Verifikasi Email Wajib (`/login`, `/register`, `/verify-email`, `/forgot-password`):**
+   - Pendaftaran via email/sandi tidak langsung mengaktifkan sesi; pengguna diarahkan ke `/verify-email` untuk mengonfirmasi tautan inbox (berlaku 60 menit) dengan tombol *Kirim Ulang* (cooldown 60 detik) & *Ganti Email*. Login dengan email belum terverifikasi otomatis ditolak & diarahkan ke `/verify-email`. Tautan undangan `?ref=LMR-*` tersimpan otomatis untuk diselesaikan setelah AI CV Review pertama.
+8. **Halaman Ekosistem `0689`:** `/cara-kerja` (alur 3 tahap AI CV Review `PDF → Teks → Profil Opsional → Review per Bagian`, transparansi pencocokan `45/35/20`, transparansi sistem kredit & katalog gratis, privasi 1-klik, + disclaimer *Human-in-the-Loop*), `/partner` (model bisnis B2B & Campus Partnership), `/tim` (profil kreator & kredit anggota kelompok UBSI), dan widget/halaman `/feedback` (Form Tanggapan Pengunjung Pameran).
 
 ---
 
 ## 9. Security, Privacy, Ethics & Abuse Guardrails (`0689-P02` & `P04`)
 
-1. **Zero Secret Leakage:** `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, dan `GITHUB_DISPATCH_TOKEN` hanya hidup di environment server/GitHub Secrets — tidak pernah berawalan `NEXT_PUBLIC_`.
+1. **Zero Secret Leakage:** `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `MIDTRANS_SERVER_KEY`, dan `GITHUB_DISPATCH_TOKEN` hanya hidup di environment server/GitHub Secrets — tidak pernah berawalan `NEXT_PUBLIC_`.
 2. **Privasi CV & Transparansi AI:**
    - File PDF CV disimpan di **Private Bucket** Supabase Storage dengan RLS ketat (`auth.uid()`), hanya diakses lewat signed URL berumur pendek (5 menit).
    - Sebelum upload CV, tampilkan pemberitahuan singkat & jujur: *(a) data CV diproses oleh Google Gemini API untuk ekstraksi & rekomendasi; (b) hindari mencantumkan NIK/data sensitif yang tidak perlu; (c) skor AI bersifat pendukung keputusan (Human-in-the-Loop); (d) pengguna dapat menghapus PDF & seluruh data analisis kapan saja dalam 1 klik*.
 3. **Prompt-Injection Hardening:** Teks mentah lowongan hasil scrape dan teks CV user selalu dibungkus delimiter XML (`<job_posting>...</job_posting>`, `<candidate_cv>...</candidate_cv>`) dengan instruksi sistem eksplisit untuk mengabaikan perintah yang tertanam di dalam dokumen, dan seluruh output LLM wajib melewati validasi **Zod** + sanitasi HTML/Markdown sebelum dirender.
-4. **Abuse & Cost Cap Protection:**
+4. **Abuse, Anti-Farming, & Payment Integrity Protection:**
    - Guest tidak pernah memicu panggilan Gemini API (0 risiko *wallet/quota drain* dari traffic anonim).
-   - Authenticated user dibatasi lewat tabel `ai_usage_logs` (kuota harian/per jam per aksi) + caching `job_match_reviews` & hash SHA-256 PDF.
+   - Fitur AI berbayar kredit dilindungi reservasi atomik idempoten + *burst rate limit* + *in-flight lock* (`credit_wallets` & `credit_transactions`), **auto-refund otomatis** bila terjadi kegagalan PDF/OCR/Gemini/Embedding/DB, caching permanen `job_match_reviews`, serta re-aktivasi SHA-256 CV lama (`0` kredit).
+   - Anti-farming misi & referral: kanonisasi email Gmail/Googlemail, batas maks 10 referral berhadiah per pengundang, validasi magic bytes + SHA-256 duplikat bukti screenshot YouTube di bucket privat `mission-proofs` (`nosniff`, `service_role` only).
+   - Integritas pembayaran Midtrans: webhook `POST /api/webhooks/midtrans` memverifikasi tanda tangan SHA-512 `timingSafeEqual`, kecocokan nominal `gross_amount`, serta idempotensi transaksi (`topup:${orderId}`) sebelum mengkreditkan saldo.
    - Jika Gemini mengembalikan `429 RESOURCE_EXHAUSTED`, sistem menampilkan pesan ramah + *graceful fallback* (untuk matching, Stage 1 + skor overlap skill tetap tampil tanpa crash).
 5. **Anti-Bypass Verifikasi Email (Auth + Server + RLS):**
    - Supabase Auth wajib mengaktifkan **Confirm email = ON** (`signUp()` tidak menerbitkan session aktif sampai tautan verifikasi diklik melalui `GET /auth/confirm` → `verifyOtp`).
    - Upaya login via `signInWithPassword` sebelum verifikasi ditolak dan diarahkan ke `/verify-email`.
-   - Defense-in-depth: seluruh route terproteksi di `proxy.ts` dan API handler (`/api/cv/*`, `/api/search/ai`, `/api/matches*`, `/api/cover-letters/*`, `/api/applications*`, `/api/admin/*`) memanggil `requireVerifiedUser()` yang memeriksa `Boolean(user?.email_confirmed_at)` dari `supabase.auth.getUser()`, sementara kebijakan RLS DB/Storage turut menegakkan `public.is_verified_user()` agar tidak dapat di-bypass lewat panggilan REST/Storage langsung.
+   - Defense-in-depth: seluruh route terproteksi di `proxy.ts` dan API handler (`/api/cv/*`, `/api/search/ai`, `/api/matches*`, `/api/cover-letters/*`, `/api/applications*`, `/api/credits/*`, `/api/admin/*`) memanggil `requireVerifiedUser()` yang memeriksa `Boolean(user?.email_confirmed_at)` dari `supabase.auth.getUser()`, sementara kebijakan RLS DB/Storage dan `REVOKE` tabel kredit turut menegakkan keamanan agar tidak dapat di-bypass lewat panggilan REST/Storage langsung.
 6. **Etika Agregasi Data (`0689-P02`):** Hanya mengindeks metadata & deskripsi lowongan yang bersifat publik, menerapkan *polite crawling* (rate-limit + cache harian), selalu mencantumkan **atribusi sumber portal**, dan **mengarahkan tombol melamar langsung ke URL sumber asli** (tidak membajak alur pelamaran portal asal).
 
 ---

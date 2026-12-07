@@ -1,17 +1,20 @@
 "use client";
 
 import type { CvProfileClientDto, CvReviewSectionDto, SavedJobMatchDto } from "@lamarin/db";
+import { CREDIT_COSTS } from "@lamarin/db/credits";
 import {
   AlertCircle,
   ArrowRight,
   Briefcase,
   Check,
   CheckCircle2,
+  Coins,
   Compass,
   Edit3,
   Eye,
   FileText,
   FileUp,
+  Gift,
   GraduationCap,
   Layers,
   Mail,
@@ -38,10 +41,16 @@ import {
 } from "react";
 import type { SavedBookmarkRef } from "@/components/catalog/JobBookmarkButton";
 import { MonogramJobCard } from "@/components/catalog/MonogramJobCard";
+import { CreditConfirmDialog } from "@/components/credits/CreditConfirmDialog";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
 import { JobCardSkeleton, SkeletonBox } from "@/components/ui/Skeleton";
+import {
+  CREDITS_UPDATED_EVENT,
+  computeFileSha256Hex,
+  dispatchCreditsUpdated,
+} from "@/lib/credits/client";
 
 export interface CvReviewStudioProps {
   initialCv: CvProfileClientDto | null;
@@ -49,6 +58,7 @@ export interface CvReviewStudioProps {
   initialSavedJobMap?: Record<string, SavedBookmarkRef>;
   preferredRoles?: readonly string[];
   preferredSalaryMin?: number | null;
+  initialCreditBalance?: number | null;
 }
 
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
@@ -65,10 +75,19 @@ interface AnalyzeApiResponse {
     cached?: boolean;
     usedOcrFallback?: boolean;
     usedFallbackAnalysis?: boolean;
+    creditsCharged?: number;
+    creditBalance?: number;
+    referralRewarded?: boolean;
+    referralBonusCredits?: number;
   };
   error?: {
     code?: string;
     message?: string;
+    details?: {
+      balance?: number;
+      refunded?: boolean;
+      creditBalance?: number;
+    };
   };
 }
 
@@ -230,10 +249,12 @@ export function CvReviewStudio({
   initialSavedJobMap = {},
   preferredRoles = [],
   preferredSalaryMin = null,
+  initialCreditBalance = null,
 }: CvReviewStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cv, setCv] = useState<CvProfileClientDto | null>(initialCv);
+  const [creditBalance, setCreditBalance] = useState<number | null>(initialCreditBalance);
   const [savedJobMap, setSavedJobMap] =
     useState<Record<string, SavedBookmarkRef>>(initialSavedJobMap);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -267,10 +288,36 @@ export function CvReviewStudio({
     return merged;
   }, [preferredRoles]);
 
+  const [isCheckingDuplicate, setIsCheckingDuplicate] = useState(false);
+  const [confirmNewOpen, setConfirmNewOpen] = useState(false);
+  const [duplicateDialogState, setDuplicateDialogState] = useState<{
+    existingCv: CvProfileClientDto;
+    sameTargetRole: boolean;
+    file: File;
+    targetRole: string;
+  } | null>(null);
+  const [isActivatingExisting, setIsActivatingExisting] = useState(false);
+  const [insufficientCreditsError, setInsufficientCreditsError] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeStep, setAnalyzeStep] = useState<1 | 2 | 3>(1);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCreditBalance(initialCreditBalance);
+  }, [initialCreditBalance]);
+
+  useEffect(() => {
+    function handleCreditsUpdated(event: Event) {
+      const custom = event as CustomEvent<{ balance?: number }>;
+      if (typeof custom.detail?.balance === "number" && Number.isFinite(custom.detail.balance)) {
+        setCreditBalance(custom.detail.balance);
+      }
+    }
+
+    window.addEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+    return () => window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+  }, []);
 
   const [extractTab, setExtractTab] = useState<"structured" | "raw">("structured");
 
@@ -392,9 +439,196 @@ export function CvReviewStudio({
     handleFilePicked(droppedFile);
   };
 
+  const executeActivateExisting = async (cvId: string) => {
+    if (isActivatingExisting) {
+      return;
+    }
+    setIsActivatingExisting(true);
+    setUploadError(null);
+    setInsufficientCreditsError(false);
+
+    try {
+      const res = await fetch("/api/cv/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cvId }),
+      });
+
+      const json = (await res.json().catch(() => null)) as {
+        data?: {
+          cv?: CvProfileClientDto;
+          creditBalance?: number;
+        };
+        error?: {
+          message?: string;
+        };
+      } | null;
+
+      if (!res.ok || !json?.data?.cv) {
+        setUploadError(json?.error?.message ?? "Gagal memuat hasil analisis CV sebelumnya.");
+        setDuplicateDialogState(null);
+        return;
+      }
+
+      if (typeof json.data.creditBalance === "number") {
+        setCreditBalance(json.data.creditBalance);
+        dispatchCreditsUpdated(json.data.creditBalance);
+      }
+
+      setCv(json.data.cv);
+      setDuplicateDialogState(null);
+      setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      setHasLoadedMatchesForCvId(null);
+      setMatches([]);
+      setIsEditingProfile(false);
+      setConfirmDeleteOpen(false);
+      setUploadNotice("Hasil AI CV Review sebelumnya dimuat instan secara gratis (0 kredit).");
+    } catch {
+      setUploadError("Koneksi terputus saat memuat hasil CV lama. Coba lagi sebentar.");
+      setDuplicateDialogState(null);
+    } finally {
+      setIsActivatingExisting(false);
+    }
+  };
+
+  const executeAnalyzeCv = async (
+    fileToUpload: File,
+    cleanedTarget: string,
+    forceReanalyze = false,
+  ) => {
+    setConfirmNewOpen(false);
+    setDuplicateDialogState(null);
+    setUploadError(null);
+    setInsufficientCreditsError(false);
+    setUploadNotice(null);
+    setIsAnalyzing(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", fileToUpload);
+      if (cleanedTarget.length > 0) {
+        formData.append("targetRole", cleanedTarget);
+      }
+      if (forceReanalyze) {
+        formData.append("forceReanalyze", "1");
+      }
+
+      const res = await fetch("/api/cv/analyze", {
+        method: "POST",
+        body: formData,
+      });
+
+      const json = (await res.json().catch(() => null)) as AnalyzeApiResponse | null;
+
+      const updatedErrBalance =
+        json?.error?.details?.creditBalance ?? json?.error?.details?.balance;
+      if (typeof updatedErrBalance === "number" && Number.isFinite(updatedErrBalance)) {
+        setCreditBalance(updatedErrBalance);
+        dispatchCreditsUpdated(updatedErrBalance);
+      }
+
+      if (!res.ok || !json?.data?.cv) {
+        const refundNote = json?.error?.details?.refunded
+          ? ` (${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan ke saldomu.)`
+          : "";
+
+        if (res.status === 402 || json?.error?.code === "INSUFFICIENT_CREDITS") {
+          setInsufficientCreditsError(true);
+          setUploadError(
+            json?.error?.message ??
+              `Saldo kredit tidak mencukupi untuk AI CV Review (${CREDIT_COSTS.CV_REVIEW} kredit). Klaim misi harian atau lakukan top up.`,
+          );
+          return;
+        }
+        if (res.status === 409) {
+          setUploadError(
+            (json?.error?.message ??
+              "Analisis CV sebelumnya masih berjalan. Tunggu beberapa detik lalu coba lagi.") +
+              refundNote,
+          );
+          return;
+        }
+        if (res.status === 429) {
+          setUploadError(
+            (json?.error?.message ?? "Terlalu banyak permintaan dalam waktu singkat. Coba lagi.") +
+              refundNote,
+          );
+          return;
+        }
+        if (res.status === 400 || res.status === 422) {
+          setUploadError(
+            (json?.error?.message ??
+              "PDF tidak dapat dibaca. Pastikan PDF berisi teks (atau hasil ekspor Canva yang terbaca) dan maksimal 3 MB.") +
+              refundNote,
+          );
+          return;
+        }
+        if (res.status === 503) {
+          setUploadError(
+            (json?.error?.message ??
+              "Layanan AI CV Review sedang padat sementara. Silakan coba lagi sebentar.") +
+              refundNote,
+          );
+          return;
+        }
+        setUploadError(
+          (json?.error?.message ?? "Gagal menganalisis CV. Silakan coba lagi.") + refundNote,
+        );
+        return;
+      }
+
+      if (typeof json.data.creditBalance === "number") {
+        setCreditBalance(json.data.creditBalance);
+        dispatchCreditsUpdated(json.data.creditBalance);
+      }
+
+      const nextCv = json.data.cv;
+      setCv(nextCv);
+      setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      setHasLoadedMatchesForCvId(null);
+      setMatches([]);
+      setIsEditingProfile(false);
+      setConfirmDeleteOpen(false);
+
+      const referralNote =
+        typeof json.data.referralBonusCredits === "number" && json.data.referralBonusCredits > 0
+          ? ` Selamat! Bonus referral +${json.data.referralBonusCredits} kredit ikut masuk ke dompetmu.`
+          : "";
+
+      if (json.data.cached) {
+        setUploadNotice(
+          `CV yang sama ditemukan — hasil review dimuat instan tanpa biaya kredit.${referralNote}`,
+        );
+      } else if (json.data.usedFallbackAnalysis) {
+        setUploadNotice(
+          `Review dasar berhasil disusun. Kamu tetap dapat meninjau skor dan mengedit profil.${referralNote}`,
+        );
+      } else if (json.data.usedOcrFallback) {
+        setUploadNotice(
+          `Teks PDF berhasil diekstrak dengan mode pemulihan lanjutan.${referralNote}`,
+        );
+      } else {
+        setUploadNotice(
+          `AI CV Review selesai (-${json.data.creditsCharged ?? CREDIT_COSTS.CV_REVIEW} kredit)! Skor lengkap & 30 lowongan paling cocok langsung terbuka.${referralNote}`,
+        );
+      }
+    } catch {
+      setUploadError("Koneksi terputus saat memproses CV. Periksa internetmu lalu coba lagi.");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
   const handleAnalyzeSubmit = async (event: SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault();
     setUploadError(null);
+    setInsufficientCreditsError(false);
     setUploadNotice(null);
 
     const cleanedTarget = targetRoleInput.trim();
@@ -410,83 +644,50 @@ export function CvReviewStudio({
       return;
     }
 
-    setIsAnalyzing(true);
-
+    setIsCheckingDuplicate(true);
     try {
-      const formData = new FormData();
-      formData.append("file", selectedFile);
-      if (cleanedTarget.length > 0) {
-        formData.append("targetRole", cleanedTarget);
-      }
+      const sha256 = await computeFileSha256Hex(selectedFile);
+      if (sha256) {
+        const dupRes = await fetch("/api/cv/check-duplicate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fileSha256: sha256,
+            targetRole: cleanedTarget.length > 0 ? cleanedTarget : undefined,
+          }),
+        });
 
-      const res = await fetch("/api/cv/analyze", {
-        method: "POST",
-        body: formData,
-      });
+        const dupJson = (await dupRes.json().catch(() => null)) as {
+          data?: {
+            exactMatch?: CvProfileClientDto | null;
+            anySameFileMatch?: CvProfileClientDto | null;
+            creditBalance?: number;
+          };
+        } | null;
 
-      const json = (await res.json().catch(() => null)) as AnalyzeApiResponse | null;
+        if (typeof dupJson?.data?.creditBalance === "number") {
+          setCreditBalance(dupJson.data.creditBalance);
+          dispatchCreditsUpdated(dupJson.data.creditBalance);
+        }
 
-      if (!res.ok || !json?.data?.cv) {
-        if (res.status === 409) {
-          setUploadError(
-            json?.error?.message ??
-              "Analisis CV sebelumnya masih berjalan. Tunggu beberapa detik lalu coba lagi.",
-          );
+        const matchedCv = dupJson?.data?.exactMatch ?? dupJson?.data?.anySameFileMatch ?? null;
+        if (dupRes.ok && matchedCv) {
+          setDuplicateDialogState({
+            existingCv: matchedCv,
+            sameTargetRole: Boolean(dupJson?.data?.exactMatch),
+            file: selectedFile,
+            targetRole: cleanedTarget,
+          });
           return;
         }
-        if (res.status === 429) {
-          setUploadError(
-            json?.error?.message ?? "Batas analisis CV harian tercapai. Coba lagi besok.",
-          );
-          return;
-        }
-        if (res.status === 400 || res.status === 422) {
-          setUploadError(
-            json?.error?.message ??
-              "PDF tidak dapat dibaca. Pastikan PDF berisi teks (atau hasil ekspor Canva yang terbaca) dan maksimal 3 MB.",
-          );
-          return;
-        }
-        if (res.status === 503) {
-          setUploadError(
-            json?.error?.message ??
-              "Layanan AI CV Review sedang padat sementara. Silakan coba lagi sebentar.",
-          );
-          return;
-        }
-        setUploadError(json?.error?.message ?? "Gagal menganalisis CV. Silakan coba lagi.");
-        return;
-      }
-
-      const nextCv = json.data.cv;
-      setCv(nextCv);
-      setSelectedFile(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-      setHasLoadedMatchesForCvId(null);
-      setMatches([]);
-      setIsEditingProfile(false);
-      setConfirmDeleteOpen(false);
-
-      if (json.data.cached) {
-        setUploadNotice("CV yang sama ditemukan — hasil review dimuat instan tanpa kuota ulang.");
-      } else if (json.data.usedFallbackAnalysis) {
-        setUploadNotice(
-          "Review dasar berhasil disusun. Kamu tetap dapat meninjau skor dan mengedit profil.",
-        );
-      } else if (json.data.usedOcrFallback) {
-        setUploadNotice("Teks PDF berhasil diekstrak dengan mode pemulihan lanjutan.");
-      } else {
-        setUploadNotice(
-          "AI CV Review selesai! Skor lengkap & 30 lowongan paling cocok langsung terbuka.",
-        );
       }
     } catch {
-      setUploadError("Koneksi terputus saat memproses CV. Periksa internetmu lalu coba lagi.");
+      // Fall through to normal credit confirmation modal
     } finally {
-      setIsAnalyzing(false);
+      setIsCheckingDuplicate(false);
     }
+
+    setConfirmNewOpen(true);
   };
 
   const handleDeleteAllCvData = async () => {
@@ -655,8 +856,24 @@ export function CvReviewStudio({
             <div className="flex flex-wrap items-center gap-2">
               <Chip variant="teal">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Privasi Terjaga · 100% Gratis</span>
+                <span>
+                  Privasi Terjaga · <span className="tnum-strict">{CREDIT_COSTS.CV_REVIEW}</span>{" "}
+                  Kredit / Analisis Baru
+                </span>
               </Chip>
+              <Link
+                href="/credits"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1 text-xs font-bold text-[#92400E] transition-colors hover:bg-[#FEF3C7]"
+              >
+                <Coins className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
+                <span>
+                  Saldo:{" "}
+                  <span className="tnum-strict">
+                    {typeof creditBalance === "number" ? creditBalance : "..."}
+                  </span>{" "}
+                  Kredit
+                </span>
+              </Link>
               <span className="truncate text-xs font-medium text-[#5B6779]">{userEmail}</span>
             </div>
             <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
@@ -911,10 +1128,38 @@ export function CvReviewStudio({
               {uploadError ? (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3 text-xs font-medium text-[#BE123C]"
+                  className="space-y-2.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3 text-xs font-medium text-[#BE123C]"
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="min-w-0 break-words">{uploadError}</span>
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 break-words">{uploadError}</span>
+                  </div>
+                  {insufficientCreditsError ? (
+                    <div className="flex flex-wrap gap-2 pt-0.5">
+                      <Link
+                        href="/credits#misi"
+                        className={buttonVariants({
+                          variant: "secondary",
+                          size: "sm",
+                          className: "min-h-[38px]",
+                        })}
+                      >
+                        <Gift className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
+                        <span>Klaim Misi Gratis</span>
+                      </Link>
+                      <Link
+                        href="/credits#topup"
+                        className={buttonVariants({
+                          variant: "primary",
+                          size: "sm",
+                          className: "min-h-[38px]",
+                        })}
+                      >
+                        <span>Top Up Kredit</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -929,11 +1174,17 @@ export function CvReviewStudio({
                 type="submit"
                 variant="primary"
                 size="lg"
-                disabled={isAnalyzing || !selectedFile}
+                disabled={isAnalyzing || isCheckingDuplicate || !selectedFile}
                 className="min-h-[44px] w-full"
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
-                <span>{isAnalyzing ? "Sedang Menganalisis CV..." : "Mulai AI CV Review"}</span>
+                <span>
+                  {isCheckingDuplicate
+                    ? "Memeriksa Riwayat PDF..."
+                    : isAnalyzing
+                      ? "Sedang Menganalisis CV..."
+                      : `Mulai AI CV Review (-${CREDIT_COSTS.CV_REVIEW} Kredit)`}
+                </span>
               </Button>
             </form>
           </section>
@@ -1946,6 +2197,135 @@ export function CvReviewStudio({
           ) : null}
         </div>
       </div>
+
+      <CreditConfirmDialog
+        open={confirmNewOpen}
+        title="Konfirmasi AI CV Review"
+        description={`File CV "${selectedFile?.name ?? "CV.pdf"}" akan diekstrak, dievaluasi 4 bagian oleh AI, dan langsung dicocokkan ke katalog lowongan aktif.`}
+        costCredits={CREDIT_COSTS.CV_REVIEW}
+        currentBalance={creditBalance}
+        isSubmitting={isAnalyzing}
+        confirmLabel={`Mulai Analisis (-${CREDIT_COSTS.CV_REVIEW} Kredit)`}
+        onClose={() => {
+          if (!isAnalyzing) {
+            setConfirmNewOpen(false);
+          }
+        }}
+        onConfirm={() => {
+          if (selectedFile) {
+            void executeAnalyzeCv(selectedFile, targetRoleInput.trim(), false);
+          }
+        }}
+      />
+
+      {duplicateDialogState ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cv-duplicate-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F2E]/50 p-4 backdrop-blur-[1px]"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-proof sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
+                  <FileText className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2 id="cv-duplicate-modal-title" className="text-base font-bold text-[#111827]">
+                    File PDF Ini Pernah Kamu Analisis
+                  </h2>
+                  <p className="text-xs font-medium text-[#0F766E]">
+                    Hemat kredit dengan memuat hasil yang sudah tersimpan
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isActivatingExisting || isAnalyzing}
+                onClick={() => setDuplicateDialogState(null)}
+                aria-label="Tutup dialog CV duplikat"
+                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#5B6779] hover:bg-[#F1F5F9] hover:text-[#111827]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 text-xs text-[#334155]">
+              <p className="font-semibold text-[#111827]">
+                {duplicateDialogState.existingCv.fileName ?? duplicateDialogState.file.name}
+              </p>
+              <p className="mt-1">
+                Skor tersimpan:{" "}
+                <strong className="tnum-strict text-[#0F766E]">
+                  {Math.round(duplicateDialogState.existingCv.overallScore)}/100
+                </strong>
+                {duplicateDialogState.existingCv.targetRole
+                  ? ` · Target: ${duplicateDialogState.existingCv.targetRole}`
+                  : ""}
+              </p>
+              {!duplicateDialogState.sameTargetRole ? (
+                <p className="mt-1.5 text-[11px] text-[#B45309]">
+                  Target pekerjaan yang kamu ketik saat ini berbeda. Kamu tetap bisa membuka hasil
+                  lama secara gratis, atau menjalankan analisis ulang untuk target baru (-
+                  <span className="tnum-strict">{CREDIT_COSTS.CV_REVIEW}</span> kredit).
+                </p>
+              ) : null}
+            </div>
+
+            <div className="mt-5 space-y-2.5">
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                disabled={isActivatingExisting || isAnalyzing}
+                onClick={() => void executeActivateExisting(duplicateDialogState.existingCv.id)}
+                className="min-h-[44px] w-full"
+              >
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {isActivatingExisting
+                    ? "Memuat Hasil Lama..."
+                    : "Lihat Hasil Lama (Gratis · 0 Kredit)"}
+                </span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                disabled={
+                  isActivatingExisting ||
+                  isAnalyzing ||
+                  (typeof creditBalance === "number" && creditBalance < CREDIT_COSTS.CV_REVIEW)
+                }
+                onClick={() =>
+                  void executeAnalyzeCv(
+                    duplicateDialogState.file,
+                    duplicateDialogState.targetRole,
+                    true,
+                  )
+                }
+                className="min-h-[44px] w-full"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>Analisis Ulang Sekarang (-{CREDIT_COSTS.CV_REVIEW} Kredit)</span>
+              </Button>
+
+              {typeof creditBalance === "number" && creditBalance < CREDIT_COSTS.CV_REVIEW ? (
+                <p className="text-center text-[11px] text-[#B45309]">
+                  Saldo kreditmu (<span className="tnum-strict">{creditBalance}</span>) belum cukup
+                  untuk analisis ulang berbayar.{" "}
+                  <Link href="/credits#misi" className="font-semibold underline">
+                    Klaim misi / Top up
+                  </Link>
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

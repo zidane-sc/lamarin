@@ -146,7 +146,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
             <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-[#E5E7EB] pt-4 text-xs font-medium text-[#5B6779]">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-[#22C55E]" />
-                Bebas iklan &amp; tanpa biaya langganan
+                Katalog &amp; Tracker gratis selamanya (+20 kredit awal AI)
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-[#0F766E]" />

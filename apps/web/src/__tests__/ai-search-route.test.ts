@@ -20,9 +20,14 @@ const {
   getSupabaseUserMock,
   getUserProfileRoleMock,
   checkRateLimitMock,
+  hasActiveRateLimitBucketMock,
+  setSessionBucketMock,
   acquireInFlightLockMock,
   releaseInFlightLockMock,
   getAiUsageQuotaStatusMock,
+  getCreditBalanceForUserMock,
+  reserveCreditsForAiActionMock,
+  refundCreditsForAiActionMock,
   recordAiUsageLogMock,
   getActiveCvRefForUserMock,
   checkDbHealthMock,
@@ -33,9 +38,14 @@ const {
   getSupabaseUserMock: vi.fn(),
   getUserProfileRoleMock: vi.fn(),
   checkRateLimitMock: vi.fn(),
+  hasActiveRateLimitBucketMock: vi.fn(),
+  setSessionBucketMock: vi.fn(),
   acquireInFlightLockMock: vi.fn(),
   releaseInFlightLockMock: vi.fn(),
   getAiUsageQuotaStatusMock: vi.fn(),
+  getCreditBalanceForUserMock: vi.fn(),
+  reserveCreditsForAiActionMock: vi.fn(),
+  refundCreditsForAiActionMock: vi.fn(),
   recordAiUsageLogMock: vi.fn(),
   getActiveCvRefForUserMock: vi.fn(),
   checkDbHealthMock: vi.fn(),
@@ -58,6 +68,8 @@ vi.mock("@/lib/rate-limit", async (importOriginal) => {
   return {
     ...actual,
     checkRateLimit: checkRateLimitMock,
+    hasActiveRateLimitBucket: hasActiveRateLimitBucketMock,
+    setSessionBucket: setSessionBucketMock,
     acquireInFlightLock: acquireInFlightLockMock,
     releaseInFlightLock: releaseInFlightLockMock,
   };
@@ -75,6 +87,9 @@ vi.mock("@lamarin/db", async (importOriginal) => {
     AI_SEARCH_HOURLY_LIMIT: 30,
     getUserProfileRole: getUserProfileRoleMock,
     getAiUsageQuotaStatus: getAiUsageQuotaStatusMock,
+    getCreditBalanceForUser: getCreditBalanceForUserMock,
+    reserveCreditsForAiAction: reserveCreditsForAiActionMock,
+    refundCreditsForAiAction: refundCreditsForAiActionMock,
     recordAiUsageLog: recordAiUsageLogMock,
     getActiveCvRefForUser: getActiveCvRefForUserMock,
     checkDbHealth: checkDbHealthMock,
@@ -198,9 +213,23 @@ describe("GET & POST /api/search/ai", () => {
     });
     getUserProfileRoleMock.mockResolvedValue({ role: "user" });
     checkRateLimitMock.mockResolvedValue(ALLOWED_BURST_RL);
+    hasActiveRateLimitBucketMock.mockResolvedValue(false);
+    setSessionBucketMock.mockResolvedValue(undefined);
     acquireInFlightLockMock.mockResolvedValue("lock-token-1");
     releaseInFlightLockMock.mockResolvedValue(undefined);
     getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota());
+    getCreditBalanceForUserMock.mockResolvedValue(20);
+    reserveCreditsForAiActionMock.mockResolvedValue({
+      ok: true,
+      balance: 15,
+      required: 5,
+      alreadyProcessed: false,
+    });
+    refundCreditsForAiActionMock.mockResolvedValue({
+      ok: true,
+      balance: 20,
+      alreadyProcessed: false,
+    });
     recordAiUsageLogMock.mockResolvedValue(undefined);
     getActiveCvRefForUserMock.mockResolvedValue({
       id: TEST_CV_ID,
@@ -264,22 +293,18 @@ describe("GET & POST /api/search/ai", () => {
       expect(json.error.code).toBe("EMAIL_NOT_VERIFIED");
     });
 
-    it("returns 200 with hourly quota and private no-store cache headers", async () => {
-      const quota = makeQuota({ used: 4, remaining: 26 });
-      getAiUsageQuotaStatusMock.mockResolvedValue(quota);
+    it("returns 200 with creditBalance, costPerQuery, and private no-store cache headers", async () => {
+      getCreditBalanceForUserMock.mockResolvedValue(20);
 
       const res = await GET();
       expect(res.status).toBe(200);
       expect(res.headers.get("Cache-Control")).toBe("private, no-store");
-      expect(res.headers.get("Server-Timing")).toContain("quota");
+      expect(res.headers.get("Server-Timing")).toContain("db_credits_balance");
 
       const json = await res.json();
-      expect(json.data).toEqual({ quota });
-      expect(getAiUsageQuotaStatusMock).toHaveBeenCalledWith({
-        userId: TEST_USER_ID,
-        actionType: "nl_search",
-        limit: 30,
-        windowSeconds: 3600,
+      expect(json.data).toEqual({ creditBalance: 20, costPerQuery: 5 });
+      expect(getCreditBalanceForUserMock).toHaveBeenCalledWith(TEST_USER_ID, {
+        assumeVerified: true,
       });
     });
   });
@@ -374,7 +399,7 @@ describe("GET & POST /api/search/ai", () => {
         windowSeconds: 60,
       });
       expect(acquireInFlightLockMock).not.toHaveBeenCalled();
-      expect(getAiUsageQuotaStatusMock).not.toHaveBeenCalled();
+      expect(reserveCreditsForAiActionMock).not.toHaveBeenCalled();
     });
 
     it("returns 409 ANALYSIS_IN_PROGRESS when per-user in-flight lock is already held", async () => {
@@ -389,29 +414,27 @@ describe("GET & POST /api/search/ai", () => {
         "Pencarian AI sebelumnya masih diproses. Tunggu sebentar lalu coba lagi.",
       );
       expect(acquireInFlightLockMock).toHaveBeenCalledWith(`lock:ai-search:${TEST_USER_ID}`, 30);
-      expect(getAiUsageQuotaStatusMock).not.toHaveBeenCalled();
+      expect(reserveCreditsForAiActionMock).not.toHaveBeenCalled();
       expect(hybridSearchJobsMock).not.toHaveBeenCalled();
       expect(releaseInFlightLockMock).not.toHaveBeenCalled();
     });
 
-    it("returns 429 RATE_LIMITED with Retry-After and quota headers when hourly quota is exhausted", async () => {
-      const resetIso = new Date(Date.now() + 1_200 * 1000).toISOString();
-      getAiUsageQuotaStatusMock.mockResolvedValue(
-        makeQuota({ used: 30, limit: 30, remaining: 0, resetAt: resetIso }),
-      );
+    it("returns 402 INSUFFICIENT_CREDITS when wallet balance is below 5 credits", async () => {
+      reserveCreditsForAiActionMock.mockResolvedValueOnce({
+        ok: false,
+        balance: 2,
+        required: 5,
+      });
 
       const res = await POST(makePostRequest({ query: "magang backend golang remote" }));
-      expect(res.status).toBe(429);
-      expect(res.headers.get("X-RateLimit-Limit")).toBe("30");
-      expect(res.headers.get("X-RateLimit-Remaining")).toBe("0");
-      expect(Number(res.headers.get("X-RateLimit-Reset"))).toBeGreaterThan(0);
-      expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+      expect(res.status).toBe(402);
 
       const json = await res.json();
-      expect(json.error.code).toBe("RATE_LIMITED");
-      expect(json.error.message).toBe(
-        "Kuota pencarian AI jam ini (30/30) sudah penuh. Coba lagi nanti atau gunakan Cari Katalog gratis.",
-      );
+      expect(json.error.code).toBe("INSUFFICIENT_CREDITS");
+      expect(json.error.details).toEqual({
+        required: 5,
+        balance: 2,
+      });
       expect(hybridSearchJobsMock).not.toHaveBeenCalled();
       expect(recordAiUsageLogMock).not.toHaveBeenCalled();
       expect(releaseInFlightLockMock).toHaveBeenCalledWith(
@@ -420,8 +443,13 @@ describe("GET & POST /api/search/ai", () => {
       );
     });
 
-    it("executes hybrid search on verified success, decrements quota, logs usage, and sets Server-Timing", async () => {
-      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+    it("executes hybrid search on verified success, charges 5 credits, opens 2h free session, logs usage, and sets Server-Timing", async () => {
+      reserveCreditsForAiActionMock.mockResolvedValueOnce({
+        ok: true,
+        balance: 15,
+        required: 5,
+        alreadyProcessed: false,
+      });
 
       const res = await POST(
         makePostRequest({ query: "  magang backend golang remote di Jakarta  " }),
@@ -429,8 +457,8 @@ describe("GET & POST /api/search/ai", () => {
 
       expect(res.status).toBe(200);
       expect(res.headers.get("Cache-Control")).toBe("private, no-store");
-      expect(res.headers.get("X-RateLimit-Limit")).toBe("30");
-      expect(res.headers.get("X-RateLimit-Remaining")).toBe("24");
+      expect(res.headers.get("X-RateLimit-Limit")).toBe("6");
+      expect(res.headers.get("X-RateLimit-Remaining")).toBe("5");
       expect(Number(res.headers.get("X-RateLimit-Reset"))).toBeGreaterThan(0);
 
       const serverTiming = res.headers.get("Server-Timing") ?? "";
@@ -446,11 +474,23 @@ describe("GET & POST /api/search/ai", () => {
       expect(json.data.usedVectorSearch).toBe(true);
       expect(json.data.degradedMode).toBe(false);
       expect(json.data.degradedNotice).toBeNull();
-      expect(json.data.quota).toMatchObject({
-        used: 6,
-        limit: 30,
-        remaining: 24,
-      });
+      expect(json.data.creditsCharged).toBe(5);
+      expect(json.data.creditsRefunded).toBe(0);
+      expect(json.data.creditBalance).toBe(15);
+      expect(json.data.isFreeSessionAction).toBe(false);
+
+      expect(reserveCreditsForAiActionMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: TEST_USER_ID,
+          amount: 5,
+          actionType: "nl_search",
+          assumeVerified: true,
+        }),
+      );
+      expect(setSessionBucketMock).toHaveBeenCalledWith(
+        expect.stringMatching(new RegExp(`^paid:ai-search:${TEST_USER_ID}:[a-f0-9]{24}$`)),
+        7200,
+      );
 
       expect(hybridSearchJobsMock).toHaveBeenCalledWith({
         query: "magang backend golang remote di Jakarta",
@@ -482,6 +522,7 @@ describe("GET & POST /api/search/ai", () => {
             cacheHit: false,
             relaxed: false,
             resultCount: 1,
+            creditsCharged: 5,
           },
         }),
       );
@@ -491,8 +532,8 @@ describe("GET & POST /api/search/ai", () => {
       );
     });
 
-    it("does not swallow recordAiUsageLog error when charging vector search quota and still releases lock", async () => {
-      recordAiUsageLogMock.mockRejectedValue(new Error("db insert failed"));
+    it("returns 500 and releases lock when reserveCreditsForAiAction throws", async () => {
+      reserveCreditsForAiActionMock.mockRejectedValueOnce(new Error("db wallet failed"));
 
       const res = await POST(makePostRequest({ query: "magang backend golang" }));
       expect(res.status).toBe(500);
@@ -561,8 +602,7 @@ describe("GET & POST /api/search/ai", () => {
       );
     });
 
-    it("degrades gracefully when embedding fails, logs status: 'fallback', and does NOT consume hourly quota", async () => {
-      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+    it("degrades gracefully when embedding fails, logs status: 'fallback', and auto-refunds reserved credits", async () => {
       embedSearchQueryWithCacheMock.mockResolvedValue({
         embedding: null,
         cacheHit: false,
@@ -583,22 +623,28 @@ describe("GET & POST /api/search/ai", () => {
 
       const res = await POST(makePostRequest({ query: "magang backend golang remote" }));
       expect(res.status).toBe(200);
-      expect(res.headers.get("X-RateLimit-Remaining")).toBe("25");
+      expect(res.headers.get("X-RateLimit-Remaining")).toBe("5");
 
       const json = await res.json();
       expect(json.data.degradedMode).toBe(true);
       expect(json.data.degradedNotice).toBe(
-        "Pencarian semantik sedang dalam mode cadangan — hasil tetap diurutkan berdasarkan keahlian & kata kunci relevan.",
+        "Pencarian semantik sedang dalam mode cadangan — 5 kredit dikembalikan otomatis dan hasil tetap diurutkan berdasarkan keahlian & kata kunci relevan.",
       );
       expect(json.data.usedVectorSearch).toBe(false);
       expect(json.data.relaxed).toBe(true);
       expect(json.data.relaxedFilters).toEqual(["salaryMin"]);
       expect(json.data.items).toHaveLength(1);
-      expect(json.data.quota).toMatchObject({
-        used: 5,
-        limit: 30,
-        remaining: 25,
-      });
+      expect(json.data.creditsCharged).toBe(0);
+      expect(json.data.creditsRefunded).toBe(5);
+      expect(json.data.creditBalance).toBe(20);
+      expect(refundCreditsForAiActionMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: TEST_USER_ID,
+          amount: 5,
+          actionType: "nl_search",
+        }),
+      );
+      expect(setSessionBucketMock).not.toHaveBeenCalled();
 
       expect(hybridSearchJobsMock).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -622,13 +668,13 @@ describe("GET & POST /api/search/ai", () => {
             relaxed: true,
             resultCount: 1,
             degradedReason: "gemini_timeout",
+            creditsRefunded: 5,
           },
         }),
       );
     });
 
-    it("also degrades gracefully if embedSearchQueryWithCache rejects unexpectedly", async () => {
-      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+    it("also degrades gracefully and auto-refunds if embedSearchQueryWithCache rejects unexpectedly", async () => {
       embedSearchQueryWithCacheMock.mockRejectedValue(new Error("network down"));
       hybridSearchJobsMock.mockResolvedValue({
         items: [{ ...DEFAULT_JOB_ITEM, vectorSimilarity: null, relevanceScore: 74 }],
@@ -645,14 +691,18 @@ describe("GET & POST /api/search/ai", () => {
       const json = await res.json();
       expect(json.data.degradedMode).toBe(true);
       expect(json.data.items).toHaveLength(1);
-      expect(json.data.quota).toMatchObject({ used: 5, remaining: 25 });
+      expect(json.data.creditsCharged).toBe(0);
+      expect(json.data.creditsRefunded).toBe(5);
+      expect(json.data.creditBalance).toBe(20);
+      expect(refundCreditsForAiActionMock).toHaveBeenCalledTimes(1);
       expect(recordAiUsageLogMock).toHaveBeenCalledWith(
         expect.objectContaining({ status: "fallback" }),
       );
     });
 
-    it("does NOT charge hourly quota or log status:'success' when embedSearchQueryWithCache returns cacheHit: true (e.g. removing detected chips)", async () => {
-      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+    it("does NOT charge credits for chip adjustments (overrides) within an active 2h paid session", async () => {
+      hasActiveRateLimitBucketMock.mockResolvedValueOnce(true);
+      getCreditBalanceForUserMock.mockResolvedValueOnce(15);
       embedSearchQueryWithCacheMock.mockResolvedValue({
         embedding: [0.1, 0.2, 0.3],
         cacheHit: true,
@@ -668,15 +718,13 @@ describe("GET & POST /api/search/ai", () => {
       );
 
       expect(res.status).toBe(200);
-      expect(res.headers.get("X-RateLimit-Remaining")).toBe("25");
       const json = await res.json();
       expect(json.data.usedVectorSearch).toBe(true);
       expect(json.data.degradedMode).toBe(false);
-      expect(json.data.quota).toMatchObject({
-        used: 5,
-        limit: 30,
-        remaining: 25,
-      });
+      expect(json.data.creditsCharged).toBe(0);
+      expect(json.data.creditBalance).toBe(15);
+      expect(json.data.isFreeSessionAction).toBe(true);
+      expect(reserveCreditsForAiActionMock).not.toHaveBeenCalled();
       expect(recordAiUsageLogMock).not.toHaveBeenCalled();
     });
 
@@ -695,8 +743,7 @@ describe("GET & POST /api/search/ai", () => {
       expect(hybridSearchJobsMock).not.toHaveBeenCalled();
     });
 
-    it("still charges nl_search hourly quota when hybridSearchJobs throws after an uncached embedding call", async () => {
-      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+    it("auto-refunds reserved credits when hybridSearchJobs throws on a paid query and surfaces details.refunded", async () => {
       embedSearchQueryWithCacheMock.mockResolvedValue({
         embedding: [0.1, 0.2, 0.3],
         cacheHit: false,
@@ -707,12 +754,17 @@ describe("GET & POST /api/search/ai", () => {
 
       const res = await POST(makePostRequest({ query: "magang backend golang" }));
       expect(res.status).toBe(500);
-      expect(recordAiUsageLogMock).toHaveBeenCalledTimes(1);
+      const json = await res.json();
+      expect(json.error.details).toEqual({
+        refunded: true,
+        creditBalance: 20,
+      });
+      expect(refundCreditsForAiActionMock).toHaveBeenCalledTimes(1);
       expect(recordAiUsageLogMock).toHaveBeenCalledWith(
         expect.objectContaining({
           userId: TEST_USER_ID,
           actionType: "nl_search",
-          status: "success",
+          status: "error",
           metadataJson: expect.objectContaining({
             usedVectorSearch: true,
             cacheHit: false,
@@ -723,8 +775,8 @@ describe("GET & POST /api/search/ai", () => {
       expect(releaseInFlightLockMock).toHaveBeenCalledTimes(1);
     });
 
-    it("does NOT charge nl_search hourly quota when hybridSearchJobs throws after a cached embedding hit", async () => {
-      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+    it("does NOT refund or charge when hybridSearchJobs throws during a free 2h session continuation", async () => {
+      hasActiveRateLimitBucketMock.mockResolvedValueOnce(true);
       embedSearchQueryWithCacheMock.mockResolvedValue({
         embedding: [0.1, 0.2, 0.3],
         cacheHit: true,
@@ -733,13 +785,21 @@ describe("GET & POST /api/search/ai", () => {
       } satisfies EmbedSearchQueryResult);
       hybridSearchJobsMock.mockRejectedValueOnce(new Error("db query failed"));
 
-      const res = await POST(makePostRequest({ query: "magang backend golang" }));
+      const res = await POST(
+        makePostRequest({
+          query: "magang backend golang",
+          offset: 24,
+        }),
+      );
       expect(res.status).toBe(500);
+      expect(reserveCreditsForAiActionMock).not.toHaveBeenCalled();
+      expect(refundCreditsForAiActionMock).not.toHaveBeenCalled();
       expect(recordAiUsageLogMock).not.toHaveBeenCalled();
     });
 
-    it("supports incremental offset pagination up to 60 results and caps totalAvailable at 60", async () => {
-      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+    it("supports incremental offset pagination up to 60 results for free within active 2h session and caps totalAvailable at 60", async () => {
+      hasActiveRateLimitBucketMock.mockResolvedValue(true);
+      getCreditBalanceForUserMock.mockResolvedValue(15);
       embedSearchQueryWithCacheMock.mockResolvedValue({
         embedding: [0.1, 0.2, 0.3],
         cacheHit: true,
@@ -777,6 +837,9 @@ describe("GET & POST /api/search/ai", () => {
       expect(json.data.limit).toBe(12);
       expect(json.data.totalAvailable).toBe(60);
       expect(json.data.hasMore).toBe(true);
+      expect(json.data.creditsCharged).toBe(0);
+      expect(json.data.isFreeSessionAction).toBe(true);
+      expect(reserveCreditsForAiActionMock).not.toHaveBeenCalled();
       expect(hybridSearchJobsMock).toHaveBeenCalledWith(
         expect.objectContaining({
           limit: 12,
@@ -796,8 +859,9 @@ describe("GET & POST /api/search/ai", () => {
       }
     });
 
-    it("allows pagination on cached queries even when hourly quota remaining is 0 without calling Gemini", async () => {
-      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 30, limit: 30, remaining: 0 }));
+    it("allows free pagination within active 2h session even when wallet balance is 0, while requiring 5 credits if session is inactive", async () => {
+      hasActiveRateLimitBucketMock.mockResolvedValueOnce(true);
+      getCreditBalanceForUserMock.mockResolvedValueOnce(0);
       embedSearchQueryWithCacheMock.mockResolvedValueOnce({
         embedding: [0.1, 0.2, 0.3],
         cacheHit: true,
@@ -823,15 +887,28 @@ describe("GET & POST /api/search/ai", () => {
       );
 
       expect(res.status).toBe(200);
-      expect(embedSearchQueryWithCacheMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          cacheOnly: true,
-        }),
-      );
+      expect(reserveCreditsForAiActionMock).not.toHaveBeenCalled();
       expect(recordAiUsageLogMock).not.toHaveBeenCalled();
       const json = await res.json();
       expect(json.data.hasMore).toBe(false);
-      expect(json.data.quota).toMatchObject({ used: 30, limit: 30, remaining: 0 });
+      expect(json.data.creditBalance).toBe(0);
+      expect(json.data.creditsCharged).toBe(0);
+
+      // Without an active paid session, offset > 0 still enforces credit balance check
+      hasActiveRateLimitBucketMock.mockResolvedValueOnce(false);
+      reserveCreditsForAiActionMock.mockResolvedValueOnce({
+        ok: false,
+        balance: 0,
+        required: 5,
+      });
+      const expiredSessionRes = await POST(
+        makePostRequest({
+          query: "magang backend golang remote di Jakarta",
+          limit: 12,
+          offset: 24,
+        }),
+      );
+      expect(expiredSessionRes.status).toBe(402);
     });
   });
 });

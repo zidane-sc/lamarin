@@ -214,15 +214,17 @@ describe("Unified navbar & Lowongan + AI Search integration", () => {
         onAiValueChange: vi.fn(),
         onAiSubmit: vi.fn(),
         aiQuota: SAMPLE_QUOTA,
+        creditBalance: 20,
         detectedChips: [{ key: "skill", value: "Golang", label: "Golang" }],
         isAuthenticated: true,
         isVerifiedUser: true,
       }),
     );
 
-    expect(verifiedAiHtml).toContain("Sisa kuota:");
-    expect(verifiedAiHtml).toContain(">25<");
-    expect(verifiedAiHtml).toContain(">30<");
+    expect(verifiedAiHtml).toContain("Kredit / kueri baru");
+    expect(verifiedAiHtml).toContain("Saldo:");
+    expect(verifiedAiHtml).toContain(">20<");
+    expect(verifiedAiHtml).toContain("kredit");
     expect(verifiedAiHtml).toContain("Filter terdeteksi:");
     expect(verifiedAiHtml).toContain("Contoh pencarian:");
     expect(verifiedAiHtml).toContain("Temukan Loker");
@@ -282,7 +284,6 @@ describe("Unified navbar & Lowongan + AI Search integration", () => {
         userEmail: "mhs@kampus.ac.id",
         aiQueryInput: "magang backend golang",
         activeQuery: "magang backend golang",
-        quota: SAMPLE_QUOTA,
         searchResult: {
           query: "magang backend golang",
           detectedFilters: {
@@ -339,7 +340,6 @@ describe("Unified navbar & Lowongan + AI Search integration", () => {
         userEmail: "mhs@kampus.ac.id",
         aiQueryInput: "data analyst jakarta",
         activeQuery: "data analyst jakarta",
-        quota: SAMPLE_QUOTA,
         searchResult: {
           query: "data analyst jakarta",
           detectedFilters: {
@@ -393,7 +393,6 @@ describe("Unified navbar & Lowongan + AI Search integration", () => {
         userEmail: "mhs@kampus.ac.id",
         aiQueryInput: "data analyst jakarta",
         activeQuery: "data analyst jakarta",
-        quota: SAMPLE_QUOTA,
         searchResult: {
           query: "data analyst jakarta",
           detectedFilters: {

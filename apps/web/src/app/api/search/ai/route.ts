@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   type EmbedSearchQueryResult,
   embedSearchQueryWithCache,
@@ -5,16 +6,18 @@ import {
 } from "@lamarin/ai";
 import {
   type ActiveUnlockedCvRef,
-  AI_SEARCH_HOURLY_LIMIT,
-  type AiQuotaStatus,
+  CREDIT_COSTS,
   checkDbHealth,
   DEFAULT_AI_SEARCH_LIMIT,
   getActiveCvRefForUser,
-  getAiUsageQuotaStatus,
+  getCreditBalanceForUser,
   type HybridSearchResult,
   hybridSearchJobs,
   MAX_AI_SEARCH_LIMIT,
+  PAID_SEARCH_SESSION_TTL_SECONDS,
   recordAiUsageLog,
+  refundCreditsForAiAction,
+  reserveCreditsForAiAction,
 } from "@lamarin/db";
 import { requireVerifiedUser } from "@/lib/auth";
 import {
@@ -27,8 +30,10 @@ import {
 import {
   acquireInFlightLock,
   checkRateLimit,
+  hasActiveRateLimitBucket,
   rateLimitExceededResponse,
   releaseInFlightLock,
+  setSessionBucket,
 } from "@/lib/rate-limit";
 import { aiSearchRequestSchema, mergeNlFiltersWithOverrides } from "@/lib/search/ai-search";
 import { postgresQueryEmbeddingCache } from "@/lib/search/shared-cache";
@@ -40,38 +45,13 @@ export const maxDuration = 60;
 const BURST_RATE_LIMIT = 6;
 const BURST_WINDOW_SECONDS = 60;
 const IN_FLIGHT_LOCK_TTL_SECONDS = 30;
-const HOURLY_QUOTA_WINDOW_SECONDS = 3600;
 const ITERATIVE_SCAN_CACHE_TTL_MS = 5 * 60 * 1000;
-const DEGRADED_NOTICE_ID =
+const DEGRADED_NOTICE_BASE =
   "Pencarian semantik sedang dalam mode cadangan — hasil tetap diurutkan berdasarkan keahlian & kata kunci relevan.";
+const DEGRADED_NOTICE_REFUNDED =
+  "Pencarian semantik sedang dalam mode cadangan — 5 kredit dikembalikan otomatis dan hasil tetap diurutkan berdasarkan keahlian & kata kunci relevan.";
 
 let cachedIterativeScanSupport: { supported: boolean; expiresAt: number } | null = null;
-
-function buildHourlyQuotaHeaders(
-  quota: AiQuotaStatus,
-  options: { remainingOverride?: number; includeRetryAfter?: boolean } = {},
-): Record<string, string> {
-  const parsedResetMs = Date.parse(quota.resetAt);
-  const nowMs = Date.now();
-  const effectiveResetMs = Number.isFinite(parsedResetMs)
-    ? parsedResetMs
-    : nowMs + HOURLY_QUOTA_WINDOW_SECONDS * 1000;
-  const resetEpochSeconds = Math.ceil(effectiveResetMs / 1000);
-  const remaining = Math.max(0, options.remainingOverride ?? quota.remaining);
-
-  const headers: Record<string, string> = {
-    "X-RateLimit-Limit": String(quota.limit),
-    "X-RateLimit-Remaining": String(remaining),
-    "X-RateLimit-Reset": String(resetEpochSeconds),
-  };
-
-  if (options.includeRetryAfter) {
-    const retryAfterSeconds = Math.max(1, Math.ceil((effectiveResetMs - nowMs) / 1000));
-    headers["Retry-After"] = String(retryAfterSeconds);
-  }
-
-  return headers;
-}
 
 async function resolveIterativeScanSupport(): Promise<boolean> {
   const bypassCache = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
@@ -110,17 +90,15 @@ export async function GET() {
   }
 
   try {
-    const quota = await timing.measure("quota", () =>
-      getAiUsageQuotaStatus({
-        userId: auth.user.userId,
-        actionType: "nl_search",
-        limit: AI_SEARCH_HOURLY_LIMIT,
-        windowSeconds: HOURLY_QUOTA_WINDOW_SECONDS,
-      }),
+    const creditBalance = await timing.measure("db.credits.balance", () =>
+      getCreditBalanceForUser(auth.user.userId, { assumeVerified: true }),
     );
 
     return apiSuccess(
-      { quota },
+      {
+        creditBalance,
+        costPerQuery: CREDIT_COSTS.NL_SEARCH,
+      },
       {
         requestId,
         timing,
@@ -133,7 +111,7 @@ export async function GET() {
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
-      message: "Gagal memuat status kuota pencarian AI.",
+      message: "Gagal memuat saldo kredit pencarian AI.",
       requestId,
       timing,
     });
@@ -171,132 +149,156 @@ export async function POST(req: Request) {
   const offset = body.offset ?? 0;
   const remainingBudget = Math.max(1, MAX_AI_SEARCH_LIMIT - offset);
   const limit = Math.min(body.limit ?? DEFAULT_AI_SEARCH_LIMIT, remainingBudget);
-  const lockKey = `lock:ai-search:${userId}`;
-  let lockToken: string | null = null;
+
+  // Step 4: Burst rate limit check (6 req/min per user)
+  const burstRate = await timing.measure("ratelimit", () =>
+    checkRateLimit({
+      bucketKey: `api:search:ai:burst:${userId}`,
+      limit: BURST_RATE_LIMIT,
+      windowSeconds: BURST_WINDOW_SECONDS,
+    }),
+  );
+
+  if (!burstRate.allowed) {
+    return rateLimitExceededResponse(
+      burstRate,
+      "Terlalu banyak pencarian AI dalam satu menit. Tunggu sebentar lalu coba lagi.",
+      requestId,
+    );
+  }
+
+  // Step 5: Per-user in-flight lock
+  const lockBucketKey = `lock:ai-search:${userId}`;
+  const lockToken = await timing.measure("lock", () =>
+    acquireInFlightLock(lockBucketKey, IN_FLIGHT_LOCK_TTL_SECONDS),
+  );
+
+  if (!lockToken) {
+    return apiError({
+      code: "ANALYSIS_IN_PROGRESS",
+      status: 409,
+      message: "Pencarian AI sebelumnya masih diproses. Tunggu sebentar lalu coba lagi.",
+      requestId,
+      timing,
+    });
+  }
+
+  let reservedCredits = false;
+  let reservedBalance = 0;
+  let refundedInfo: { refunded: true; creditBalance: number } | null = null;
+  const spendIdempotencyKey = `ai:nl_search:${userId}:${requestId}`;
+  const querySessionHash = createHash("sha256")
+    .update(body.query.trim().toLowerCase(), "utf8")
+    .digest("hex")
+    .slice(0, 24);
+  const sessionBucketKey = `paid:ai-search:${userId}:${querySessionHash}`;
+
+  const refundReservedSearch = async (reason: string): Promise<number> => {
+    if (!reservedCredits) {
+      return reservedBalance;
+    }
+    try {
+      const refunded = await refundCreditsForAiAction({
+        userId,
+        amount: CREDIT_COSTS.NL_SEARCH,
+        actionType: "nl_search",
+        originalIdempotencyKey: spendIdempotencyKey,
+        description: `Refund otomatis Pencarian Pintar AI (${reason})`,
+        referenceId: querySessionHash,
+        metadataJson: { query: body.query, reason },
+      });
+      reservedCredits = false;
+      reservedBalance = refunded.balance;
+      refundedInfo = { refunded: true, creditBalance: refunded.balance };
+      return refunded.balance;
+    } catch {
+      return reservedBalance;
+    }
+  };
 
   try {
-    // Step 4: Burst rate limit (6 req / 60s per user)
-    const rl = await timing.measure("ratelimit", () =>
-      checkRateLimit({
-        bucketKey: `api:search:ai:burst:${userId}`,
-        limit: BURST_RATE_LIMIT,
-        windowSeconds: BURST_WINDOW_SECONDS,
-      }),
-    );
-
-    if (!rl.allowed) {
-      return rateLimitExceededResponse(
-        rl,
-        "Terlalu banyak pencarian dalam 1 menit. Tunggu sebentar sebelum mencoba lagi.",
-        requestId,
-      );
-    }
-
-    // Step 5: Acquire per-user in-flight lock to prevent hourly quota TOCTOU race
-    lockToken = await timing.measure("lock", () =>
-      acquireInFlightLock(lockKey, IN_FLIGHT_LOCK_TTL_SECONDS),
-    );
-
-    if (!lockToken) {
-      return apiError({
-        code: "ANALYSIS_IN_PROGRESS",
-        status: 409,
-        message: "Pencarian AI sebelumnya masih diproses. Tunggu sebentar lalu coba lagi.",
-        requestId,
-        timing,
-      });
-    }
-
-    // Step 6: Hourly quota check (30 uncached searches / hour)
-    const quota = await timing.measure("quota", () =>
-      getAiUsageQuotaStatus({
-        userId,
-        actionType: "nl_search",
-        limit: AI_SEARCH_HOURLY_LIMIT,
-        windowSeconds: HOURLY_QUOTA_WINDOW_SECONDS,
-      }),
-    );
-
-    // Step 7: Deterministic NL query parsing (0 Flash LLM calls) + override merge
+    // Step 6: Deterministic NL parser (0 LLM calls)
     const parsed = parseNaturalLanguageQuery(body.query);
     const {
       filters: effectiveFilters,
-      detectedChips: effectiveChips,
+      detectedChips,
       roleTerms: effectiveRoleTerms,
     } = mergeNlFiltersWithOverrides(parsed, body.overrides);
 
+    // Pagination ("Muat Lebih Banyak") & filter-chip edits on an already-paid query session stay free.
+    const isContinuationRequest = offset > 0 || body.overrides !== undefined;
+    const isFreeSessionAction = isContinuationRequest
+      ? await timing
+          .measure("session_check", () => hasActiveRateLimitBucket(sessionBucketKey))
+          .catch(() => false)
+      : false;
+
+    if (!isFreeSessionAction) {
+      const reservation = await timing.measure("db.credits.reserve", () =>
+        reserveCreditsForAiAction({
+          userId,
+          amount: CREDIT_COSTS.NL_SEARCH,
+          actionType: "nl_search",
+          description: `Pencarian Pintar AI · "${body.query.slice(0, 60)}"`,
+          idempotencyKey: spendIdempotencyKey,
+          referenceId: querySessionHash,
+          metadataJson: { query: body.query, offset },
+          assumeVerified: true,
+        }),
+      );
+
+      if (!reservation.ok) {
+        return apiError({
+          code: "INSUFFICIENT_CREDITS",
+          status: 402,
+          message: `Kredit kamu (${reservation.balance} kredit) belum cukup untuk Pencarian Pintar AI (${reservation.required} kredit).`,
+          requestId,
+          timing,
+          details: {
+            required: reservation.required,
+            balance: reservation.balance,
+          },
+        });
+      }
+
+      reservedCredits = true;
+      reservedBalance = reservation.balance;
+    } else {
+      reservedBalance = await getCreditBalanceForUser(userId, { assumeVerified: true }).catch(
+        () => 0,
+      );
+    }
+
     const cacheQuery = parsed.normalizedQuery || body.query;
-    const isQuotaExhausted = quota.remaining <= 0;
 
-    let embedRes: EmbedSearchQueryResult;
-    let activeCvRef: ActiveUnlockedCvRef | null;
-    let supportsIterativeScan: boolean;
-
-    if (isQuotaExhausted) {
-      // Allow pagination ("Muat Lebih Banyak") and chip adjustments on queries already in L1/L2 cache
-      // without invoking Gemini or charging quota; reject uncached queries with 429.
-      embedRes = await timing.measure("embed", async () => {
+    // Step 7: Query embedding with L1+L2 cache + active CV ref + iterative_scan capability
+    const [embedRes, activeCvRef, supportsIterativeScan]: [
+      EmbedSearchQueryResult,
+      ActiveUnlockedCvRef | null,
+      boolean,
+    ] = await Promise.all([
+      timing.measure("embed", async () => {
         try {
           return await embedSearchQueryWithCache({
             query: cacheQuery,
             sharedCache: postgresQueryEmbeddingCache,
-            cacheOnly: true,
           });
         } catch {
           return {
             embedding: null,
             cacheHit: false,
             usedVectorSearch: false,
-            degradedReason: "cache_miss",
+            degradedReason: "embedding_unavailable",
           };
         }
-      });
-
-      if (!embedRes.cacheHit) {
-        return apiError({
-          code: "RATE_LIMITED",
-          status: 429,
-          message: `Kuota pencarian AI jam ini (${quota.limit}/${quota.limit}) sudah penuh. Coba lagi nanti atau gunakan Cari Katalog gratis.`,
-          requestId,
-          timing,
-          headers: buildHourlyQuotaHeaders(quota, {
-            remainingOverride: 0,
-            includeRetryAfter: true,
-          }),
-        });
-      }
-
-      [activeCvRef, supportsIterativeScan] = await Promise.all([
-        timing.measure("cvref", () => getActiveCvRefForUser(userId).catch(() => null)),
-        timing.measure("db_cap", () => resolveIterativeScanSupport()),
-      ]);
-    } else {
-      // Steps 8 & 9: Query embedding with L1+L2 cache + active unlocked CV + iterative_scan capability in parallel
-      [embedRes, activeCvRef, supportsIterativeScan] = await Promise.all([
-        timing.measure("embed", async () => {
-          try {
-            return await embedSearchQueryWithCache({
-              query: cacheQuery,
-              sharedCache: postgresQueryEmbeddingCache,
-            });
-          } catch {
-            return {
-              embedding: null,
-              cacheHit: false,
-              usedVectorSearch: false,
-              degradedReason: "embedding_unavailable",
-            };
-          }
-        }),
-        timing.measure("cvref", () => getActiveCvRefForUser(userId).catch(() => null)),
-        timing.measure("db_cap", () => resolveIterativeScanSupport()),
-      ]);
-    }
+      }),
+      timing.measure("cvref", () => getActiveCvRefForUser(userId).catch(() => null)),
+      timing.measure("db_cap", () => resolveIterativeScanSupport()),
+    ]);
 
     const activeUnlockedCvId = activeCvRef?.id ?? null;
-    const quotaCharged = embedRes.usedVectorSearch && !embedRes.cacheHit;
 
-    // Step 10: Hybrid search in PostgreSQL (pgvector + trigram/FTS + progressive relaxation)
+    // Step 8: Hybrid search in PostgreSQL (pgvector + trigram/FTS + progressive relaxation)
     let searchResult: HybridSearchResult;
     try {
       searchResult = await timing.measure("db_hybrid", () =>
@@ -314,12 +316,15 @@ export async function POST(req: Request) {
         }),
       );
     } catch (searchError) {
-      if (quotaCharged) {
+      if (reservedCredits) {
+        await refundReservedSearch("gagal_query_db");
+      }
+      if (embedRes.usedVectorSearch && !embedRes.cacheHit) {
         const failureLatencyMs = Math.max(0, Math.round(performance.now() - startedAt));
         await recordAiUsageLog({
           userId,
           actionType: "nl_search",
-          status: "success",
+          status: "error",
           latencyMs: failureLatencyMs,
           metadataJson: {
             usedVectorSearch: true,
@@ -331,10 +336,23 @@ export async function POST(req: Request) {
       throw searchError;
     }
 
-    // Step 11: Usage logging + quota computation (only uncached vector embedding calls consume hourly quota)
-    const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+    let creditsCharged = reservedCredits ? CREDIT_COSTS.NL_SEARCH : 0;
+    let creditsRefunded = 0;
 
-    if (quotaCharged) {
+    // If we reserved credits for AI semantic search, but Gemini embedding failed completely, auto-refund!
+    if (reservedCredits && !embedRes.usedVectorSearch) {
+      await refundReservedSearch(embedRes.degradedReason ?? "embedding_unavailable");
+      creditsCharged = 0;
+      creditsRefunded = CREDIT_COSTS.NL_SEARCH;
+    } else if (!isFreeSessionAction && embedRes.usedVectorSearch) {
+      // Unlock 2h free pagination & filter-chip adjustments for this paid query
+      await setSessionBucket(sessionBucketKey, PAID_SEARCH_SESSION_TTL_SECONDS).catch(
+        () => undefined,
+      );
+    }
+
+    const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+    if (embedRes.usedVectorSearch && !embedRes.cacheHit) {
       await timing.measure("log", () =>
         recordAiUsageLog({
           userId,
@@ -346,8 +364,9 @@ export async function POST(req: Request) {
             cacheHit: false,
             relaxed: searchResult.relaxed,
             resultCount: searchResult.items.length,
+            creditsCharged,
           },
-        }),
+        }).catch(() => undefined),
       );
     } else if (!embedRes.usedVectorSearch) {
       await timing.measure("log", () =>
@@ -361,36 +380,27 @@ export async function POST(req: Request) {
             cacheHit: embedRes.cacheHit,
             relaxed: searchResult.relaxed,
             resultCount: searchResult.items.length,
-            degradedReason: embedRes.degradedReason ?? null,
+            degradedReason: embedRes.degradedReason ?? "vector_unavailable",
+            creditsRefunded,
           },
         }).catch(() => undefined),
       );
     }
 
-    const updatedQuota: AiQuotaStatus = quotaCharged
-      ? {
-          used: quota.used + 1,
-          limit: quota.limit,
-          remaining: Math.max(0, quota.remaining - 1),
-          resetAt: quota.resetAt,
-        }
-      : {
-          used: quota.used,
-          limit: quota.limit,
-          remaining: quota.remaining,
-          resetAt: quota.resetAt,
-        };
-
-    const degradedMode = !embedRes.usedVectorSearch;
-    const degradedNotice = degradedMode ? DEGRADED_NOTICE_ID : null;
-    const totalAvailable = Math.min(searchResult.totalCandidates, MAX_AI_SEARCH_LIMIT);
-    const hasMore = offset + searchResult.items.length < totalAvailable;
+    const totalAvailable = Math.min(
+      MAX_AI_SEARCH_LIMIT,
+      Math.max(offset + searchResult.items.length, searchResult.totalCandidates),
+    );
+    const hasMore =
+      searchResult.items.length > 0 &&
+      offset + searchResult.items.length < totalAvailable &&
+      offset + searchResult.items.length < MAX_AI_SEARCH_LIMIT;
 
     return apiSuccess(
       {
         query: body.query,
         detectedFilters: effectiveFilters,
-        detectedChips: effectiveChips,
+        detectedChips,
         items: searchResult.items,
         totalAvailable,
         hasMore,
@@ -400,30 +410,48 @@ export async function POST(req: Request) {
         relaxedFilters: searchResult.relaxedFilters,
         relaxationMessage: searchResult.relaxationMessage,
         usedVectorSearch: searchResult.usedVectorSearch,
-        degradedMode,
-        degradedNotice,
-        quota: updatedQuota,
+        degradedMode: !searchResult.usedVectorSearch,
+        degradedNotice: searchResult.usedVectorSearch
+          ? null
+          : creditsRefunded > 0
+            ? DEGRADED_NOTICE_REFUNDED
+            : DEGRADED_NOTICE_BASE,
+        creditsCharged,
+        creditsRefunded,
+        creditBalance: reservedBalance,
+        isFreeSessionAction,
       },
       {
         requestId,
         timing,
         headers: {
+          ...burstRate.headers,
           "Cache-Control": "private, no-store",
-          ...buildHourlyQuotaHeaders(updatedQuota),
         },
       },
     );
   } catch {
+    if (reservedCredits) {
+      await refundReservedSearch("error_tak_terduga");
+    }
+    if (refundedInfo) {
+      return apiError({
+        code: "INTERNAL_ERROR",
+        status: 500,
+        message: `Gagal menjalankan Pencarian Pintar AI. ${CREDIT_COSTS.NL_SEARCH} kredit telah dikembalikan otomatis.`,
+        requestId,
+        timing,
+        details: refundedInfo,
+      });
+    }
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
-      message: "Gagal menjalankan pencarian pintar saat ini. Silakan coba lagi.",
+      message: "Gagal menjalankan Pencarian Pintar AI. Silakan coba lagi.",
       requestId,
       timing,
     });
   } finally {
-    if (lockToken) {
-      await releaseInFlightLock(lockKey, lockToken).catch(() => undefined);
-    }
+    await releaseInFlightLock(lockBucketKey, lockToken).catch(() => undefined);
   }
 }

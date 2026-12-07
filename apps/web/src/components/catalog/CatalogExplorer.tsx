@@ -10,6 +10,7 @@ import type {
   UserJobPreferencesRecord,
   WorkMode,
 } from "@lamarin/db";
+import { CREDIT_COSTS } from "@lamarin/db/credits";
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -26,6 +27,7 @@ import {
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
+import { CreditConfirmDialog } from "@/components/credits/CreditConfirmDialog";
 import { AiSearchResultsPanel } from "@/components/search/AiSearchResultsPanel";
 import { useAiJobSearch } from "@/components/search/useAiJobSearch";
 import { Button } from "@/components/ui/Button";
@@ -149,6 +151,7 @@ export interface CatalogExplorerProps {
   initialSearchTab?: JobsSearchTab;
   initialAiQuery?: string;
   initialAiQuota?: AiQuotaStatus | null;
+  initialCreditBalance?: number | null;
   isAuthenticated: boolean;
   isVerifiedUser?: boolean;
   userEmail?: string | null;
@@ -168,6 +171,7 @@ export function CatalogExplorer({
   initialSearchTab = "catalog",
   initialAiQuery = "",
   initialAiQuota = null,
+  initialCreditBalance = null,
   isAuthenticated,
   isVerifiedUser = false,
   userEmail = null,
@@ -215,6 +219,7 @@ export function CatalogExplorer({
     isVerifiedUser,
     initialQuery: initialAiQuery,
     initialQuota: initialAiQuota,
+    initialCreditBalance,
     autoSearchOnMount: initialSearchTab === "ai",
     onQueryCommitted: (committedQuery) => {
       syncAiUrl(committedQuery);
@@ -1057,12 +1062,29 @@ export function CatalogExplorer({
         detectedChips={aiSearch.detectedChips}
         relaxedFilters={aiSearch.searchResult?.relaxed ? aiSearch.searchResult.relaxedFilters : []}
         aiQuota={aiSearch.quota}
+        creditBalance={aiSearch.creditBalance}
         isAiLoading={aiSearch.isLoading}
         aiValidationError={aiSearch.validationError}
         hasAiError={Boolean(aiSearch.errorState)}
         isAuthenticated={isAuthenticated}
         isVerifiedUser={isVerifiedUser}
         userEmail={userEmail}
+      />
+
+      <CreditConfirmDialog
+        open={Boolean(aiSearch.pendingConfirmSearch)}
+        title="Konfirmasi Pencarian Pintar AI"
+        description={
+          aiSearch.pendingConfirmSearch
+            ? `Pencarian semantik untuk "${aiSearch.pendingConfirmSearch.query}" akan menggunakan ${CREDIT_COSTS.NL_SEARCH} kredit. Klik "Muat Lebih Banyak" dan ubah chip filter setelah hasil muncul tetap gratis.`
+            : ""
+        }
+        costCredits={CREDIT_COSTS.NL_SEARCH}
+        currentBalance={aiSearch.creditBalance}
+        confirmLabel={`Temukan Loker (-${CREDIT_COSTS.NL_SEARCH} Kredit)`}
+        allowSessionSkip
+        onConfirm={aiSearch.confirmPendingSearch}
+        onClose={aiSearch.cancelPendingSearch}
       />
 
       {activeTab === "ai" ? (
@@ -1072,7 +1094,6 @@ export function CatalogExplorer({
           userEmail={userEmail}
           aiQueryInput={aiSearch.queryInput}
           activeQuery={aiSearch.activeQuery}
-          quota={aiSearch.quota}
           searchResult={aiSearch.searchResult}
           detectedChips={aiSearch.detectedChips}
           hasSearched={aiSearch.hasSearched}

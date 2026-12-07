@@ -1,4 +1,4 @@
-import { isValidUuid, unlockCvShareForUser } from "@lamarin/db";
+import { claimAutoMissionForUser, isValidUuid, unlockCvShareForUser } from "@lamarin/db";
 import { z } from "zod";
 import { requireVerifiedUser } from "@/lib/auth";
 import {
@@ -71,13 +71,32 @@ export async function POST(req: Request, context: RouteContext) {
       });
     }
 
-    return apiSuccess(unlocked, {
-      requestId,
-      timing,
-      headers: {
-        "Cache-Control": "no-store",
+    const shareMission =
+      typeof claimAutoMissionForUser === "function"
+        ? await claimAutoMissionForUser({
+            userId: auth.user.userId,
+            missionKey: "share_cv_score",
+            assumeVerified: true,
+          }).catch(() => null)
+        : null;
+
+    const shareMissionBonus =
+      shareMission?.ok && !shareMission.alreadyClaimed ? shareMission.creditsAwarded : 0;
+
+    return apiSuccess(
+      {
+        ...unlocked,
+        shareMissionBonus,
+        ...(shareMission?.ok ? { creditBalance: shareMission.balance } : {}),
       },
-    });
+      {
+        requestId,
+        timing,
+        headers: {
+          "Cache-Control": "no-store",
+        },
+      },
+    );
   } catch {
     return apiError({
       code: "INTERNAL_ERROR",

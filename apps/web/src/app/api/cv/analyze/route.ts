@@ -14,11 +14,17 @@ import {
 } from "@lamarin/ai";
 import {
   type AiQuotaStatus,
+  activateCvProfileByIdForUser,
+  CREDIT_COSTS,
   type CvProfileClientDto,
-  findCvBySha256ForUser,
+  findExistingCvDuplicateForUser,
   getAiUsageQuotaStatus,
+  getCreditBalanceForUser,
   recordAiUsageLog,
+  refundCreditsForAiAction,
+  reserveCreditsForAiAction,
   saveAnalyzedCvProfile,
+  tryCompleteReferralAfterCvReview,
 } from "@lamarin/db";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
@@ -35,7 +41,6 @@ import { createAdminSupabaseClient } from "@/lib/supabase/admin";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const CV_REVIEW_DAILY_LIMIT = 10 as const;
 const CV_REVIEW_DAILY_ATTEMPT_LIMIT = 15 as const;
 const CV_REVIEW_WINDOW_SECONDS = 86_400 as const;
 const CV_REVIEW_BURST_LIMIT = 5 as const;
@@ -265,6 +270,9 @@ export async function POST(req: Request) {
     }
   }
 
+  const rawForceReanalyze = formData.get("forceReanalyze");
+  const forceReanalyze = rawForceReanalyze === "1" || rawForceReanalyze === "true";
+
   const bytes = new Uint8Array(await rawFile.arrayBuffer());
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_CV_PDF_BYTES) {
     return apiError({
@@ -344,48 +352,37 @@ export async function POST(req: Request) {
   }
 
   try {
-    const cached = await timing.measure("db.cv.sha256", () =>
-      findCvBySha256ForUser(userId, fileSha256, targetRole),
-    );
-    if (cached) {
-      return apiSuccess(
-        {
-          cv: cached,
-          cached: true,
-          usedOcrFallback: false,
-        },
-        {
-          status: 200,
-          requestId,
-          timing,
-          headers: {
-            "Cache-Control": "no-store",
-          },
-        },
+    if (!forceReanalyze) {
+      const duplicate = await timing.measure("db.cv.sha256", () =>
+        findExistingCvDuplicateForUser(userId, fileSha256, targetRole),
       );
-    }
+      if (duplicate.exactMatch) {
+        const activated = duplicate.exactMatch.isActive
+          ? duplicate.exactMatch
+          : ((await activateCvProfileByIdForUser(userId, duplicate.exactMatch.id)) ??
+            duplicate.exactMatch);
+        const creditBalance = await getCreditBalanceForUser(userId, { assumeVerified: true }).catch(
+          () => null,
+        );
 
-    const quota = await timing.measure("db.cv.quota", () =>
-      getAiUsageQuotaStatus({
-        userId,
-        actionType: "cv_review",
-        limit: CV_REVIEW_DAILY_LIMIT,
-        windowSeconds: CV_REVIEW_WINDOW_SECONDS,
-      }),
-    );
-
-    if (quota.remaining <= 0) {
-      return apiError({
-        code: "RATE_LIMITED",
-        status: 429,
-        message: "Batas analisis CV harian tercapai (maksimal 10 kali per hari). Coba lagi besok.",
-        requestId,
-        timing,
-        headers: buildDailyQuotaHeaders(quota, {
-          remainingOverride: 0,
-          includeRetryAfter: true,
-        }),
-      });
+        return apiSuccess(
+          {
+            cv: activated,
+            cached: true,
+            usedOcrFallback: false,
+            creditsCharged: 0,
+            ...(creditBalance !== null ? { creditBalance } : {}),
+          },
+          {
+            status: 200,
+            requestId,
+            timing,
+            headers: {
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
     }
 
     const attemptQuota = await timing.measure("db.cv.attemptQuota", () =>
@@ -394,7 +391,7 @@ export async function POST(req: Request) {
         actionType: "cv_review",
         limit: CV_REVIEW_DAILY_ATTEMPT_LIMIT,
         windowSeconds: CV_REVIEW_WINDOW_SECONDS,
-        includeStatuses: ["success", "error"],
+        includeStatuses: ["error"],
       }),
     );
 
@@ -403,7 +400,7 @@ export async function POST(req: Request) {
         code: "RATE_LIMITED",
         status: 429,
         message:
-          "Batas percobaan analisis CV harian tercapai. Pastikan file PDF jelas lalu coba lagi besok.",
+          "Batas percobaan gagal analisis CV harian tercapai. Pastikan file PDF jelas lalu coba lagi besok.",
         requestId,
         timing,
         headers: buildDailyQuotaHeaders(attemptQuota, {
@@ -412,6 +409,57 @@ export async function POST(req: Request) {
         }),
       });
     }
+
+    const spendIdempotencyKey = `ai:cv_review:${userId}:${requestId}`;
+    const reservation = await timing.measure("db.credits.reserve", () =>
+      reserveCreditsForAiAction({
+        userId,
+        amount: CREDIT_COSTS.CV_REVIEW,
+        actionType: "cv_review",
+        description: targetRole
+          ? `AI CV Review · Target ${targetRole}`
+          : "AI CV Review (Upload PDF)",
+        idempotencyKey: spendIdempotencyKey,
+        referenceId: fileSha256,
+        metadataJson: {
+          fileSha256,
+          forceReanalyze,
+          targetRole: targetRole ?? null,
+        },
+        assumeVerified: true,
+      }),
+    );
+
+    if (!reservation.ok) {
+      return apiError({
+        code: "INSUFFICIENT_CREDITS",
+        status: 402,
+        message: `Kredit kamu (${reservation.balance} kredit) belum cukup untuk AI CV Review yang membutuhkan ${reservation.required} kredit.`,
+        requestId,
+        timing,
+        details: {
+          required: reservation.required,
+          balance: reservation.balance,
+        },
+      });
+    }
+
+    const refundReservedCredits = async (reason: string): Promise<number> => {
+      try {
+        const refunded = await refundCreditsForAiAction({
+          userId,
+          amount: CREDIT_COSTS.CV_REVIEW,
+          actionType: "cv_review",
+          originalIdempotencyKey: spendIdempotencyKey,
+          description: `Refund otomatis AI CV Review (${reason})`,
+          referenceId: fileSha256,
+          metadataJson: { reason },
+        });
+        return refunded.balance;
+      } catch {
+        return reservation.balance;
+      }
+    };
 
     const startedAt = Date.now();
 
@@ -426,12 +474,14 @@ export async function POST(req: Request) {
       );
     } catch (err) {
       if (err instanceof InvalidPdfError || isNamedError(err, "InvalidPdfError")) {
+        const refundedBalance = await refundReservedCredits("pdf_tidak_valid");
         return apiError({
           code: "VALIDATION_ERROR",
           status: 400,
-          message: err instanceof Error && err.message ? err.message : "Dokumen PDF tidak valid.",
+          message: `${err instanceof Error && err.message ? err.message : "Dokumen PDF tidak valid."} ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis.`,
           requestId,
           timing,
+          details: { refunded: true, creditBalance: refundedBalance },
         });
       }
       if (err instanceof UnreadablePdfError || isNamedError(err, "UnreadablePdfError")) {
@@ -452,15 +502,14 @@ export async function POST(req: Request) {
             // Best-effort error log
           }
         }
+        const refundedBalance = await refundReservedCredits("pdf_tidak_terbaca");
         return apiError({
           code: "VALIDATION_ERROR",
           status: 422,
-          message:
-            err instanceof Error && err.message
-              ? err.message
-              : "Teks PDF tidak dapat dibaca. Pastikan PDF tidak terkunci atau terlalu buram.",
+          message: `${err instanceof Error && err.message ? err.message : "Teks PDF tidak dapat dibaca. Pastikan PDF tidak terkunci atau terlalu buram."} ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis.`,
           requestId,
           timing,
+          details: { refunded: true, creditBalance: refundedBalance },
         });
       }
       if (err instanceof PdfOcrUnavailableError || isNamedError(err, "PdfOcrUnavailableError")) {
@@ -478,17 +527,18 @@ export async function POST(req: Request) {
         } catch {
           // Best-effort error log
         }
+        const refundedBalance = await refundReservedCredits("ocr_sibuk");
         return apiError({
           code: "AI_UNAVAILABLE",
           status: 503,
-          message:
-            err instanceof Error && err.message
-              ? err.message
-              : "Layanan AI untuk membaca PDF hasil pindai sedang tidak tersedia. Silakan coba lagi sebentar lagi.",
+          message: `${err instanceof Error && err.message ? err.message : "Layanan AI untuk membaca PDF hasil pindai sedang tidak tersedia."} ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis.`,
           requestId,
           timing,
+          details: { refunded: true, creditBalance: refundedBalance },
         });
       }
+
+      await refundReservedCredits("pdf_gagal");
       throw err;
     }
 
@@ -520,13 +570,14 @@ export async function POST(req: Request) {
       } catch {
         // Best-effort error log
       }
+      const refundedBalance = await refundReservedCredits("ai_sibuk");
       return apiError({
         code: "AI_UNAVAILABLE",
         status: 503,
-        message:
-          "Layanan AI CV Review sedang tidak tersedia sementara. Silakan coba lagi sebentar lagi.",
+        message: `Layanan AI CV Review sedang sibuk sementara. ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis ke saldomu.`,
         requestId,
         timing,
+        details: { refunded: true, creditBalance: refundedBalance },
       });
     }
 
@@ -562,13 +613,14 @@ export async function POST(req: Request) {
       } catch {
         // Best-effort error log
       }
+      const refundedBalance = await refundReservedCredits("embedding_sibuk");
       return apiError({
         code: "AI_UNAVAILABLE",
         status: 503,
-        message:
-          "Layanan AI untuk pencocokan CV sedang tidak tersedia. Silakan coba lagi sebentar lagi.",
+        message: `Layanan AI pencocokan CV sedang sibuk sementara. ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis ke saldomu.`,
         requestId,
         timing,
+        details: { refunded: true, creditBalance: refundedBalance },
       });
     }
 
@@ -631,12 +683,14 @@ export async function POST(req: Request) {
           // Best-effort orphan file cleanup
         }
       }
+      const refundedBalance = await refundReservedCredits("gagal_simpan");
       return apiError({
         code: "INTERNAL_ERROR",
         status: 500,
-        message: "Gagal menyimpan hasil analisis CV. Silakan coba lagi.",
+        message: `Gagal menyimpan hasil analisis CV. ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis.`,
         requestId,
         timing,
+        details: { refunded: true, creditBalance: refundedBalance },
       });
     }
 
@@ -653,25 +707,39 @@ export async function POST(req: Request) {
         },
       });
     } catch {
-      // Best-effort usage audit log
+      // Best-effort usage log
     }
+
+    const referralRes = await tryCompleteReferralAfterCvReview(userId).catch(() => ({
+      completed: false,
+      inviteeCreditsAwarded: 0,
+      inviteeBalance: undefined,
+    }));
+
+    const finalBalance =
+      typeof referralRes.inviteeBalance === "number"
+        ? referralRes.inviteeBalance
+        : await getCreditBalanceForUser(userId, { assumeVerified: true }).catch(
+            () => reservation.balance + (referralRes.inviteeCreditsAwarded ?? 0),
+          );
 
     return apiSuccess(
       {
         cv: saved,
         cached: false,
         usedOcrFallback: extracted.usedOcrFallback,
-        usedFallbackAnalysis: false,
+        creditsCharged: CREDIT_COSTS.CV_REVIEW,
+        creditBalance: finalBalance,
+        referralRewarded: referralRes.completed,
+        referralBonusCredits: referralRes.inviteeCreditsAwarded,
       },
       {
         status: 201,
         requestId,
         timing,
         headers: {
+          ...burstRl.headers,
           "Cache-Control": "no-store",
-          ...buildDailyQuotaHeaders(quota, {
-            remainingOverride: Math.max(0, quota.remaining - 1),
-          }),
         },
       },
     );
@@ -679,15 +747,11 @@ export async function POST(req: Request) {
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
-      message: "Gagal memproses analisis CV. Silakan coba lagi.",
+      message: "Terjadi kesalahan saat memproses analisis CV. Silakan coba lagi.",
       requestId,
       timing,
     });
   } finally {
-    try {
-      await releaseInFlightLock(lockBucketKey, lockToken);
-    } catch {
-      // Ignore lock release failure during cleanup
-    }
+    await releaseInFlightLock(lockBucketKey, lockToken).catch(() => undefined);
   }
 }

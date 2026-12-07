@@ -1,8 +1,15 @@
 "use client";
 
 import type { DetectedFilterChip } from "@lamarin/ai";
-import type { AiQuotaStatus, CategoryCluster, EmploymentType, WorkMode } from "@lamarin/db";
-import { ArrowRight, RotateCcw, Search, Sparkles, X } from "lucide-react";
+import type {
+  AiQuotaStatus,
+  CategoryCluster,
+  EmploymentType,
+  RelaxedFilterKey,
+  WorkMode,
+} from "@lamarin/db";
+import { CREDIT_COSTS } from "@lamarin/db/credits";
+import { ArrowRight, Coins, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
@@ -68,6 +75,7 @@ export interface SearchCapsuleProps {
   detectedChips?: readonly DetectedFilterChip[];
   relaxedFilters?: readonly RelaxedFilterKey[];
   aiQuota?: AiQuotaStatus | null;
+  creditBalance?: number | null;
   isAiLoading?: boolean;
   aiValidationError?: string | null;
   hasAiError?: boolean;
@@ -94,6 +102,7 @@ export function SearchCapsule({
   detectedChips = [],
   relaxedFilters = [],
   aiQuota = null,
+  creditBalance = null,
   isAiLoading = false,
   aiValidationError = null,
   hasAiError = false,
@@ -253,28 +262,40 @@ export function SearchCapsule({
               <span className="text-xs font-medium text-[#0F766E]">Memperbarui hasil…</span>
             ) : null
           ) : isVerifiedUser ? (
-            aiQuota ? (
-              <p className="text-xs font-medium text-[#5B6779]">
-                Sisa kuota:{" "}
-                <span
-                  className={cn(
-                    "tnum-strict font-semibold",
-                    aiQuota.remaining <= 0 ? "text-[#BE123C]" : "text-[#0F766E]",
-                  )}
-                >
-                  {aiQuota.remaining}
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#5B6779]">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-2.5 py-0.5 font-semibold text-[#0F766E]">
+                <Coins className="h-3 w-3" aria-hidden="true" />
+                <span>
+                  <span className="tnum-strict">{CREDIT_COSTS.NL_SEARCH}</span> Kredit / kueri baru
                 </span>
-                /<span className="tnum-strict font-medium text-[#334155]">{aiQuota.limit}</span>{" "}
-                pencarian per jam
-              </p>
-            ) : (
-              <span className="text-xs font-medium text-[#5B6779]">Memuat kuota pencarian AI…</span>
-            )
+              </span>
+              {typeof creditBalance === "number" ? (
+                <span>
+                  Saldo:{" "}
+                  <Link
+                    href="/credits"
+                    className={cn(
+                      "font-bold hover:underline",
+                      creditBalance < CREDIT_COSTS.NL_SEARCH ? "text-[#BE123C]" : "text-[#0F766E]",
+                    )}
+                  >
+                    <span className="tnum-strict">{creditBalance}</span> kredit
+                  </Link>
+                </span>
+              ) : aiQuota ? (
+                <span>
+                  Sisa:{" "}
+                  <span className="tnum-strict font-semibold text-[#0F766E]">
+                    {aiQuota.remaining}
+                  </span>
+                </span>
+              ) : null}
+            </div>
           ) : isAuthenticated ? (
             <span className="text-xs font-semibold text-[#B45309]">Perlu verifikasi email</span>
           ) : (
             <span className="text-xs font-medium text-[#5B6779]">
-              Gratis dengan akun terverifikasi
+              +{20} kredit gratis setelah daftar &amp; verifikasi
             </span>
           )}
         </div>

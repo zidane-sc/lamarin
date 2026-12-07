@@ -565,6 +565,99 @@ export async function getActiveCvStorageInfoForUser(
   return rows[0] ?? null;
 }
 
+export interface DuplicateCvCheckResult {
+  exactMatch: CvProfileClientDto | null;
+  anySameFileMatch: CvProfileClientDto | null;
+}
+
+export async function findExistingCvDuplicateForUser(
+  userId: string,
+  fileSha256: string,
+  targetRole?: string | null,
+): Promise<DuplicateCvCheckResult> {
+  if (!isValidUuid(userId)) {
+    return { exactMatch: null, anySameFileMatch: null };
+  }
+
+  const normalizedHash = fileSha256.trim().toLowerCase();
+  if (normalizedHash.length === 0) {
+    return { exactMatch: null, anySameFileMatch: null };
+  }
+
+  const normalizedUserId = userId.trim();
+  const rows = await db
+    .select(CV_CLIENT_SOURCE_COLUMNS)
+    .from(cvProfiles)
+    .where(and(eq(cvProfiles.userId, normalizedUserId), eq(cvProfiles.fileSha256, normalizedHash)))
+    .orderBy(desc(cvProfiles.isActive), desc(cvProfiles.createdAt))
+    .limit(10);
+
+  if (rows.length === 0) {
+    return { exactMatch: null, anySameFileMatch: null };
+  }
+
+  const normalizedTargetRole = toTrimmedStringOrNull(targetRole)?.toLowerCase() ?? null;
+  const exactRow = rows.find((row) => {
+    if (normalizedTargetRole !== null) {
+      return (row.targetRole ?? "").trim().toLowerCase() === normalizedTargetRole;
+    }
+    return row.targetRoleSource === "auto_detected" || !toTrimmedStringOrNull(row.targetRole);
+  });
+
+  const firstRow = rows[0] ?? null;
+
+  return {
+    exactMatch: exactRow ? projectCvProfileForClient(exactRow) : null,
+    anySameFileMatch: firstRow ? projectCvProfileForClient(firstRow) : null,
+  };
+}
+
+export async function activateCvProfileByIdForUser(
+  userId: string,
+  cvId: string,
+): Promise<CvProfileClientDto | null> {
+  if (!isValidUuid(userId) || !isValidUuid(cvId)) {
+    return null;
+  }
+
+  const normalizedUserId = userId.trim();
+  const normalizedCvId = cvId.trim();
+
+  const updatedRow = await db.transaction(async (tx) => {
+    const existingRows = await tx
+      .select({ id: cvProfiles.id })
+      .from(cvProfiles)
+      .where(and(eq(cvProfiles.id, normalizedCvId), eq(cvProfiles.userId, normalizedUserId)))
+      .limit(1);
+
+    if (!existingRows[0]) {
+      return null;
+    }
+
+    const now = new Date();
+    await tx
+      .update(cvProfiles)
+      .set({
+        isActive: false,
+        updatedAt: now,
+      })
+      .where(and(eq(cvProfiles.userId, normalizedUserId), eq(cvProfiles.isActive, true)));
+
+    const activatedRows = await tx
+      .update(cvProfiles)
+      .set({
+        isActive: true,
+        updatedAt: now,
+      })
+      .where(and(eq(cvProfiles.id, normalizedCvId), eq(cvProfiles.userId, normalizedUserId)))
+      .returning(CV_CLIENT_SOURCE_COLUMNS);
+
+    return activatedRows[0] ?? null;
+  });
+
+  return updatedRow ? projectCvProfileForClient(updatedRow) : null;
+}
+
 export async function findCvBySha256ForUser(
   userId: string,
   fileSha256: string,

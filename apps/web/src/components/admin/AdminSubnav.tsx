@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Cpu } from "lucide-react";
+import { Activity, Coins, Cpu } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/components/ui/cn";
@@ -15,6 +15,11 @@ const ADMIN_ROUTES = [
     href: "/admin/ai-usage",
     label: "Monitoring AI & Kuota",
     icon: Cpu,
+  },
+  {
+    href: "/admin/credits",
+    label: "Misi & Kredit",
+    icon: Coins,
   },
 ] as const;
 

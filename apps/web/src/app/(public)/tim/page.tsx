@@ -18,14 +18,14 @@ import { Monogram } from "@/components/ui/Monogram";
 export const metadata: Metadata = {
   title: "Tim Pembuat & Arsitektur — LamarIn",
   description:
-    "Kenali tim pengembang mahasiswa, misi sosial, prinsip produk, serta arsitektur ringkas LamarIn yang transparan dan gratis untuk pencari kerja awal.",
+    "Kenali tim pengembang mahasiswa, misi sosial, prinsip produk, serta arsitektur ringkas LamarIn yang transparan dengan katalog gratis selamanya dan fitur AI berbasis kredit.",
 };
 
 const PRODUCT_PRINCIPLES = [
   {
-    title: "Gratis & Transparan",
+    title: "Katalog Gratis & Sistem Transparan",
     description:
-      "Seluruh alat bantu karir disediakan gratis untuk mahasiswa Indonesia. Setiap bobot kecocokan lowongan dan aspek evaluasi CV dijelaskan secara terbuka.",
+      "Katalog lowongan, Pelacak Lamaran, dan Smart Cover Letter gratis 100% tanpa langganan. Fitur AI memakai sistem kredit fleksibel dengan +20 kredit awal serta misi gratis.",
     icon: Compass,
   },
   {
@@ -170,7 +170,7 @@ export default function TimPage() {
                 className="mt-3 text-xl font-extrabold leading-snug tracking-tight text-white sm:text-2xl"
               >
                 &ldquo;Membantu mahasiswa &amp; lulusan baru Indonesia melamar lebih terarah dengan
-                AI yang transparan dan gratis.&rdquo;
+                AI yang transparan dan katalog gratis.&rdquo;
               </h2>
               <p className="mt-2.5 text-sm leading-relaxed text-white/80">
                 Banyak kandidat pemula sebenarnya memiliki proyek kuliah, lomba, dan pengalaman

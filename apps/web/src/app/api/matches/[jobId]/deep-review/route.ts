@@ -1,16 +1,19 @@
 import { computeJobMatchScore, generateDeepMatchAdvice } from "@lamarin/ai";
 import {
-  type AiQuotaStatus,
+  CREDIT_COSTS,
   type DeepMatchAdvice,
   getActiveCvProfileForUser,
-  getAiUsageQuotaStatus,
+  getCreditBalanceForUser,
   getJobDetailById,
   getJobMatchReviewForUser,
   getJobVectorSimilarityForCv,
   getUserJobPreferences,
   isValidUuid,
   recordAiUsageLog,
+  refundCreditsForAiAction,
+  reserveCreditsForAiAction,
   saveDeepMatchAdvice,
+  type UserJobPreferencesRecord,
 } from "@lamarin/db";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
@@ -27,8 +30,6 @@ import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const DEEP_MATCH_DAILY_LIMIT = 5 as const;
-const DEEP_MATCH_WINDOW_SECONDS = 86_400 as const;
 const DEEP_MATCH_BURST_LIMIT = 5 as const;
 const DEEP_MATCH_BURST_WINDOW_SECONDS = 60 as const;
 const DEEP_MATCH_INFLIGHT_LOCK_SECONDS = 65 as const;
@@ -36,31 +37,6 @@ const DEEP_MATCH_INFLIGHT_LOCK_SECONDS = 65 as const;
 type RouteContext = {
   params: Promise<{ jobId: string }>;
 };
-
-function buildDailyQuotaHeaders(
-  quota: AiQuotaStatus,
-  options: { remainingOverride?: number; includeRetryAfter?: boolean } = {},
-): Record<string, string> {
-  const parsedResetMs = Date.parse(quota.resetAt);
-  const nowMs = Date.now();
-  const effectiveResetMs = Number.isFinite(parsedResetMs)
-    ? parsedResetMs
-    : nowMs + DEEP_MATCH_WINDOW_SECONDS * 1000;
-  const resetEpochSeconds = Math.ceil(effectiveResetMs / 1000);
-  const remaining = Math.max(0, options.remainingOverride ?? quota.remaining);
-
-  const headers: Record<string, string> = {
-    "X-RateLimit-Limit": String(quota.limit),
-    "X-RateLimit-Remaining": String(remaining),
-    "X-RateLimit-Reset": String(resetEpochSeconds),
-  };
-
-  if (options.includeRetryAfter) {
-    headers["Retry-After"] = String(Math.max(1, Math.ceil((effectiveResetMs - nowMs) / 1000)));
-  }
-
-  return headers;
-}
 
 export async function POST(req: Request, context: RouteContext) {
   const requestId = generateRequestId();
@@ -110,6 +86,9 @@ export async function POST(req: Request, context: RouteContext) {
     );
 
     if (existing?.deepAdviceJson) {
+      const creditBalance = await getCreditBalanceForUser(userId, { assumeVerified: true }).catch(
+        () => null,
+      );
       return apiSuccess(
         {
           jobId,
@@ -124,6 +103,8 @@ export async function POST(req: Request, context: RouteContext) {
             matchedSkills: existing.matchedSkills,
             missingSkills: existing.missingSkills,
           },
+          creditsCharged: 0,
+          ...(creditBalance !== null ? { creditBalance } : {}),
         },
         {
           requestId,
@@ -181,14 +162,14 @@ export async function POST(req: Request, context: RouteContext) {
       return apiError({
         code: "ANALYSIS_IN_PROGRESS",
         status: 409,
-        message: "Permintaan saran mendalam sebelumnya masih diproses. Mohon tunggu sebentar.",
+        message: "Saran taktis AI sebelumnya masih diproses. Mohon tunggu sebentar.",
         requestId,
         timing,
       });
     }
 
     try {
-      const recheckedExisting = await timing.measure("db.match.recheck", () =>
+      const doubleChecked = await timing.measure("db.match.recheck", () =>
         getJobMatchReviewForUser({
           userId,
           cvId: cv.id,
@@ -196,21 +177,26 @@ export async function POST(req: Request, context: RouteContext) {
         }),
       );
 
-      if (recheckedExisting?.deepAdviceJson) {
+      if (doubleChecked?.deepAdviceJson) {
+        const creditBalance = await getCreditBalanceForUser(userId, { assumeVerified: true }).catch(
+          () => null,
+        );
         return apiSuccess(
           {
             jobId,
             cvId: cv.id,
             cached: true,
-            advice: recheckedExisting.deepAdviceJson,
+            advice: doubleChecked.deepAdviceJson,
             scores: {
-              overallScore: recheckedExisting.overallScore,
-              vectorScore: recheckedExisting.vectorScore,
-              skillScore: recheckedExisting.skillScore,
-              fitScore: recheckedExisting.fitScore,
-              matchedSkills: recheckedExisting.matchedSkills,
-              missingSkills: recheckedExisting.missingSkills,
+              overallScore: doubleChecked.overallScore,
+              vectorScore: doubleChecked.vectorScore,
+              skillScore: doubleChecked.skillScore,
+              fitScore: doubleChecked.fitScore,
+              matchedSkills: doubleChecked.matchedSkills,
+              missingSkills: doubleChecked.missingSkills,
             },
+            creditsCharged: 0,
+            ...(creditBalance !== null ? { creditBalance } : {}),
           },
           {
             requestId,
@@ -222,91 +208,135 @@ export async function POST(req: Request, context: RouteContext) {
         );
       }
 
-      const activeExisting = recheckedExisting ?? existing;
-
-      const job = await timing.measure("db.job.detail", () => getJobDetailById(jobId, null));
-      if (!job) {
+      const job = await timing.measure("db.job.detail", () => getJobDetailById(jobId));
+      if (job?.status !== "active") {
         return apiError({
           code: "NOT_FOUND",
           status: 404,
-          message: "Lowongan tidak ditemukan.",
+          message: "Lowongan tidak ditemukan atau sudah tidak aktif.",
           requestId,
           timing,
         });
       }
 
-      const quota = await timing.measure("db.match.quota", () =>
-        getAiUsageQuotaStatus({
+      const spendIdempotencyKey = `ai:deep_match:${userId}:${cv.id}:${jobId}:${requestId}`;
+      const reservation = await timing.measure("db.credits.reserve", () =>
+        reserveCreditsForAiAction({
           userId,
+          amount: CREDIT_COSTS.DEEP_MATCH,
           actionType: "deep_match",
-          limit: DEEP_MATCH_DAILY_LIMIT,
-          windowSeconds: DEEP_MATCH_WINDOW_SECONDS,
+          description: `Saran Taktis AI · ${job.title}`,
+          idempotencyKey: spendIdempotencyKey,
+          referenceId: jobId,
+          metadataJson: { jobId, cvId: cv.id },
+          assumeVerified: true,
         }),
       );
 
-      if (quota.remaining <= 0) {
+      if (!reservation.ok) {
         return apiError({
-          code: "RATE_LIMITED",
-          status: 429,
-          message:
-            "Batas saran mendalam harian tercapai (maksimal 5 kali per hari). Coba lagi besok.",
+          code: "INSUFFICIENT_CREDITS",
+          status: 402,
+          message: `Kredit kamu (${reservation.balance} kredit) belum cukup untuk Saran Taktis AI (${reservation.required} kredit).`,
           requestId,
           timing,
-          headers: buildDailyQuotaHeaders(quota, {
-            remainingOverride: 0,
-            includeRetryAfter: true,
-          }),
+          details: {
+            required: reservation.required,
+            balance: reservation.balance,
+          },
         });
       }
 
-      const [userPrefs, vectorSimilarity] = await Promise.all([
-        activeExisting
-          ? Promise.resolve(null)
-          : timing.measure("db.profile.prefs", () =>
-              getUserJobPreferences(userId).catch(() => null),
-            ),
-        activeExisting
-          ? Promise.resolve(null)
-          : timing.measure("db.match.similarity", () =>
-              getJobVectorSimilarityForCv({
-                userId,
-                cvProfileId: cv.id,
-                jobId,
-              }),
-            ),
-      ]);
-
-      const matchPrefs = resolveMatchPreferences(cv.parsedProfile, userPrefs);
-
-      const scores = activeExisting
-        ? {
-            overallScore: activeExisting.overallScore,
-            vectorScore: activeExisting.vectorScore,
-            skillScore: activeExisting.skillScore,
-            fitScore: activeExisting.fitScore,
-            matchedSkills: activeExisting.matchedSkills,
-            missingSkills: activeExisting.missingSkills,
-          }
-        : computeJobMatchScore({
-            vectorSimilarity,
-            cvSkills: cv.parsedProfile.skills,
-            jobRequiredSkills: job.requiredSkills,
-            jobPreferredSkills: job.preferredSkills,
-            cvCluster: matchPrefs.clusters[0] ?? null,
-            cvClusters: matchPrefs.clusters,
-            jobCluster: job.categoryCluster,
-            cvCity: matchPrefs.city,
-            jobCity: job.city,
-            jobWorkMode: job.workMode,
-            cvPreferredWorkMode: matchPrefs.preferredWorkMode,
-            cvYearsOfExperience: cv.parsedProfile.years_of_experience,
-            jobExperienceLevel: job.experienceLevel,
-            cvPreferredRoles: matchPrefs.preferredRoles,
-            cvPreferredEmploymentTypes: matchPrefs.preferredEmploymentTypes,
-            cvPreferredExperienceLevels: matchPrefs.preferredExperienceLevels,
-            jobTitle: job.title,
-            jobEmploymentType: job.employmentType,
+      const refundReservedCredits = async (reason: string): Promise<number> => {
+        try {
+          const refunded = await refundCreditsForAiAction({
+            userId,
+            amount: CREDIT_COSTS.DEEP_MATCH,
+            actionType: "deep_match",
+            originalIdempotencyKey: spendIdempotencyKey,
+            description: `Refund otomatis Saran Taktis AI (${reason})`,
+            referenceId: jobId,
+            metadataJson: { jobId, reason },
           });
+          return refunded.balance;
+        } catch {
+          return reservation.balance;
+        }
+      };
+
+      const activeExisting = doubleChecked;
+
+      let userPrefs: UserJobPreferencesRecord | null = null;
+      let vectorSimilarity: number | null = null;
+      let scores: {
+        overallScore: number;
+        vectorScore: number;
+        skillScore: number;
+        fitScore: number;
+        matchedSkills: string[];
+        missingSkills: string[];
+      };
+
+      try {
+        [userPrefs, vectorSimilarity] = await Promise.all([
+          activeExisting
+            ? Promise.resolve(null)
+            : timing.measure("db.profile.prefs", () =>
+                getUserJobPreferences(userId).catch(() => null),
+              ),
+          activeExisting
+            ? Promise.resolve(null)
+            : timing.measure("db.match.similarity", () =>
+                getJobVectorSimilarityForCv({
+                  userId,
+                  cvProfileId: cv.id,
+                  jobId,
+                }),
+              ),
+        ]);
+
+        const matchPrefs = resolveMatchPreferences(cv.parsedProfile, userPrefs);
+
+        scores = activeExisting
+          ? {
+              overallScore: activeExisting.overallScore,
+              vectorScore: activeExisting.vectorScore,
+              skillScore: activeExisting.skillScore,
+              fitScore: activeExisting.fitScore,
+              matchedSkills: activeExisting.matchedSkills,
+              missingSkills: activeExisting.missingSkills,
+            }
+          : computeJobMatchScore({
+              vectorSimilarity,
+              cvSkills: cv.parsedProfile.skills,
+              jobRequiredSkills: job.requiredSkills,
+              jobPreferredSkills: job.preferredSkills,
+              cvCluster: matchPrefs.clusters[0] ?? null,
+              cvClusters: matchPrefs.clusters,
+              jobCluster: job.categoryCluster,
+              cvCity: matchPrefs.city,
+              jobCity: job.city,
+              jobWorkMode: job.workMode,
+              cvPreferredWorkMode: matchPrefs.preferredWorkMode,
+              cvYearsOfExperience: cv.parsedProfile.years_of_experience,
+              jobExperienceLevel: job.experienceLevel,
+              cvPreferredRoles: matchPrefs.preferredRoles,
+              cvPreferredEmploymentTypes: matchPrefs.preferredEmploymentTypes,
+              cvPreferredExperienceLevels: matchPrefs.preferredExperienceLevels,
+              jobTitle: job.title,
+              jobEmploymentType: job.employmentType,
+            });
+      } catch {
+        const refundedBalance = await refundReservedCredits("gagal_skor");
+        return apiError({
+          code: "INTERNAL_ERROR",
+          status: 500,
+          message: `Gagal menghitung skor kecocokan. ${CREDIT_COSTS.DEEP_MATCH} kredit telah dikembalikan otomatis.`,
+          requestId,
+          timing,
+          details: { refunded: true, creditBalance: refundedBalance },
+        });
+      }
 
       const startedAt = Date.now();
       let advice: DeepMatchAdvice;
@@ -347,25 +377,38 @@ export async function POST(req: Request, context: RouteContext) {
         } catch {
           // Best-effort error log
         }
+        const refundedBalance = await refundReservedCredits("ai_sibuk");
         return apiError({
           code: "AI_UNAVAILABLE",
           status: 503,
-          message:
-            "Layanan saran mendalam AI sedang tidak tersedia. Silakan coba lagi sebentar lagi.",
+          message: `Layanan Saran Taktis AI sedang sibuk sementara. ${CREDIT_COSTS.DEEP_MATCH} kredit telah dikembalikan otomatis ke saldomu.`,
           requestId,
           timing,
+          details: { refunded: true, creditBalance: refundedBalance },
         });
       }
 
-      await timing.measure("db.match.saveDeep", () =>
-        saveDeepMatchAdvice({
-          userId,
-          cvId: cv.id,
-          jobId,
-          advice,
-          scores,
-        }),
-      );
+      try {
+        await timing.measure("db.match.saveDeep", () =>
+          saveDeepMatchAdvice({
+            userId,
+            cvId: cv.id,
+            jobId,
+            advice,
+            scores,
+          }),
+        );
+      } catch {
+        const refundedBalance = await refundReservedCredits("gagal_simpan");
+        return apiError({
+          code: "INTERNAL_ERROR",
+          status: 500,
+          message: `Gagal menyimpan Saran Taktis AI. ${CREDIT_COSTS.DEEP_MATCH} kredit telah dikembalikan otomatis.`,
+          requestId,
+          timing,
+          details: { refunded: true, creditBalance: refundedBalance },
+        });
+      }
 
       const latencyMs = Date.now() - startedAt;
       try {
@@ -389,15 +432,15 @@ export async function POST(req: Request, context: RouteContext) {
           cached: false,
           advice,
           scores,
+          creditsCharged: CREDIT_COSTS.DEEP_MATCH,
+          creditBalance: reservation.balance,
         },
         {
           requestId,
           timing,
           headers: {
             "Cache-Control": "no-store",
-            ...buildDailyQuotaHeaders(quota, {
-              remainingOverride: Math.max(0, quota.remaining - 1),
-            }),
+            ...burstRl.headers,
           },
         },
       );

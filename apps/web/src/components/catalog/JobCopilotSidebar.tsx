@@ -1,4 +1,9 @@
-import { getActiveCvRefForUser, getJobDetailById, type JobDetailDto } from "@lamarin/db";
+import {
+  getActiveCvRefForUser,
+  getCreditBalanceForUser,
+  getJobDetailById,
+  type JobDetailDto,
+} from "@lamarin/db";
 import { ArrowRight, CheckCircle2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { DeepAdviceClientCard } from "@/components/cv/DeepAdviceClientCard";
@@ -14,9 +19,12 @@ export interface JobCopilotSidebarProps {
 export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
   const session = await getAuthSessionContext().catch(() => null);
-  const activeCvRef = session?.isVerified
-    ? await getActiveCvRefForUser(session.userId).catch(() => null)
-    : null;
+  const [activeCvRef, initialCreditBalance] = session?.isVerified
+    ? await Promise.all([
+        getActiveCvRefForUser(session.userId).catch(() => null),
+        getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null),
+      ])
+    : [null, null];
 
   const userDetail = session?.isVerified
     ? await getJobDetailById(job.id, {
@@ -48,7 +56,8 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
           Siapkan Lamaran Lebih Tepat untuk Posisi Ini
         </h2>
         <p className="mt-1.5 text-xs leading-relaxed text-white/80">
-          Satu akun gratis membuka seluruh asisten lamaran untuk{" "}
+          Satu akun membuka pelacak lamaran &amp; draf surat gratis 100%, ditambah{" "}
+          <strong className="font-semibold text-white">+20 kredit awal AI</strong> untuk{" "}
           <span className="font-semibold text-white">{job.title}</span> di {portalLabel}:
         </p>
 
@@ -103,7 +112,9 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
           href={authActionHref}
           className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-4 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2DD4BF]"
         >
-          <span>{!session ? "Masuk Gratis & Aktifkan →" : "Verifikasi Email & Aktifkan →"}</span>
+          <span>
+            {!session ? "Daftar / Masuk (+20 Kredit) →" : "Verifikasi Email & Aktifkan →"}
+          </span>
         </Link>
       </div>
     );
@@ -264,6 +275,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
         initialAdvice={deepAdvice}
         hasCv={Boolean(activeCvRef)}
         isShareUnlocked
+        initialCreditBalance={initialCreditBalance}
         loginHref={authActionHref}
       />
 

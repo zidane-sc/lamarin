@@ -1,9 +1,13 @@
+import { CREDIT_COSTS, CREDIT_MISSIONS } from "@lamarin/db";
 import {
   ArrowRight,
   CheckCircle2,
+  Coins,
   FileSearch,
+  Gift,
   Layers,
   Lock,
+  RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -134,9 +138,9 @@ const PRIVACY_COMMITMENTS = [
     icon: Trash2,
   },
   {
-    title: "100% Gratis untuk Mahasiswa",
+    title: "Katalog & Tracker Gratis, AI Berbasis Kredit",
     description:
-      "Seluruh fitur evaluasi CV, pencocokan lowongan, hingga pelacak lamaran bebas biaya langganan tanpa skor yang dikunci di balik paywall.",
+      "Jelajahi seluruh lowongan, pelacak lamaran, dan draf Smart Cover Letter gratis selamanya tanpa langganan bulanan. Fitur AI menggunakan kredit dengan +20 kredit awal & misi harian gratis.",
     icon: ShieldCheck,
   },
 ] as const;
@@ -215,7 +219,9 @@ export default function CaraKerjaPage() {
                 </div>
                 <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
                   <p className="tnum-strict text-2xl font-extrabold text-[#2DD4BF]">100%</p>
-                  <p className="mt-0.5 text-xs font-medium text-white/85">Gratis untuk Mahasiswa</p>
+                  <p className="mt-0.5 text-xs font-medium text-white/85">
+                    Katalog &amp; Tracker Gratis
+                  </p>
                 </div>
               </div>
             </div>
@@ -465,6 +471,107 @@ export default function CaraKerjaPage() {
           </div>
         </section>
 
+        {/* Section 3.5: Credit System & Free Core */}
+        <section
+          aria-labelledby="credit-system-heading"
+          className="rounded-[16px] border border-[#E5E7EB] bg-white p-6 shadow-card sm:p-8"
+        >
+          <div className="flex flex-col justify-between gap-4 border-b border-[#E5E7EB] pb-5 lg:flex-row lg:items-end">
+            <div className="max-w-2xl">
+              <Chip variant="teal">Transparansi Sistem Kredit</Chip>
+              <h2
+                id="credit-system-heading"
+                className="mt-2.5 text-2xl font-bold tracking-tight text-[#111827]"
+              >
+                Katalog &amp; Tracker <span className="tnum-strict">100%</span> Gratis, AI Berbasis
+                Kredit
+              </h2>
+              <p className="mt-1.5 text-sm leading-relaxed text-[#5B6779]">
+                Penjelajahan lowongan, Pelacak Lamaran, dan Smart Cover Letter selalu gratis tanpa
+                langganan bulanan. Kredit hanya dipakai saat menjalankan analisis AI, dan otomatis
+                kembali jika proses gagal.
+              </p>
+            </div>
+
+            <Link
+              href="/credits"
+              className={buttonVariants({
+                variant: "secondary",
+                size: "md",
+                className: "min-h-[44px] w-full shrink-0 sm:w-auto",
+              })}
+            >
+              <Coins className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+              <span>Buka Dompet &amp; Misi Kredit</span>
+            </Link>
+          </div>
+
+          <div className="mt-6 grid gap-4 md:grid-cols-3">
+            <article className="rounded-[12px] border border-[#E5E7EB] bg-[#F9FAFB] p-5">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#F0FDFA] text-[#0F766E]">
+                <Coins className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h3 className="mt-3 text-base font-bold text-[#111827]">Tarif Kredit AI Jelas</h3>
+              <ul className="mt-2 space-y-1.5 text-sm text-[#5B6779]">
+                <li>
+                  <strong className="text-[#111827]">AI CV Review:</strong>{" "}
+                  <span className="tnum-strict font-bold text-[#0F766E]">
+                    {CREDIT_COSTS.CV_REVIEW}
+                  </span>{" "}
+                  kredit (re-aktivasi PDF lama gratis)
+                </li>
+                <li>
+                  <strong className="text-[#111827]">Pencarian Pintar AI:</strong>{" "}
+                  <span className="tnum-strict font-bold text-[#0F766E]">
+                    {CREDIT_COSTS.NL_SEARCH}
+                  </span>{" "}
+                  kredit (pagination &amp; chip edit 2 jam gratis)
+                </li>
+                <li>
+                  <strong className="text-[#111827]">Saran Taktis AI:</strong>{" "}
+                  <span className="tnum-strict font-bold text-[#0F766E]">
+                    {CREDIT_COSTS.DEEP_MATCH}
+                  </span>{" "}
+                  kredit (buka ulang cache gratis selamanya)
+                </li>
+              </ul>
+            </article>
+
+            <article className="rounded-[12px] border border-[#E5E7EB] bg-[#F9FAFB] p-5">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#F0FDFA] text-[#0F766E]">
+                <Gift className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h3 className="mt-3 text-base font-bold text-[#111827]">
+                Kredit Gratis Tanpa Wajib Top Up
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#5B6779]">
+                Akun terverifikasi langsung memperoleh{" "}
+                <strong className="text-[#111827]">
+                  +{CREDIT_MISSIONS.SIGNUP_VERIFIED} kredit awal
+                </strong>
+                , plus misi Lengkapi Profil (+{CREDIT_MISSIONS.COMPLETE_PROFILE}), Bagikan Skor CV
+                (+{CREDIT_MISSIONS.SHARE_CV_SCORE}), Check-In Harian (+
+                {CREDIT_MISSIONS.DAILY_CHECKIN_BASE}/hari), bukti interaksi YouTube (+
+                {CREDIT_MISSIONS.YOUTUBE_ENGAGEMENT}), dan referral.
+              </p>
+            </article>
+
+            <article className="rounded-[12px] border border-[#E5E7EB] bg-[#F9FAFB] p-5">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#F0FDFA] text-[#0F766E]">
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <h3 className="mt-3 text-base font-bold text-[#111827]">
+                Auto-Refund &amp; Katalog Gratis
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#5B6779]">
+                Jika pembacaan PDF, OCR pindai, atau layanan AI mengalami gangguan sementara, kredit
+                otomatis dikembalikan ke dompetmu. Katalog lowongan, Ringkasan Peran, dan Smart
+                Cover Letter selalu <strong className="text-[#111827]">0 kredit</strong>.
+              </p>
+            </article>
+          </div>
+        </section>
+
         {/* Section 4: Privacy & Full User Control */}
         <section
           aria-labelledby="privacy-heading"
@@ -479,7 +586,7 @@ export default function CaraKerjaPage() {
                 id="privacy-heading"
                 className="mt-3 text-2xl font-bold tracking-tight text-white"
               >
-                Privasi CV Terjaga, Gratis Selamanya untuk Mahasiswa
+                Privasi CV Terjaga, Katalog Gratis Selamanya
               </h2>
               <p className="mt-1.5 text-sm leading-relaxed text-white/80">
                 Kepercayaan pelamar adalah prioritas utama kami. Kamu selalu memiliki kendali penuh

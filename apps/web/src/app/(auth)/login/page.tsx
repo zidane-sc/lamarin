@@ -17,6 +17,7 @@ interface LoginPageProps {
     tab?: string;
     next?: string;
     error?: string;
+    ref?: string;
   }>;
 }
 
@@ -34,10 +35,16 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   const params = await searchParams;
   const initialTab = params.tab === "register" ? "register" : "login";
   const nextPath = safeRedirectPath(params.next, "/cv");
+  const initialReferralCode = params.ref?.trim().toUpperCase() || null;
 
   return (
     <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-5 lg:px-6">
-      <AuthPanel initialTab={initialTab} nextPath={nextPath} initialError={params.error ?? null} />
+      <AuthPanel
+        initialTab={initialTab}
+        nextPath={nextPath}
+        initialError={params.error ?? null}
+        initialReferralCode={initialReferralCode}
+      />
     </section>
   );
 }

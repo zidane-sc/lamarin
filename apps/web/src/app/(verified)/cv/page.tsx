@@ -1,5 +1,6 @@
 import {
   getActiveCvProfileForUser,
+  getCreditBalanceForUser,
   getUserJobPreferences,
   listSavedApplicationsForUser,
 } from "@lamarin/db";
@@ -28,10 +29,11 @@ export default async function VerifiedCvPage() {
     redirect(`/verify-email?email=${encodeURIComponent(session.email)}`);
   }
 
-  const [cv, savedApplicationsRes, userPrefs] = await Promise.all([
+  const [cv, savedApplicationsRes, userPrefs, initialCreditBalance] = await Promise.all([
     getActiveCvProfileForUser(session.userId),
     listSavedApplicationsForUser({ userId: session.userId, limit: 100 }).catch(() => null),
     getUserJobPreferences(session.userId).catch(() => null),
+    getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null),
   ]);
 
   const initialSavedJobMap: Record<string, SavedBookmarkRef> = {};
@@ -52,6 +54,7 @@ export default async function VerifiedCvPage() {
         initialSavedJobMap={initialSavedJobMap}
         preferredRoles={userPrefs?.preferredRoles ?? []}
         preferredSalaryMin={userPrefs?.preferredSalaryMin ?? null}
+        initialCreditBalance={initialCreditBalance}
       />
     </main>
   );

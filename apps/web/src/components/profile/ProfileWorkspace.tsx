@@ -1,12 +1,14 @@
 "use client";
 
 import type { CategoryCluster, EmploymentType, ExperienceLevel, WorkMode } from "@lamarin/db";
+import { CREDIT_COSTS } from "@lamarin/db/credits";
 import {
   AlertCircle,
   ArrowRight,
   Briefcase,
   Check,
   CheckCircle2,
+  Coins,
   Compass,
   Eye,
   EyeOff,
@@ -46,6 +48,7 @@ import {
   WORK_MODE_LABELS,
   WORK_MODES,
 } from "@/lib/catalog/format";
+import { CREDITS_UPDATED_EVENT, dispatchCreditsUpdated } from "@/lib/credits/client";
 import type { ProfileOverviewDto, ProfileSettingsClientDto } from "@/lib/profile/overview";
 import { isValidEmail, MIN_PASSWORD_LENGTH } from "@/lib/validation/auth";
 import {
@@ -74,6 +77,8 @@ interface PatchProfileApiResponse extends ApiErrorPayload {
   data?: {
     profile?: ProfileSettingsClientDto;
     matchesRecalculated?: boolean;
+    profileMissionBonus?: number;
+    creditBalance?: number;
   };
 }
 
@@ -219,20 +224,6 @@ function formatDateId(isoString: string): string {
     day: "numeric",
     month: "long",
     year: "numeric",
-    timeZone: "Asia/Jakarta",
-  }).format(new Date(parsed));
-}
-
-function formatQuotaResetTime(isoString: string): string {
-  const parsed = Date.parse(isoString);
-  if (Number.isNaN(parsed)) {
-    return "";
-  }
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
     timeZone: "Asia/Jakarta",
   }).format(new Date(parsed));
 }
@@ -512,14 +503,24 @@ export function ProfileWorkspace({
       }
 
       const updatedProfile = json.data.profile;
+      const nextBalance =
+        typeof json.data.creditBalance === "number" ? json.data.creditBalance : undefined;
+      if (nextBalance !== undefined) {
+        dispatchCreditsUpdated(nextBalance);
+      }
       setOverview((prev) => ({
         ...prev,
         profile: updatedProfile,
+        ...(nextBalance !== undefined ? { creditBalance: nextBalance } : {}),
       }));
       setFullNameInput(updatedProfile.fullName ?? "");
+      const bonusNote =
+        json.data.profileMissionBonus && json.data.profileMissionBonus > 0
+          ? ` Selamat! Misi Lengkapi Profil selesai (+${json.data.profileMissionBonus} kredit).`
+          : "";
       setProfileFeedback({
         tone: "match",
-        message: "Nama tampilan akun berhasil diperbarui.",
+        message: `Nama tampilan akun berhasil diperbarui.${bonusNote}`,
       });
       router.refresh();
     } catch {
@@ -641,9 +642,15 @@ export function ProfileWorkspace({
       }
 
       const updatedProfile = json.data.profile;
+      const nextBalance =
+        typeof json.data.creditBalance === "number" ? json.data.creditBalance : undefined;
+      if (nextBalance !== undefined) {
+        dispatchCreditsUpdated(nextBalance);
+      }
       setOverview((prev) => ({
         ...prev,
         profile: updatedProfile,
+        ...(nextBalance !== undefined ? { creditBalance: nextBalance } : {}),
       }));
       setPreferredCityInput(updatedProfile.preferredCity ?? "");
       setPreferredWorkModeInput(updatedProfile.preferredWorkMode);
@@ -661,9 +668,13 @@ export function ProfileWorkspace({
       const recalculatedNote = json.data.matchesRecalculated
         ? " Skor kecocokan CV aktifmu sudah diperbarui otomatis."
         : "";
+      const bonusNote =
+        json.data.profileMissionBonus && json.data.profileMissionBonus > 0
+          ? ` Bonus misi Lengkapi Profil +${json.data.profileMissionBonus} kredit masuk ke dompetmu!`
+          : "";
       setPrefsFeedback({
         tone: "match",
-        message: `Preferensi lowongan tersimpan.${recalculatedNote}`,
+        message: `Preferensi lowongan tersimpan.${recalculatedNote}${bonusNote}`,
       });
     } catch {
       setPrefsFeedback({
@@ -989,23 +1000,22 @@ export function ProfileWorkspace({
     }
   }
 
-  const quotaRows = [
-    {
-      label: "AI CV Review",
-      period: "Harian",
-      quota: overview.quotas.cvReview,
-    },
-    {
-      label: "Saran Taktis Mendalam",
-      period: "Harian",
-      quota: overview.quotas.deepMatch,
-    },
-    {
-      label: "Pencarian Pintar AI",
-      period: "Per jam",
-      quota: overview.quotas.nlSearch,
-    },
-  ];
+  const [liveCreditBalance, setLiveCreditBalance] = useState<number>(overview.creditBalance ?? 0);
+
+  useEffect(() => {
+    setLiveCreditBalance(overview.creditBalance ?? 0);
+  }, [overview.creditBalance]);
+
+  useEffect(() => {
+    function handleCreditsUpdated(event: Event) {
+      const custom = event as CustomEvent<{ balance?: number }>;
+      if (typeof custom.detail?.balance === "number" && Number.isFinite(custom.detail.balance)) {
+        setLiveCreditBalance(custom.detail.balance);
+      }
+    }
+    window.addEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+    return () => window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+  }, []);
 
   return (
     <div className="min-h-[calc(100vh-144px)] bg-[#F5F7FA]">
@@ -2370,49 +2380,53 @@ export function ProfileWorkspace({
               )}
             </div>
 
-            {/* AI Quota Card */}
+            {/* Credit Wallet Card */}
             <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[#111827]">Kuota Fitur AI</h2>
-                <span className="text-xs font-medium text-[#5B6779]">100% Gratis</span>
+                <h2 className="text-sm font-bold text-[#111827]">Dompet Kredit AI</h2>
+                <Chip variant="teal">
+                  <Coins className="h-3 w-3" aria-hidden="true" />
+                  <span className="tnum-strict">{liveCreditBalance}</span>
+                </Chip>
               </div>
 
-              <div className="mt-3.5 space-y-3.5">
-                {quotaRows.map((row) => {
-                  const pct =
-                    row.quota.limit > 0
-                      ? Math.min(100, Math.round((row.quota.used / row.quota.limit) * 100))
-                      : 0;
-                  return (
-                    <div key={row.label} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-[#334155]">{row.label}</span>
-                        <span className="text-[#5B6779]">
-                          Sisa{" "}
-                          <span className="tnum-strict font-bold text-[#111827]">
-                            {row.quota.remaining}
-                          </span>{" "}
-                          dari <span className="tnum-strict">{row.quota.limit}</span> ({row.period})
-                        </span>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-all",
-                            row.quota.remaining === 0 ? "bg-[#F59E0B]" : "bg-[#0F766E]",
-                          )}
-                          style={{ width: `${Math.max(pct, row.quota.used > 0 ? 6 : 0)}%` }}
-                        />
-                      </div>
-                      {row.quota.remaining === 0 ? (
-                        <p className="text-[11px] text-[#B45309]">
-                          Reset pada {formatQuotaResetTime(row.quota.resetAt)} WIB
-                        </p>
-                      ) : null}
-                    </div>
-                  );
+              <p className="mt-2 text-xs leading-relaxed text-[#5B6779]">
+                Katalog lowongan, tracker lamaran, dan draf surat lamaran tetap{" "}
+                <strong className="text-[#111827]">100% gratis</strong>. Kredit dipakai untuk:
+              </p>
+
+              <ul className="mt-3 space-y-1.5 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-xs">
+                <li className="flex items-center justify-between text-[#334155]">
+                  <span>AI CV Review (PDF)</span>
+                  <strong className="tnum-strict text-[#111827]">
+                    {CREDIT_COSTS.CV_REVIEW} kredit
+                  </strong>
+                </li>
+                <li className="flex items-center justify-between text-[#334155]">
+                  <span>Pencarian Pintar AI</span>
+                  <strong className="tnum-strict text-[#111827]">
+                    {CREDIT_COSTS.NL_SEARCH} kredit
+                  </strong>
+                </li>
+                <li className="flex items-center justify-between text-[#334155]">
+                  <span>Saran Taktis AI</span>
+                  <strong className="tnum-strict text-[#111827]">
+                    {CREDIT_COSTS.DEEP_MATCH} kredit
+                  </strong>
+                </li>
+              </ul>
+
+              <Link
+                href="/credits"
+                className={buttonVariants({
+                  variant: "primary",
+                  size: "sm",
+                  className: "mt-3.5 min-h-[44px] w-full sm:min-h-[38px]",
                 })}
-              </div>
+              >
+                <span>Klaim Misi Gratis &amp; Top Up</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
             </div>
           </aside>
         </div>

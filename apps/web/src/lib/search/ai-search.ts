@@ -122,11 +122,17 @@ export interface AiSearchResponseData {
   usedVectorSearch: boolean;
   degradedMode: boolean;
   degradedNotice: string | null;
-  quota: AiQuotaStatus;
+  quota?: AiQuotaStatus;
+  creditsCharged?: number;
+  creditsRefunded?: number;
+  creditBalance?: number;
+  isFreeSessionAction?: boolean;
 }
 
 export interface AiSearchQuotaResponseData {
-  quota: AiQuotaStatus;
+  quota?: AiQuotaStatus;
+  creditBalance?: number;
+  costPerQuery?: number;
 }
 
 export function deduplicateSkills(skills: readonly string[]): string[] {

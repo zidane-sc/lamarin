@@ -1,6 +1,7 @@
 import { computeJobMatchScore } from "@lamarin/ai";
 import {
   batchUpsertJobMatchReviews,
+  claimAutoMissionForUser,
   findTopVectorJobCandidatesForCv,
   getActiveCvProfileForUser,
   getUserJobPreferences,
@@ -341,6 +342,18 @@ export async function PATCH(req: Request) {
       }
     }
 
+    const profileMission =
+      typeof claimAutoMissionForUser === "function"
+        ? await claimAutoMissionForUser({
+            userId,
+            missionKey: "complete_profile",
+            assumeVerified: true,
+          }).catch(() => null)
+        : null;
+
+    const profileMissionBonus =
+      profileMission?.ok && !profileMission.alreadyClaimed ? profileMission.creditsAwarded : 0;
+
     return apiSuccess(
       {
         profile: {
@@ -364,6 +377,8 @@ export async function PATCH(req: Request) {
           updatedAt: updated.updatedAt.toISOString(),
         },
         matchesRecalculated,
+        profileMissionBonus,
+        ...(profileMission?.ok ? { creditBalance: profileMission.balance } : {}),
       },
       {
         requestId,

@@ -2,7 +2,14 @@
 
 import type { DetectedFilterChip } from "@lamarin/ai";
 import type { AiQuotaStatus } from "@lamarin/db";
+import { CREDIT_COSTS } from "@lamarin/db/credits";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  CREDITS_UPDATED_EVENT,
+  dispatchCreditsUpdated,
+  getAiSearchConfirmSkipped,
+  setAiSearchConfirmSkipped,
+} from "@/lib/credits/client";
 import {
   AI_SEARCH_INITIAL_LIMIT,
   AI_SEARCH_LOAD_MORE_STEP,
@@ -20,12 +27,16 @@ export const AI_SAMPLE_PROMPTS = [
   "Digital marketing SEO WFH",
 ] as const;
 
-const DEFAULT_QUOTA_LIMIT = 30;
-
 export interface AiSearchErrorState {
   message: string;
   isRateOrQuotaLimit: boolean;
+  isInsufficientCredits?: boolean;
   isAuthError: boolean;
+}
+
+export interface PendingAiSearchConfirmation {
+  query: string;
+  overrides?: AiSearchOverrides;
 }
 
 interface ParsedSearchApiSuccess {
@@ -37,6 +48,7 @@ interface ParsedSearchApiError {
   ok: false;
   code: string | null;
   message: string;
+  detailsBalance: number | null;
 }
 
 interface RawSearchApiEnvelope {
@@ -44,6 +56,9 @@ interface RawSearchApiEnvelope {
   error?: {
     code?: unknown;
     message?: unknown;
+    details?: {
+      balance?: unknown;
+    };
   };
 }
 
@@ -56,6 +71,7 @@ function parseSearchApiEnvelope(
       ok: false,
       code: null,
       message: "Format respons pencarian tidak dikenali.",
+      detailsBalance: null,
     };
   }
 
@@ -68,7 +84,10 @@ function parseSearchApiEnvelope(
       envelope.error && typeof envelope.error.message === "string"
         ? envelope.error.message
         : "Gagal menjalankan pencarian pintar saat ini. Silakan coba lagi.";
-    return { ok: false, code, message };
+    const rawBalance = envelope.error?.details?.balance;
+    const detailsBalance =
+      typeof rawBalance === "number" && Number.isFinite(rawBalance) ? rawBalance : null;
+    return { ok: false, code, message, detailsBalance };
   }
 
   if (typeof envelope.data !== "object" || envelope.data === null || Array.isArray(envelope.data)) {
@@ -76,6 +95,7 @@ function parseSearchApiEnvelope(
       ok: false,
       code: null,
       message: "Data hasil pencarian tidak tersedia.",
+      detailsBalance: null,
     };
   }
 
@@ -96,6 +116,7 @@ export interface UseAiJobSearchOptions {
   isVerifiedUser: boolean;
   initialQuery?: string;
   initialQuota?: AiQuotaStatus | null;
+  initialCreditBalance?: number | null;
   autoSearchOnMount?: boolean;
   onQueryCommitted?: (query: string) => void;
   onReset?: () => void;
@@ -105,6 +126,7 @@ export function useAiJobSearch({
   isVerifiedUser,
   initialQuery = "",
   initialQuota = null,
+  initialCreditBalance = null,
   autoSearchOnMount = false,
   onQueryCommitted,
   onReset,
@@ -113,6 +135,9 @@ export function useAiJobSearch({
 
   const [queryInput, setQueryInput] = useState<string>(initialQuery);
   const [quota, setQuota] = useState<AiQuotaStatus | null>(initialQuota);
+  const [creditBalance, setCreditBalance] = useState<number | null>(initialCreditBalance);
+  const [pendingConfirmSearch, setPendingConfirmSearch] =
+    useState<PendingAiSearchConfirmation | null>(null);
   const [searchResult, setSearchResult] = useState<AiSearchResponseData | null>(null);
   const [activeQuery, setActiveQuery] = useState<string>(trimmedInitialQuery);
   const [activeOverrides, setActiveOverrides] = useState<AiSearchOverrides | undefined>(undefined);
@@ -125,35 +150,39 @@ export function useAiJobSearch({
       ? "Tambahkan kata kunci minimal 3 karakter sebelum mencari."
       : null,
   );
-  const [errorState, setErrorState] = useState<AiSearchErrorState | null>(() =>
-    autoSearchOnMount &&
-    isVerifiedUser &&
-    trimmedInitialQuery.length >= 3 &&
-    initialQuota &&
-    initialQuota.remaining <= 0
-      ? {
-          message: `Kuota pencarian AI jam ini (${initialQuota.limit}/${initialQuota.limit}) sudah penuh. Coba lagi nanti atau gunakan Cari Katalog gratis.`,
-          isRateOrQuotaLimit: true,
-          isAuthError: false,
-        }
-      : null,
-  );
+  const [errorState, setErrorState] = useState<AiSearchErrorState | null>(null);
 
   const activeControllerRef = useRef<AbortController | null>(null);
-  const quotaLimitRef = useRef<number>(initialQuota?.limit ?? DEFAULT_QUOTA_LIMIT);
   const activeQueryRef = useRef<string>(trimmedInitialQuery);
   const activeOverridesRef = useRef<AiSearchOverrides | undefined>(undefined);
   const searchResultRef = useRef<AiSearchResponseData | null>(null);
+  const creditBalanceRef = useRef<number | null>(initialCreditBalance);
   const didAutoSearchRef = useRef<boolean>(false);
   const onQueryCommittedRef = useRef(onQueryCommitted);
   const onResetRef = useRef(onReset);
 
-  quotaLimitRef.current = quota?.limit ?? initialQuota?.limit ?? DEFAULT_QUOTA_LIMIT;
   activeQueryRef.current = activeQuery;
   activeOverridesRef.current = activeOverrides;
   searchResultRef.current = searchResult;
+  creditBalanceRef.current = creditBalance;
   onQueryCommittedRef.current = onQueryCommitted;
   onResetRef.current = onReset;
+
+  useEffect(() => {
+    setCreditBalance(initialCreditBalance);
+  }, [initialCreditBalance]);
+
+  useEffect(() => {
+    function handleCreditsUpdated(event: Event) {
+      const custom = event as CustomEvent<{ balance?: number }>;
+      if (typeof custom.detail?.balance === "number" && Number.isFinite(custom.detail.balance)) {
+        setCreditBalance(custom.detail.balance);
+      }
+    }
+
+    window.addEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+    return () => window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+  }, []);
 
   const executeSearch = useCallback(
     async (
@@ -228,33 +257,20 @@ export function useAiJobSearch({
         const parsed = parseSearchApiEnvelope(rawPayload, response.ok);
 
         if (!parsed.ok) {
-          const remainingHeader = response.headers.get("X-RateLimit-Remaining");
-          const limitHeader = response.headers.get("X-RateLimit-Limit");
-          const parsedLimitHeader = limitHeader !== null ? Number(limitHeader) : null;
-          const knownLimit = quotaLimitRef.current;
-          const isHourlyQuotaError =
-            response.status === 429 &&
-            remainingHeader === "0" &&
-            (parsedLimitHeader === null || parsedLimitHeader === knownLimit);
-
-          if (isHourlyQuotaError) {
-            setQuota((prev) =>
-              prev
-                ? { ...prev, used: prev.limit, remaining: 0 }
-                : {
-                    used: knownLimit,
-                    limit: knownLimit,
-                    remaining: 0,
-                    resetAt: new Date(Date.now() + 3600 * 1000).toISOString(),
-                  },
-            );
+          if (parsed.detailsBalance !== null) {
+            setCreditBalance(parsed.detailsBalance);
+            dispatchCreditsUpdated(parsed.detailsBalance);
           }
+
+          const isInsufficient = response.status === 402 || parsed.code === "INSUFFICIENT_CREDITS";
 
           setSearchResult(null);
           setHasSearched(true);
           setErrorState({
             message: parsed.message,
-            isRateOrQuotaLimit: response.status === 429 || parsed.code === "RATE_LIMITED",
+            isRateOrQuotaLimit:
+              isInsufficient || response.status === 429 || parsed.code === "RATE_LIMITED",
+            isInsufficientCredits: isInsufficient,
             isAuthError:
               response.status === 401 ||
               response.status === 403 ||
@@ -265,7 +281,13 @@ export function useAiJobSearch({
         }
 
         setSearchResult(parsed.data);
-        setQuota(parsed.data.quota);
+        if (parsed.data.quota) {
+          setQuota(parsed.data.quota);
+        }
+        if (typeof parsed.data.creditBalance === "number") {
+          setCreditBalance(parsed.data.creditBalance);
+          dispatchCreditsUpdated(parsed.data.creditBalance);
+        }
         setHasSearched(true);
         setErrorState(null);
       } catch (error) {
@@ -356,33 +378,19 @@ export function useAiJobSearch({
       const parsed = parseSearchApiEnvelope(rawPayload, response.ok);
 
       if (!parsed.ok) {
-        const remainingHeader = response.headers.get("X-RateLimit-Remaining");
-        const limitHeader = response.headers.get("X-RateLimit-Limit");
-        const parsedLimitHeader = limitHeader !== null ? Number(limitHeader) : null;
-        const knownLimit = quotaLimitRef.current;
-        const isHourlyQuotaError =
-          response.status === 429 &&
-          remainingHeader === "0" &&
-          (parsedLimitHeader === null || parsedLimitHeader === knownLimit);
-
-        if (isHourlyQuotaError) {
-          setQuota((prev) =>
-            prev
-              ? { ...prev, used: prev.limit, remaining: 0 }
-              : {
-                  used: knownLimit,
-                  limit: knownLimit,
-                  remaining: 0,
-                  resetAt: new Date(Date.now() + 3600 * 1000).toISOString(),
-                },
-          );
+        if (parsed.detailsBalance !== null) {
+          setCreditBalance(parsed.detailsBalance);
+          dispatchCreditsUpdated(parsed.detailsBalance);
         }
-
         setLoadMoreError(parsed.message);
         return;
       }
 
-      setQuota(parsed.data.quota);
+      if (typeof parsed.data.creditBalance === "number") {
+        setCreditBalance(parsed.data.creditBalance);
+        dispatchCreditsUpdated(parsed.data.creditBalance);
+      }
+
       setLoadMoreError(null);
       setSearchResult((prev) => {
         if (!prev || prev.query !== parsed.data.query) {
@@ -415,6 +423,7 @@ export function useAiJobSearch({
           totalAvailable: nextTotal,
           hasMore: nextHasMore,
           quota: parsed.data.quota,
+          creditBalance: parsed.data.creditBalance,
         };
       });
     } catch (error) {
@@ -439,18 +448,20 @@ export function useAiJobSearch({
     if (cleanInitial.length < 3) {
       return;
     }
-    if (initialQuota && initialQuota.remaining <= 0) {
-      return;
-    }
 
     didAutoSearchRef.current = true;
-    const controller = new AbortController();
-    void executeSearch(cleanInitial, undefined, { controller });
+    const balance = creditBalanceRef.current;
+    const hasEnough = balance === null || balance >= CREDIT_COSTS.NL_SEARCH;
+    if (getAiSearchConfirmSkipped() && hasEnough) {
+      const controller = new AbortController();
+      void executeSearch(cleanInitial, undefined, { controller });
+      return () => {
+        controller.abort();
+      };
+    }
 
-    return () => {
-      controller.abort();
-    };
-  }, [autoSearchOnMount, executeSearch, initialQuery, initialQuota, isVerifiedUser]);
+    setPendingConfirmSearch({ query: cleanInitial, overrides: undefined });
+  }, [autoSearchOnMount, executeSearch, initialQuery, isVerifiedUser]);
 
   useEffect(() => {
     return () => {
@@ -459,7 +470,7 @@ export function useAiJobSearch({
   }, []);
 
   const refreshQuotaIfNeeded = useCallback(async () => {
-    if (!isVerifiedUser || quota !== null) {
+    if (!isVerifiedUser || creditBalanceRef.current !== null) {
       return;
     }
 
@@ -474,15 +485,56 @@ export function useAiJobSearch({
         return;
       }
       const payload = (await response.json().catch(() => null)) as {
-        data?: { quota?: AiQuotaStatus };
+        data?: { quota?: AiQuotaStatus; creditBalance?: number };
       } | null;
       if (payload?.data?.quota) {
         setQuota(payload.data.quota);
       }
+      if (typeof payload?.data?.creditBalance === "number") {
+        setCreditBalance(payload.data.creditBalance);
+        dispatchCreditsUpdated(payload.data.creditBalance);
+      }
     } catch {
-      // Non-fatal: quota will still update on first search response.
+      // Non-fatal: credit balance updates on search response.
     }
-  }, [isVerifiedUser, quota]);
+  }, [isVerifiedUser]);
+
+  function requestPaidSearch(rawQuery: string, overrides?: AiSearchOverrides) {
+    const clean = rawQuery.trim();
+    if (clean.length < 3) {
+      setValidationError("Masukkan minimal 3 karakter pencarian.");
+      return;
+    }
+    if (clean.length > 300) {
+      setValidationError("Pencarian maksimal 300 karakter.");
+      return;
+    }
+
+    const balance = creditBalanceRef.current;
+    const hasEnough = balance === null || balance >= CREDIT_COSTS.NL_SEARCH;
+    if (getAiSearchConfirmSkipped() && hasEnough) {
+      void executeSearch(clean, overrides);
+      return;
+    }
+
+    setPendingConfirmSearch({ query: clean, overrides });
+  }
+
+  function confirmPendingSearch(options: { skipFutureInSession: boolean }) {
+    if (!pendingConfirmSearch) {
+      return;
+    }
+    if (options.skipFutureInSession) {
+      setAiSearchConfirmSkipped(true);
+    }
+    const next = pendingConfirmSearch;
+    setPendingConfirmSearch(null);
+    void executeSearch(next.query, next.overrides);
+  }
+
+  function cancelPendingSearch() {
+    setPendingConfirmSearch(null);
+  }
 
   function handleQueryInputChange(nextValue: string) {
     setQueryInput(nextValue);
@@ -503,7 +555,7 @@ export function useAiJobSearch({
     const trimmed = queryInput.trim();
     const sameAsCurrentQuery = trimmed === activeQueryRef.current;
     const nextOverrides = sameAsCurrentQuery ? activeOverridesRef.current : undefined;
-    void executeSearch(trimmed, nextOverrides);
+    requestPaidSearch(trimmed, nextOverrides);
   }
 
   function handleSamplePromptClick(promptText: string) {
@@ -512,7 +564,7 @@ export function useAiJobSearch({
     }
     setQueryInput(promptText);
     setValidationError(null);
-    void executeSearch(promptText, undefined);
+    requestPaidSearch(promptText, undefined);
   }
 
   function handleRemoveChip(chip: DetectedFilterChip) {
@@ -541,12 +593,13 @@ export function useAiJobSearch({
     if (activeQuery.length < 3) {
       return;
     }
-    void executeSearch(activeQuery, activeOverrides);
+    requestPaidSearch(activeQuery, activeOverrides);
   }
 
   function handleResetWorkspace() {
     activeControllerRef.current?.abort();
     activeControllerRef.current = null;
+    setPendingConfirmSearch(null);
     setIsLoading(false);
     setIsLoadingMore(false);
     setLoadMoreError(null);
@@ -576,6 +629,10 @@ export function useAiJobSearch({
     queryInput,
     setQueryInput,
     quota,
+    creditBalance,
+    pendingConfirmSearch,
+    confirmPendingSearch,
+    cancelPendingSearch,
     searchResult,
     activeQuery,
     hasSearched,

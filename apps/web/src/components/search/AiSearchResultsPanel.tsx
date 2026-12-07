@@ -1,7 +1,7 @@
 "use client";
 
 import type { DetectedFilterChip } from "@lamarin/ai";
-import type { AiQuotaStatus, HybridSearchFilters } from "@lamarin/db";
+import type { HybridSearchFilters } from "@lamarin/db";
 import {
   AlertTriangle,
   ArrowRight,
@@ -53,7 +53,6 @@ export interface AiSearchResultsPanelProps {
   userEmail?: string | null;
   aiQueryInput: string;
   activeQuery: string;
-  quota: AiQuotaStatus | null;
   searchResult: AiSearchResponseData | null;
   detectedChips: readonly DetectedFilterChip[];
   hasSearched: boolean;
@@ -94,7 +93,6 @@ export function AiSearchResultsPanel({
   userEmail = null,
   aiQueryInput,
   activeQuery,
-  quota,
   searchResult,
   detectedChips,
   hasSearched,
@@ -134,8 +132,8 @@ export function AiSearchResultsPanel({
               </h2>
               <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
                 {!isAuthenticated
-                  ? "Dengan satu akun gratis, kamu bisa menulis kebutuhan kariermu seperti mengobrol dan langsung mendapat daftar lowongan paling relevan."
-                  : "Satu langkah lagi — konfirmasi alamat emailmu agar kuota Pencarian Pintar AI (30 pencarian/jam) langsung aktif."}
+                  ? "Dengan satu akun gratis (+20 kredit awal setelah verifikasi email), kamu bisa menulis kebutuhan kariermu seperti mengobrol dan langsung mendapat daftar lowongan paling relevan."
+                  : "Satu langkah lagi — konfirmasi alamat emailmu untuk mengklaim +20 kredit awal gratis dan mengaktifkan Pencarian Pintar AI."}
               </p>
             </div>
 
@@ -213,37 +211,6 @@ export function AiSearchResultsPanel({
   return (
     <div className="space-y-5">
       {/* Status Banners */}
-      {!errorState && quota && quota.remaining <= 0 ? (
-        <div
-          role="status"
-          className="flex flex-col justify-between gap-3 rounded-[12px] border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3.5 text-[#B45309] sm:flex-row sm:items-center"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <div className="space-y-0.5 text-sm">
-              <p className="font-semibold">
-                Kuota pencarian AI jam ini ({quota.limit}/{quota.limit}) sudah penuh. Coba lagi
-                nanti atau gunakan Cari Katalog gratis.
-              </p>
-              <p className="text-xs opacity-90">
-                Katalog lowongan reguler tetap bebas dipakai kapan saja tanpa batas kuota.
-              </p>
-            </div>
-          </div>
-
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={onSwitchToCatalog}
-            className="min-h-[44px] shrink-0 sm:min-h-[36px]"
-          >
-            <span>Cari Katalog Gratis</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </div>
-      ) : null}
-
       {errorState ? (
         <div
           role="alert"
@@ -258,15 +225,45 @@ export function AiSearchResultsPanel({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <div className="space-y-0.5 text-sm">
               <p className="font-semibold">{errorState.message}</p>
-              {errorState.isRateOrQuotaLimit ? (
+              {errorState.isInsufficientCredits ? (
                 <p className="text-xs opacity-90">
-                  Katalog lowongan reguler tetap bebas dipakai kapan saja tanpa batas kuota.
+                  Kumpulkan kredit gratis lewat check-in &amp; misi, top up instan via Midtrans,
+                  atau pakai Cari Katalog gratis kapan saja.
+                </p>
+              ) : errorState.isRateOrQuotaLimit ? (
+                <p className="text-xs opacity-90">
+                  Katalog lowongan reguler tetap bebas dipakai kapan saja tanpa batas.
                 </p>
               ) : null}
             </div>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {errorState.isInsufficientCredits ? (
+              <>
+                <Link
+                  href="/credits#misi"
+                  className={buttonVariants({
+                    variant: "secondary",
+                    size: "sm",
+                    className: "min-h-[44px] sm:min-h-[36px]",
+                  })}
+                >
+                  Klaim Misi Gratis
+                </Link>
+                <Link
+                  href="/credits#topup"
+                  className={buttonVariants({
+                    variant: "primary",
+                    size: "sm",
+                    className: "min-h-[44px] sm:min-h-[36px]",
+                  })}
+                >
+                  Top Up Kredit
+                </Link>
+              </>
+            ) : null}
+
             {errorState.isAuthError ? (
               <Link
                 href={loginHref}
@@ -296,7 +293,11 @@ export function AiSearchResultsPanel({
 
             <Button
               type="button"
-              variant={errorState.isRateOrQuotaLimit ? "primary" : "secondary"}
+              variant={
+                errorState.isRateOrQuotaLimit && !errorState.isInsufficientCredits
+                  ? "primary"
+                  : "secondary"
+              }
               size="sm"
               onClick={onSwitchToCatalog}
               className="min-h-[44px] sm:min-h-[36px]"

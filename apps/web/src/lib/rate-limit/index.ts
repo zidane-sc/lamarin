@@ -6,12 +6,20 @@ import {
   type ConsumeRateLimitResult,
   consumeRateLimitBucket,
   deleteRateLimitBucket,
+  hasActiveRateLimitBucket,
   releaseInFlightLock,
+  setSessionBucket,
 } from "@lamarin/db";
 import { apiError } from "@/lib/http/response";
 
 export type { ConsumeRateLimitInput, ConsumeRateLimitResult };
-export { acquireInFlightLock, deleteRateLimitBucket, releaseInFlightLock };
+export {
+  acquireInFlightLock,
+  deleteRateLimitBucket,
+  hasActiveRateLimitBucket,
+  releaseInFlightLock,
+  setSessionBucket,
+};
 
 export type CheckRateLimitResult = ConsumeRateLimitResult & {
   headers: Record<string, string>;

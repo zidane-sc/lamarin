@@ -8,6 +8,7 @@ import {
   type ExperienceLevel,
   getActiveCvProfileForUser,
   getAiUsageQuotaStatus,
+  getCreditBalanceForUser,
   getUserProfileSettings,
   listUserCvStoragePaths,
   type ProfileRole,
@@ -68,6 +69,7 @@ export interface ProfileOverviewDto {
   auth: ProfileAuthProviderInfoDto;
   activeCvSummary: ProfileActiveCvSummaryDto | null;
   storedCvFileCount: number;
+  creditBalance: number;
   quotas: ProfileAiQuotasDto;
 }
 
@@ -141,42 +143,53 @@ export async function getProfileOverviewForSession(
 ): Promise<ProfileOverviewDto> {
   const userId = session.userId;
 
-  const [profileRecord, activeCv, storagePaths, cvQuota, deepQuota, searchQuota, providerInfo] =
-    await Promise.all([
-      getUserProfileSettings(userId).catch(() => null),
-      getActiveCvProfileForUser(userId).catch(() => null),
-      listUserCvStoragePaths(userId).catch(() => []),
-      getAiUsageQuotaStatus({
-        userId,
-        actionType: "cv_review",
-        limit: CV_REVIEW_DAILY_LIMIT,
-        windowSeconds: DAILY_WINDOW_SECONDS,
-      }).catch(() => buildFallbackQuota(CV_REVIEW_DAILY_LIMIT, DAILY_WINDOW_SECONDS)),
-      getAiUsageQuotaStatus({
-        userId,
-        actionType: "deep_match",
-        limit: DEEP_MATCH_DAILY_LIMIT,
-        windowSeconds: DAILY_WINDOW_SECONDS,
-      }).catch(() => buildFallbackQuota(DEEP_MATCH_DAILY_LIMIT, DAILY_WINDOW_SECONDS)),
-      getAiUsageQuotaStatus({
-        userId,
-        actionType: "nl_search",
-        limit: AI_SEARCH_HOURLY_LIMIT,
-        windowSeconds: HOURLY_WINDOW_SECONDS,
-      }).catch(() => buildFallbackQuota(AI_SEARCH_HOURLY_LIMIT, HOURLY_WINDOW_SECONDS)),
-      (async () => {
-        if (!hasSupabasePublicEnv()) {
-          return { providers: [], hasPasswordProvider: false, pendingEmail: null };
-        }
-        try {
-          const supabase = await createServerSupabaseClient();
-          const { data } = await supabase.auth.getUser();
-          return extractAuthProviderInfo(data.user);
-        } catch {
-          return { providers: [], hasPasswordProvider: false, pendingEmail: null };
-        }
-      })(),
-    ]);
+  const [
+    profileRecord,
+    activeCv,
+    storagePaths,
+    cvQuota,
+    deepQuota,
+    searchQuota,
+    creditBalance,
+    providerInfo,
+  ] = await Promise.all([
+    getUserProfileSettings(userId).catch(() => null),
+    getActiveCvProfileForUser(userId).catch(() => null),
+    listUserCvStoragePaths(userId).catch(() => []),
+    getAiUsageQuotaStatus({
+      userId,
+      actionType: "cv_review",
+      limit: CV_REVIEW_DAILY_LIMIT,
+      windowSeconds: DAILY_WINDOW_SECONDS,
+    }).catch(() => buildFallbackQuota(CV_REVIEW_DAILY_LIMIT, DAILY_WINDOW_SECONDS)),
+    getAiUsageQuotaStatus({
+      userId,
+      actionType: "deep_match",
+      limit: DEEP_MATCH_DAILY_LIMIT,
+      windowSeconds: DAILY_WINDOW_SECONDS,
+    }).catch(() => buildFallbackQuota(DEEP_MATCH_DAILY_LIMIT, DAILY_WINDOW_SECONDS)),
+    getAiUsageQuotaStatus({
+      userId,
+      actionType: "nl_search",
+      limit: AI_SEARCH_HOURLY_LIMIT,
+      windowSeconds: HOURLY_WINDOW_SECONDS,
+    }).catch(() => buildFallbackQuota(AI_SEARCH_HOURLY_LIMIT, HOURLY_WINDOW_SECONDS)),
+    typeof getCreditBalanceForUser === "function"
+      ? getCreditBalanceForUser(userId, { assumeVerified: true }).catch(() => 0)
+      : Promise.resolve(0),
+    (async () => {
+      if (!hasSupabasePublicEnv()) {
+        return { providers: [], hasPasswordProvider: false, pendingEmail: null };
+      }
+      try {
+        const supabase = await createServerSupabaseClient();
+        const { data } = await supabase.auth.getUser();
+        return extractAuthProviderInfo(data.user);
+      } catch {
+        return { providers: [], hasPasswordProvider: false, pendingEmail: null };
+      }
+    })(),
+  ]);
 
   const nowIso = new Date().toISOString();
 
@@ -238,6 +251,7 @@ export async function getProfileOverviewForSession(
     auth: providerInfo,
     activeCvSummary,
     storedCvFileCount: storagePaths.length,
+    creditBalance,
     quotas: {
       cvReview: cvQuota,
       deepMatch: deepQuota,

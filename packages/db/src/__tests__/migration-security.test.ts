@@ -182,6 +182,36 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("ON public.profiles TO authenticated;");
   });
 
+  it("0005_credit_system.sql locks all 6 credit tables with RLS, server-only grants, and private mission-proofs bucket", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(currentDir, "../../drizzle/0005_credit_system.sql");
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    for (const table of [
+      "credit_wallets",
+      "credit_transactions",
+      "mission_claims",
+      "mission_submissions",
+      "credit_referrals",
+      "credit_orders",
+    ]) {
+      expect(sqlText).toContain(`CREATE TABLE IF NOT EXISTS public.${table}`);
+      expect(sqlText).toContain(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY;`);
+      expect(sqlText).toContain(`public.${table}`);
+    }
+
+    expect(sqlText).toContain("chk_credit_wallets_balance CHECK (balance >= 0)");
+    expect(sqlText).toContain("uq_mission_submissions_active_user_mission");
+    expect(sqlText).toContain("uq_mission_submissions_active_proof_sha256");
+    expect(sqlText).toContain("uq_credit_referrals_canonical_email_rewarded");
+    expect(sqlText).toContain("'mission-proofs'");
+    expect(sqlText).toContain("3145728");
+    expect(sqlText).toContain("FROM PUBLIC;");
+    expect(sqlText).toContain("FROM anon;");
+    expect(sqlText).toContain("FROM authenticated;");
+    expect(sqlText).toContain("TO service_role;");
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -191,6 +221,7 @@ describe("security hardening migration & migration runner", () => {
       "0002_security_hardening_rls.sql",
       "0003_query_cache_and_key_monitoring.sql",
       "0004_profile_job_preferences.sql",
+      "0005_credit_system.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

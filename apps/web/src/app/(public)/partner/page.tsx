@@ -32,9 +32,9 @@ const CAMPUS_BENEFITS = [
       "Katalog difokuskan untuk mahasiswa dan lulusan baru sehingga posisi magang maupun junior tidak tenggelam oleh lowongan senior.",
   },
   {
-    title: "Gratis Tanpa Iklan Mengganggu",
+    title: "Katalog & Tracker Bebas Iklan Mengganggu",
     description:
-      "Dapat direkomendasikan langsung oleh pengelola CDC maupun dosen pembimbing karier tanpa biaya langganan untuk mahasiswa.",
+      "Dapat direkomendasikan langsung oleh pengelola CDC maupun dosen pembimbing karier: penjelajahan katalog dan pelacak lamaran 100% gratis tanpa langganan bulanan.",
   },
 ] as const;
 

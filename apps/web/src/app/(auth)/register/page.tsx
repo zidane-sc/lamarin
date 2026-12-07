@@ -7,14 +7,15 @@ import { safeRedirectPath } from "@/lib/security/url";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Daftar Gratis | LamarIn",
+  title: "Daftar Akun (+20 Kredit Awal) | LamarIn",
   description:
-    "Buat akun LamarIn gratis untuk mahasiswa dan lulusan baru. Mulai analisis CV PDF dengan AI dan lacak lamaranmu.",
+    "Buat akun LamarIn gratis untuk mahasiswa dan lulusan baru. Katalog & tracker gratis selamanya, plus +20 kredit awal untuk fitur AI.",
 };
 
 interface RegisterPageProps {
   searchParams: Promise<{
     next?: string;
+    ref?: string;
   }>;
 }
 
@@ -31,10 +32,15 @@ export default async function RegisterPage({ searchParams }: RegisterPageProps) 
 
   const params = await searchParams;
   const nextPath = safeRedirectPath(params.next, "/cv");
+  const initialReferralCode = params.ref?.trim().toUpperCase() || null;
 
   return (
     <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-5 lg:px-6">
-      <AuthPanel initialTab="register" nextPath={nextPath} />
+      <AuthPanel
+        initialTab="register"
+        nextPath={nextPath}
+        initialReferralCode={initialReferralCode}
+      />
     </section>
   );
 }

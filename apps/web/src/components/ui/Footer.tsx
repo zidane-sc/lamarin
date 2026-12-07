@@ -25,7 +25,7 @@ export function Footer() {
             ·
           </span>
           <p className="min-w-0 text-xs leading-relaxed text-[#5B6779]">
-            Agregator Loker &amp; Analisis CV Gratis untuk Mahasiswa Indonesia
+            Agregator Loker Gratis &amp; Asisten Karier AI untuk Mahasiswa Indonesia
           </p>
         </div>
 

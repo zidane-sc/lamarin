@@ -31,6 +31,7 @@ import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
 import { resolvePublicAppOrigin } from "@/lib/auth/client-config";
+import { dispatchCreditsUpdated } from "@/lib/credits/client";
 
 export interface ShareScoreStudioProps {
   cv: CvProfileClientDto;
@@ -450,7 +451,7 @@ function renderShareCardCanvas(
   ctx.textAlign = "right";
   ctx.font = `500 20px ${fontStack}`;
   ctx.fillStyle = "#CCFBF1";
-  ctx.fillText("Cek Skor CV & Rekomendasi Loker Gratis", width - padX, footerY);
+  ctx.fillText("AI CV Review & Katalog Loker Mahasiswa", width - padX, footerY);
 }
 
 function buildShareSummaryText(
@@ -474,7 +475,7 @@ function buildShareSummaryText(
     `• Pendidikan & Prestasi: ${Math.round(cv.sectionScores.education_achievements)}%`,
     `• Skill & Kesesuaian Target: ${Math.round(cv.sectionScores.skills_target_fit)}%`,
     topHighlight ? `Catatan utama: ${topHighlight}` : null,
-    `Cek skor CV & rekomendasi loker gratis di ${appOrigin}`,
+    `Cek skor CV & jelajahi loker magang di ${appOrigin}`,
   ]
     .filter((line): line is string => Boolean(line))
     .join("\n");
@@ -485,22 +486,6 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fall through to legacy selection copy fallback
-    }
-  }
-  if (typeof document !== "undefined") {
-    try {
-      const textarea = document.createElement("textarea");
-      textarea.value = text;
-      textarea.setAttribute("readonly", "");
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      const copied = document.execCommand("copy");
-      textarea.remove();
-      return copied;
     } catch {
       return false;
     }
@@ -523,6 +508,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
   const [transparencyTab, setTransparencyTab] = useState<"raw" | "structured">("raw");
   const [appOrigin, setAppOrigin] = useState<string>(() => resolvePublicAppOrigin());
   const [canNativeShare, setCanNativeShare] = useState(false);
+  const [missionBonusMessage, setMissionBonusMessage] = useState<string | null>(null);
 
   const appHost = useMemo(
     () => appOrigin.replace(/^https?:\/\//, "").replace(/\/+$/, ""),
@@ -573,7 +559,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
         });
 
         const json = (await res.json().catch(() => null)) as {
-          data?: CvProfileClientDto;
+          data?: CvProfileClientDto & { shareMissionBonus?: number; creditBalance?: number };
           error?: { message?: string };
         } | null;
 
@@ -582,6 +568,15 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
             json?.error?.message ?? "Gagal mencatat status bagikan. Coba ulangi sebentar lagi.",
           );
           return false;
+        }
+
+        if (typeof json.data.creditBalance === "number") {
+          dispatchCreditsUpdated(json.data.creditBalance);
+        }
+        if (json.data.shareMissionBonus && json.data.shareMissionBonus > 0) {
+          setMissionBonusMessage(
+            `Misi Bagikan Skor selesai! +${json.data.shareMissionBonus} kredit ditambahkan ke dompetmu.`,
+          );
         }
 
         setIsUnlocked(true);
@@ -784,6 +779,21 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
           >
             <span>Kembali ke Review &amp; Loker</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        </div>
+      ) : null}
+
+      {missionBonusMessage ? (
+        <div
+          role="status"
+          className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-[#86EFAC] bg-[#DCFCE7] px-4 py-3 text-sm font-semibold text-[#15803D]"
+        >
+          <span className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{missionBonusMessage}</span>
+          </span>
+          <Link href="/credits" className="text-xs font-bold underline">
+            Lihat Dompet
           </Link>
         </div>
       ) : null}

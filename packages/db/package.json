@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./credits": "./src/credits/constants.ts",
     "./schema": "./src/schema/index.ts",
     "./projections": "./src/projections/index.ts",
     "./pagination": "./src/pagination/cursor.ts"

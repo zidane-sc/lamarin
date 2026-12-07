@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   getCvStoragePathByIdForUser: vi.fn(),
   listUserCvStoragePaths: vi.fn(),
   findCvBySha256ForUser: vi.fn(),
+  findExistingCvDuplicateForUser: vi.fn(),
+  activateCvProfileByIdForUser: vi.fn(),
   saveAnalyzedCvProfile: vi.fn(),
   updateCvParsedProfileForUser: vi.fn(),
   unlockCvShareForUser: vi.fn(),
@@ -30,6 +32,11 @@ const mocks = vi.hoisted(() => ({
   getJobDetailById: vi.fn(),
   getAiUsageQuotaStatus: vi.fn(),
   recordAiUsageLog: vi.fn(),
+  getCreditBalanceForUser: vi.fn(),
+  reserveCreditsForAiAction: vi.fn(),
+  refundCreditsForAiAction: vi.fn(),
+  tryCompleteReferralAfterCvReview: vi.fn(),
+  claimAutoMissionForUser: vi.fn(),
   validatePdfMagicBytes: vi.fn(),
   computeBufferSha256: vi.fn(),
   extractTextFromPdfBuffer: vi.fn(),
@@ -83,6 +90,13 @@ vi.mock("@/lib/supabase/admin", () => ({
 }));
 
 vi.mock("@lamarin/db", () => ({
+  CREDIT_COSTS: {
+    CV_REVIEW: 25,
+    NL_SEARCH: 5,
+    DEEP_MATCH: 3,
+    CV_REEMBED: 0,
+    COVER_LETTER: 0,
+  },
   isValidUuid: (val: string) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val),
   getActiveCvProfileForUser: mocks.getActiveCvProfileForUser,
@@ -90,6 +104,8 @@ vi.mock("@lamarin/db", () => ({
   getCvStoragePathByIdForUser: mocks.getCvStoragePathByIdForUser,
   listUserCvStoragePaths: mocks.listUserCvStoragePaths,
   findCvBySha256ForUser: mocks.findCvBySha256ForUser,
+  findExistingCvDuplicateForUser: mocks.findExistingCvDuplicateForUser,
+  activateCvProfileByIdForUser: mocks.activateCvProfileByIdForUser,
   saveAnalyzedCvProfile: mocks.saveAnalyzedCvProfile,
   updateCvParsedProfileForUser: mocks.updateCvParsedProfileForUser,
   unlockCvShareForUser: mocks.unlockCvShareForUser,
@@ -105,6 +121,11 @@ vi.mock("@lamarin/db", () => ({
   getJobDetailById: mocks.getJobDetailById,
   getAiUsageQuotaStatus: mocks.getAiUsageQuotaStatus,
   recordAiUsageLog: mocks.recordAiUsageLog,
+  getCreditBalanceForUser: mocks.getCreditBalanceForUser,
+  reserveCreditsForAiAction: mocks.reserveCreditsForAiAction,
+  refundCreditsForAiAction: mocks.refundCreditsForAiAction,
+  tryCompleteReferralAfterCvReview: mocks.tryCompleteReferralAfterCvReview,
+  claimAutoMissionForUser: mocks.claimAutoMissionForUser,
 }));
 
 vi.mock("@lamarin/ai", () => {
@@ -307,7 +328,7 @@ function makeDeepAdvice(): DeepMatchAdvice {
 
 describe("M4 CV & Job Matches API routes", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     process.env.NEXT_PUBLIC_APP_URL = "http://localhost:3000";
 
     mocks.requireVerifiedUser.mockResolvedValue({
@@ -341,6 +362,28 @@ describe("M4 CV & Job Matches API routes", () => {
       remaining: limit,
       resetAt: new Date(Date.now() + 86_400_000).toISOString(),
     }));
+    mocks.getCreditBalanceForUser.mockResolvedValue(25);
+    mocks.reserveCreditsForAiAction.mockImplementation(async ({ amount }: { amount: number }) => ({
+      ok: true,
+      balance: Math.max(0, 25 - amount),
+      required: amount,
+      alreadyProcessed: false,
+    }));
+    mocks.refundCreditsForAiAction.mockResolvedValue({
+      ok: true,
+      balance: 25,
+      alreadyProcessed: false,
+    });
+    mocks.tryCompleteReferralAfterCvReview.mockResolvedValue({
+      completed: false,
+      inviteeCreditsAwarded: 0,
+    });
+    mocks.claimAutoMissionForUser.mockResolvedValue({
+      ok: true,
+      alreadyClaimed: false,
+      creditsAwarded: 5,
+      balance: 30,
+    });
     mocks.getJobVectorSimilarityForCv.mockResolvedValue(0.76);
     mocks.getUserJobPreferences.mockResolvedValue(null);
     mocks.listUserCvStoragePaths.mockResolvedValue([]);
@@ -349,6 +392,11 @@ describe("M4 CV & Job Matches API routes", () => {
     mocks.validatePdfMagicBytes.mockReturnValue(true);
     mocks.computeBufferSha256.mockReturnValue("sha256-hash-1");
     mocks.findCvBySha256ForUser.mockResolvedValue(null);
+    mocks.findExistingCvDuplicateForUser.mockResolvedValue({
+      exactMatch: null,
+      samePdfDifferentRole: null,
+    });
+    mocks.activateCvProfileByIdForUser.mockResolvedValue(null);
     mocks.extractTextFromPdfBuffer.mockResolvedValue({
       rawText: "Budi Santoso Frontend Engineer React TypeScript",
       pageCount: 1,
@@ -373,6 +421,15 @@ describe("M4 CV & Job Matches API routes", () => {
         `${role ?? ""}|${profile.headline ?? ""}|${(profile.skills ?? []).join(",")}`,
     );
     mocks.embedSingleText.mockResolvedValue(Array.from({ length: 768 }, () => 0.05));
+    mocks.computeJobMatchScore.mockReturnValue({
+      overallScore: 80,
+      vectorScore: 82,
+      skillScore: 78,
+      fitScore: 80,
+      matchedSkills: ["React"],
+      missingSkills: [],
+      matchLabel: "Cocok",
+    });
     mocks.storageUpload.mockResolvedValue({ data: { path: `${USER_ID}/mock.pdf` }, error: null });
     mocks.storageRemove.mockResolvedValue({ data: [{ name: "mock.pdf" }], error: null });
     mocks.saveAnalyzedCvProfile.mockResolvedValue(makeLockedCvDto());
@@ -431,12 +488,16 @@ describe("M4 CV & Job Matches API routes", () => {
 
     expect(res.status).toBe(400);
     expect(json.error.code).toBe("VALIDATION_ERROR");
-    expect(mocks.findCvBySha256ForUser).not.toHaveBeenCalled();
+    expect(mocks.findExistingCvDuplicateForUser).not.toHaveBeenCalled();
   });
 
-  it("POST /api/cv/analyze returns 200 on SHA-256 cache hit with zero LLM calls and zero quota consumed", async () => {
+  it("POST /api/cv/analyze returns 200 on SHA-256 cache hit with zero LLM calls and zero credits charged", async () => {
     const cachedCv = makeLockedCvDto();
-    mocks.findCvBySha256ForUser.mockResolvedValue(cachedCv);
+    mocks.findExistingCvDuplicateForUser.mockResolvedValue({
+      exactMatch: cachedCv,
+      samePdfDifferentRole: null,
+    });
+    mocks.getCreditBalanceForUser.mockResolvedValue(20);
 
     const formData = new FormData();
     formData.append("file", makePdfFile());
@@ -450,15 +511,23 @@ describe("M4 CV & Job Matches API routes", () => {
 
     const res = await postAnalyzeCv(req);
     const json = (await res.json()) as {
-      data: { cv: CvProfileClientDto; cached: boolean; usedOcrFallback: boolean };
+      data: {
+        cv: CvProfileClientDto;
+        cached: boolean;
+        usedOcrFallback: boolean;
+        creditsCharged: number;
+        creditBalance: number;
+      };
     };
 
     expect(res.status).toBe(200);
     expect(json.data.cached).toBe(true);
     expect(json.data.usedOcrFallback).toBe(false);
+    expect(json.data.creditsCharged).toBe(0);
+    expect(json.data.creditBalance).toBe(20);
     expect(json.data.cv.id).toBe(CV_ID);
     expect(mocks.acquireInFlightLock).toHaveBeenCalledWith(`inflight:cv:${USER_ID}`, 65);
-    expect(mocks.getAiUsageQuotaStatus).not.toHaveBeenCalled();
+    expect(mocks.reserveCreditsForAiAction).not.toHaveBeenCalled();
     expect(mocks.recordAiUsageLog).not.toHaveBeenCalled();
     expect(mocks.extractTextFromPdfBuffer).not.toHaveBeenCalled();
     expect(mocks.analyzeCvWithGemini).not.toHaveBeenCalled();
@@ -487,13 +556,45 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(res.status).toBe(409);
     expect(json.error.code).toBe("ANALYSIS_IN_PROGRESS");
     expect(mocks.getAiUsageQuotaStatus).not.toHaveBeenCalled();
+    expect(mocks.reserveCreditsForAiAction).not.toHaveBeenCalled();
     expect(mocks.extractTextFromPdfBuffer).not.toHaveBeenCalled();
   });
 
-  it("POST /api/cv/analyze returns 429 RATE_LIMITED when daily 10/24h quota is exhausted", async () => {
+  it("POST /api/cv/analyze returns 402 INSUFFICIENT_CREDITS when wallet balance is below 25 credits", async () => {
+    mocks.reserveCreditsForAiAction.mockResolvedValueOnce({
+      ok: false,
+      balance: 20,
+      required: 25,
+    });
+
+    const formData = new FormData();
+    formData.append("file", makePdfFile());
+
+    const req = new Request("http://localhost:3000/api/cv/analyze", {
+      method: "POST",
+      headers: makeSameOriginHeaders(),
+      body: formData,
+    });
+
+    const res = await postAnalyzeCv(req);
+    const json = (await res.json()) as {
+      error: { code: string; details?: { required: number; balance: number } };
+    };
+
+    expect(res.status).toBe(402);
+    expect(json.error.code).toBe("INSUFFICIENT_CREDITS");
+    expect(json.error.details).toEqual({
+      required: 25,
+      balance: 20,
+    });
+    expect(mocks.extractTextFromPdfBuffer).not.toHaveBeenCalled();
+    expect(mocks.analyzeCvWithGemini).not.toHaveBeenCalled();
+  });
+
+  it("POST /api/cv/analyze returns 429 RATE_LIMITED when daily 15/24h failed-attempt quota is exhausted", async () => {
     mocks.getAiUsageQuotaStatus.mockResolvedValue({
-      used: 10,
-      limit: 10,
+      used: 15,
+      limit: 15,
       remaining: 0,
       resetAt: new Date(Date.now() + 3600_000).toISOString(),
     });
@@ -512,14 +613,14 @@ describe("M4 CV & Job Matches API routes", () => {
 
     expect(res.status).toBe(429);
     expect(json.error.code).toBe("RATE_LIMITED");
-    expect(res.headers.get("X-RateLimit-Limit")).toBe("10");
+    expect(res.headers.get("X-RateLimit-Limit")).toBe("15");
     expect(res.headers.get("X-RateLimit-Remaining")).toBe("0");
     expect(res.headers.get("Retry-After")).toBeTruthy();
+    expect(mocks.reserveCreditsForAiAction).not.toHaveBeenCalled();
     expect(mocks.extractTextFromPdfBuffer).not.toHaveBeenCalled();
-    expect(mocks.analyzeCvWithGemini).not.toHaveBeenCalled();
   });
 
-  it("POST /api/cv/analyze returns 422 on unreadable PDF without recording success quota and maps OCR outage to 503", async () => {
+  it("POST /api/cv/analyze returns 422 on unreadable PDF with auto-refund and maps OCR outage to 503 with auto-refund", async () => {
     mocks.extractTextFromPdfBuffer.mockRejectedValueOnce(new UnreadablePdfError());
 
     const formData1 = new FormData();
@@ -531,8 +632,13 @@ describe("M4 CV & Job Matches API routes", () => {
         body: formData1,
       }),
     );
+    const json422 = (await res422.json()) as {
+      error: { details?: { refunded: boolean; creditBalance: number } };
+    };
 
     expect(res422.status).toBe(422);
+    expect(json422.error.details).toEqual({ refunded: true, creditBalance: 25 });
+    expect(mocks.refundCreditsForAiAction).toHaveBeenCalledTimes(1);
     expect(mocks.recordAiUsageLog).not.toHaveBeenCalled();
 
     mocks.extractTextFromPdfBuffer.mockRejectedValueOnce(new PdfOcrUnavailableError());
@@ -545,16 +651,26 @@ describe("M4 CV & Job Matches API routes", () => {
         body: formData2,
       }),
     );
-    const json503 = (await res503.json()) as { error: { code: string } };
+    const json503 = (await res503.json()) as {
+      error: { code: string; details?: { refunded: boolean; creditBalance: number } };
+    };
 
     expect(res503.status).toBe(503);
     expect(json503.error.code).toBe("AI_UNAVAILABLE");
+    expect(json503.error.details).toEqual({ refunded: true, creditBalance: 25 });
+    expect(mocks.refundCreditsForAiAction).toHaveBeenCalledTimes(2);
     expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
       expect.objectContaining({ status: "error", actionType: "cv_review" }),
     );
   });
 
-  it("POST /api/cv/analyze returns 201 with RETRIEVAL_QUERY embedding, quota check, and releases lock", async () => {
+  it("POST /api/cv/analyze returns 201 with RETRIEVAL_QUERY embedding, charges 25 credits, checks referral hook, and releases lock", async () => {
+    mocks.tryCompleteReferralAfterCvReview.mockResolvedValueOnce({
+      completed: true,
+      inviteeCreditsAwarded: 5,
+      inviteeBalance: 5,
+    });
+
     const formData = new FormData();
     formData.append("file", makePdfFile());
     formData.append("targetRole", "Frontend Engineer");
@@ -571,7 +687,10 @@ describe("M4 CV & Job Matches API routes", () => {
         cv: CvProfileClientDto;
         cached: boolean;
         usedOcrFallback: boolean;
-        usedFallbackAnalysis: boolean;
+        creditsCharged: number;
+        creditBalance: number;
+        referralRewarded: boolean;
+        referralBonusCredits: number;
       };
     };
 
@@ -580,17 +699,30 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(json.data.cv.isShareUnlocked).toBe(false);
     expect(json.data.cv.sections).toBeNull();
     expect(json.data.cv.rewrites).toEqual([]);
+    expect(json.data.creditsCharged).toBe(25);
+    expect(json.data.creditBalance).toBe(5);
+    expect(json.data.referralRewarded).toBe(true);
+    expect(json.data.referralBonusCredits).toBe(5);
     expect(mocks.getAiUsageQuotaStatus).toHaveBeenCalledWith({
       userId: USER_ID,
       actionType: "cv_review",
-      limit: 10,
+      limit: 15,
       windowSeconds: 86_400,
+      includeStatuses: ["error"],
     });
+    expect(mocks.reserveCreditsForAiAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        amount: 25,
+        actionType: "cv_review",
+      }),
+    );
     expect(mocks.embedSingleText).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({ taskType: "RETRIEVAL_QUERY" }),
     );
     expect(mocks.saveAnalyzedCvProfile).toHaveBeenCalledTimes(1);
+    expect(mocks.tryCompleteReferralAfterCvReview).toHaveBeenCalledWith(USER_ID);
     expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
       expect.objectContaining({ userId: USER_ID, actionType: "cv_review", status: "success" }),
     );
@@ -600,7 +732,7 @@ describe("M4 CV & Job Matches API routes", () => {
     );
   });
 
-  it("POST /api/cv/analyze returns 503 without poisoning cache when Gemini fails upstream, and cleans up orphaned storage on DB save error", async () => {
+  it("POST /api/cv/analyze returns 503 with auto-refund when Gemini fails upstream, and cleans up orphaned storage + auto-refunds on DB save error", async () => {
     mocks.analyzeCvWithGemini.mockRejectedValueOnce(new Error("503 UNAVAILABLE"));
     const formData1 = new FormData();
     formData1.append("file", makePdfFile());
@@ -611,7 +743,12 @@ describe("M4 CV & Job Matches API routes", () => {
         body: formData1,
       }),
     );
+    const json503 = (await res503.json()) as {
+      error: { details?: { refunded: boolean; creditBalance: number } };
+    };
     expect(res503.status).toBe(503);
+    expect(json503.error.details).toEqual({ refunded: true, creditBalance: 25 });
+    expect(mocks.refundCreditsForAiAction).toHaveBeenCalledTimes(1);
     expect(mocks.saveAnalyzedCvProfile).not.toHaveBeenCalled();
     expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
       expect.objectContaining({ status: "error", actionType: "cv_review" }),
@@ -630,16 +767,42 @@ describe("M4 CV & Job Matches API routes", () => {
         avatarUrl: null,
       },
     });
+    mocks.checkRateLimit.mockResolvedValue({
+      allowed: true,
+      limit: 5,
+      remaining: 4,
+      resetAt: new Date(Date.now() + 60_000),
+      retryAfterSeconds: 0,
+      headers: {
+        "X-RateLimit-Limit": "5",
+        "X-RateLimit-Remaining": "4",
+        "X-RateLimit-Reset": "1800000000",
+      },
+    });
     mocks.acquireInFlightLock.mockResolvedValue("lock-token-2");
     mocks.releaseInFlightLock.mockResolvedValue(undefined);
     mocks.validatePdfMagicBytes.mockReturnValue(true);
     mocks.computeBufferSha256.mockReturnValue("sha256-hash-2");
-    mocks.findCvBySha256ForUser.mockResolvedValue(null);
+    mocks.findExistingCvDuplicateForUser.mockResolvedValue({
+      exactMatch: null,
+      samePdfDifferentRole: null,
+    });
     mocks.getAiUsageQuotaStatus.mockResolvedValue({
       used: 0,
-      limit: 10,
-      remaining: 10,
+      limit: 15,
+      remaining: 15,
       resetAt: new Date(Date.now() + 86_400_000).toISOString(),
+    });
+    mocks.reserveCreditsForAiAction.mockResolvedValue({
+      ok: true,
+      balance: 0,
+      required: 25,
+      alreadyProcessed: false,
+    });
+    mocks.refundCreditsForAiAction.mockResolvedValue({
+      ok: true,
+      balance: 25,
+      alreadyProcessed: false,
     });
     mocks.extractTextFromPdfBuffer.mockResolvedValue({
       rawText: "Budi Santoso Frontend Engineer React TypeScript",
@@ -675,9 +838,13 @@ describe("M4 CV & Job Matches API routes", () => {
         body: formData2,
       }),
     );
-    const dbErrJson = (await dbErrRes.json()) as { error: { code: string } };
+    const dbErrJson = (await dbErrRes.json()) as {
+      error: { code: string; details?: { refunded: boolean; creditBalance: number } };
+    };
     expect(dbErrRes.status).toBe(500);
     expect(dbErrJson.error.code).toBe("INTERNAL_ERROR");
+    expect(dbErrJson.error.details).toEqual({ refunded: true, creditBalance: 25 });
+    expect(mocks.refundCreditsForAiAction).toHaveBeenCalledTimes(1);
 
     expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -797,9 +964,15 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(mocks.unlockCvShareForUser).not.toHaveBeenCalled();
   });
 
-  it("POST /api/cv/[id]/unlock-share returns 200 with full unlocked sections and rewrites", async () => {
+  it("POST /api/cv/[id]/unlock-share returns 200 with full unlocked sections, rewrites, and share mission bonus", async () => {
     const unlocked = makeUnlockedCvDto();
     mocks.unlockCvShareForUser.mockResolvedValue(unlocked);
+    mocks.claimAutoMissionForUser.mockResolvedValueOnce({
+      ok: true,
+      alreadyClaimed: false,
+      creditsAwarded: 5,
+      balance: 30,
+    });
 
     const req = new Request(`http://localhost:3000/api/cv/${CV_ID}/unlock-share`, {
       method: "POST",
@@ -808,7 +981,9 @@ describe("M4 CV & Job Matches API routes", () => {
     });
 
     const res = await postUnlockShare(req, { params: Promise.resolve({ id: CV_ID }) });
-    const json = (await res.json()) as { data: CvProfileClientDto };
+    const json = (await res.json()) as {
+      data: CvProfileClientDto & { shareMissionBonus?: number; creditBalance?: number };
+    };
 
     expect(res.status).toBe(200);
     expect(json.data.isShareUnlocked).toBe(true);
@@ -817,6 +992,13 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(json.data.sections?.education_achievements).toBeDefined();
     expect(json.data.sections?.skills_target_fit).toBeDefined();
     expect(json.data.rewrites.length).toBeGreaterThan(0);
+    expect(json.data.shareMissionBonus).toBe(5);
+    expect(json.data.creditBalance).toBe(30);
+    expect(mocks.claimAutoMissionForUser).toHaveBeenCalledWith({
+      userId: USER_ID,
+      missionKey: "share_cv_score",
+      assumeVerified: true,
+    });
   });
 
   it("GET /api/matches returns 403 EMAIL_NOT_VERIFIED when user is unverified", async () => {
@@ -1058,8 +1240,9 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(upsertedRows[0]?.overallScore).toBe(91);
   });
 
-  it("POST /api/matches/[jobId]/deep-review returns 200 cached: true without calling LLM on cache hit", async () => {
+  it("POST /api/matches/[jobId]/deep-review returns 200 cached: true with 0 credits charged without calling LLM on cache hit", async () => {
     mocks.getActiveCvProfileForUser.mockResolvedValue(makeUnlockedCvDto());
+    mocks.getCreditBalanceForUser.mockResolvedValue(20);
     const existingReview: JobMatchReviewDto = {
       id: "77777777-7777-4777-8777-777777777777",
       userId: USER_ID,
@@ -1083,17 +1266,24 @@ describe("M4 CV & Job Matches API routes", () => {
 
     const res = await postDeepReview(req, { params: Promise.resolve({ jobId: JOB_ID_1 }) });
     const json = (await res.json()) as {
-      data: { cached: boolean; advice: DeepMatchAdvice };
+      data: {
+        cached: boolean;
+        advice: DeepMatchAdvice;
+        creditsCharged: number;
+        creditBalance: number;
+      };
     };
 
     expect(res.status).toBe(200);
     expect(json.data.cached).toBe(true);
+    expect(json.data.creditsCharged).toBe(0);
+    expect(json.data.creditBalance).toBe(20);
     expect(json.data.advice.biggest_gap).toBe(existingReview.deepAdviceJson?.biggest_gap);
     expect(mocks.generateDeepMatchAdvice).not.toHaveBeenCalled();
-    expect(mocks.getAiUsageQuotaStatus).not.toHaveBeenCalled();
+    expect(mocks.reserveCreditsForAiAction).not.toHaveBeenCalled();
   });
 
-  it("POST /api/matches/[jobId]/deep-review checks 404 before quota, enforces 5/24h quota, uses real similarity, and maps upstream error to 503", async () => {
+  it("POST /api/matches/[jobId]/deep-review checks 404 before credit reservation, enforces 402 insufficient credits, uses real similarity, and auto-refunds on 503", async () => {
     mocks.getActiveCvProfileForUser.mockResolvedValue(makeUnlockedCvDto());
     mocks.getJobMatchReviewForUser.mockResolvedValue(null);
     mocks.getJobDetailById.mockResolvedValueOnce(null);
@@ -1106,7 +1296,7 @@ describe("M4 CV & Job Matches API routes", () => {
       { params: Promise.resolve({ jobId: JOB_ID_1 }) },
     );
     expect(res404.status).toBe(404);
-    expect(mocks.getAiUsageQuotaStatus).not.toHaveBeenCalled();
+    expect(mocks.reserveCreditsForAiAction).not.toHaveBeenCalled();
 
     const jobDetail: JobDetailDto = {
       id: JOB_ID_1,
@@ -1144,22 +1334,25 @@ describe("M4 CV & Job Matches API routes", () => {
       },
     };
     mocks.getJobDetailById.mockResolvedValue(jobDetail);
-    mocks.getAiUsageQuotaStatus.mockResolvedValueOnce({
-      used: 5,
-      limit: 5,
-      remaining: 0,
-      resetAt: new Date(Date.now() + 3600_000).toISOString(),
+    mocks.reserveCreditsForAiAction.mockResolvedValueOnce({
+      ok: false,
+      balance: 2,
+      required: 3,
     });
 
-    const res429 = await postDeepReview(
+    const res402 = await postDeepReview(
       new Request(`http://localhost:3000/api/matches/${JOB_ID_1}/deep-review`, {
         method: "POST",
         headers: makeSameOriginHeaders(),
       }),
       { params: Promise.resolve({ jobId: JOB_ID_1 }) },
     );
-    expect(res429.status).toBe(429);
-    expect(res429.headers.get("X-RateLimit-Limit")).toBe("5");
+    const json402 = (await res402.json()) as {
+      error: { code: string; details?: { required: number; balance: number } };
+    };
+    expect(res402.status).toBe(402);
+    expect(json402.error.code).toBe("INSUFFICIENT_CREDITS");
+    expect(json402.error.details).toEqual({ required: 3, balance: 2 });
     expect(mocks.generateDeepMatchAdvice).not.toHaveBeenCalled();
 
     mocks.getJobVectorSimilarityForCv.mockResolvedValue(0.83);
@@ -1181,14 +1374,19 @@ describe("M4 CV & Job Matches API routes", () => {
       }),
       { params: Promise.resolve({ jobId: JOB_ID_1 }) },
     );
+    const json503 = (await res503.json()) as {
+      error: { details?: { refunded: boolean; creditBalance: number } };
+    };
     expect(res503.status).toBe(503);
+    expect(json503.error.details).toEqual({ refunded: true, creditBalance: 25 });
+    expect(mocks.refundCreditsForAiAction).toHaveBeenCalledTimes(1);
     expect(mocks.saveDeepMatchAdvice).not.toHaveBeenCalled();
     expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
       expect.objectContaining({ status: "error", actionType: "deep_match" }),
     );
   });
 
-  it("POST /api/matches/[jobId]/deep-review generates and saves advice on cache miss using real vector similarity", async () => {
+  it("POST /api/matches/[jobId]/deep-review reserves 3 credits, generates and saves advice on cache miss using real vector similarity", async () => {
     mocks.getActiveCvProfileForUser.mockResolvedValue(makeUnlockedCvDto());
     mocks.getJobMatchReviewForUser.mockResolvedValue(null);
     const jobDetail: JobDetailDto = {
@@ -1261,19 +1459,28 @@ describe("M4 CV & Job Matches API routes", () => {
 
     const res = await postDeepReview(req, { params: Promise.resolve({ jobId: JOB_ID_1 }) });
     const json = (await res.json()) as {
-      data: { cached: boolean; advice: DeepMatchAdvice; scores: { overallScore: number } };
+      data: {
+        cached: boolean;
+        advice: DeepMatchAdvice;
+        scores: { overallScore: number };
+        creditsCharged: number;
+        creditBalance: number;
+      };
     };
 
     expect(res.status).toBe(200);
     expect(json.data.cached).toBe(false);
+    expect(json.data.creditsCharged).toBe(3);
+    expect(json.data.creditBalance).toBe(22);
     expect(json.data.scores.overallScore).toBe(84);
     expect(json.data.advice.why_fit).toEqual(advice.why_fit);
-    expect(mocks.getAiUsageQuotaStatus).toHaveBeenCalledWith({
-      userId: USER_ID,
-      actionType: "deep_match",
-      limit: 5,
-      windowSeconds: 86_400,
-    });
+    expect(mocks.reserveCreditsForAiAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        amount: 3,
+        actionType: "deep_match",
+      }),
+    );
     expect(mocks.computeJobMatchScore).toHaveBeenCalledWith(
       expect.objectContaining({ vectorSimilarity: 0.81 }),
     );

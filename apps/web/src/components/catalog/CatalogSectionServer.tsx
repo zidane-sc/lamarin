@@ -5,6 +5,7 @@ import {
   type CatalogFacetsDto,
   getActiveCvRefForUser,
   getAiUsageQuotaStatus,
+  getCreditBalanceForUser,
   getSavedApplicationsByJobIds,
   getUserJobPreferences,
   listActiveJobs,
@@ -80,10 +81,11 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
   const parsedQuery = parseCatalogSearchParams(catalogUrlParams, { strict: false });
 
   const session = await getAuthSessionContext().catch(() => null);
-  const [activeCvRef, userJobPreferences, initialAiQuota]: [
+  const [activeCvRef, userJobPreferences, initialAiQuota, initialCreditBalance]: [
     ActiveUnlockedCvRef | null,
     UserJobPreferencesRecord | null,
     AiQuotaStatus | null,
+    number | null,
   ] = session?.isVerified
     ? await Promise.all([
         getActiveCvRefForUser(session.userId).catch(() => null),
@@ -99,8 +101,9 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
           remaining: AI_SEARCH_HOURLY_LIMIT,
           resetAt: new Date(Date.now() + 3600 * 1000).toISOString(),
         })),
+        getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null),
       ])
-    : [null, null, null];
+    : [null, null, null, null];
   const activeCvId = activeCvRef?.id ?? null;
 
   const [jobsResult, facetsResult] = await Promise.allSettled([
@@ -154,6 +157,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       initialSearchTab={initialSearchTab}
       initialAiQuery={initialAiQuery}
       initialAiQuota={initialAiQuota}
+      initialCreditBalance={initialCreditBalance}
       isAuthenticated={Boolean(session)}
       isVerifiedUser={Boolean(session?.isVerified)}
       userEmail={session?.email ?? null}

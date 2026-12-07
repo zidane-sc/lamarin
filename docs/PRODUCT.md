@@ -8,12 +8,12 @@ web
 
 ## Stack
 
-Next.js App Router, TypeScript, Tailwind CSS, Drizzle ORM, Supabase (PostgreSQL 15+ with `pgvector` HNSW `768-dim`, Auth Google/Email, private bucket `cv-files`), GitHub Actions cron scraper (`packages/scraper`), and Google Gemini (`gemini-2.5-flash` + `gemini-embedding-001`) on an Rp0 free-tier architecture (`docs/PRD.md`).
+Next.js App Router, TypeScript, Tailwind CSS, Drizzle ORM, Supabase (PostgreSQL 15+ with `pgvector` HNSW `768-dim`, Auth Google/Email, private buckets `cv-files` & `mission-proofs`), GitHub Actions cron scraper (`packages/scraper`), Google Gemini (`gemini-2.5-flash` + `gemini-embedding-001`), and Midtrans Snap (Production) for pay-as-you-go AI credit top-ups (`docs/PRD.md`).
 
 ## Users
 
-- **Primary (B2C — 100% Free):** Indonesian final-year university students, internship seekers, and fresh graduates (~19–25 years old) across six career clusters: `software-it`, `data-analytics`, `uiux-design`, `digital-marketing`, `product-ops`, and `finance-admin`.
-- **Secondary (Ecosystem & Admin):** Internal curation/scraper administrators (`/admin/scraper`, public `/status`), plus prospective UMKM/recruiter/campus career-center partners represented via ecosystem info (`/partner`) and curated `Featured Partner` labels without a full HR dashboard in MVP.
+- **Primary (B2C — Katalog & Tracker 100% Gratis, Fitur AI Berbasis Kredit):** Indonesian final-year university students, internship seekers, and fresh graduates (~19–25 years old) across six career clusters: `software-it`, `data-analytics`, `uiux-design`, `digital-marketing`, `product-ops`, and `finance-admin`.
+- **Secondary (Ecosystem & Admin):** Internal curation/scraper & mission-verification administrators (`/admin/scraper`, `/admin/credits`, public `/status`), plus prospective UMKM/recruiter/campus career-center partners represented via ecosystem info (`/partner`) and curated `Featured Partner` labels without a full HR dashboard in MVP.
 - **Academic Evaluators & Exhibition Visitors (`0689`):** Lecturers (`YDK`) and peers testing LamarIn live across FlipHTML5 virtual exhibition and UBSI campus QR tryouts.
 
 ## Product Purpose
@@ -22,7 +22,7 @@ End fragmented Indonesian job hunting and blind "spray-and-pray" applications by
 
 ## Positioning
 
-Dual-entry Indonesian job aggregator with a decisive CV-first intelligence loop: guests immediately browse, search, and filter real aggregated listings without signing in, while authenticated users unlock Hybrid AI Natural Language Search (deterministic filter parser + `pgvector` embedding + smart filter relaxation), PDF-only CV analysis (PDF upload ≤3 MB with Gemini multimodal OCR fallback for scanned Canva PDFs), deterministic transparent match scoring (`45/35/20`), on-demand permanently cached Deep Match Advice, zero-LLM Smart Template Cover Letter drafting (`ID`/`EN`, 3 tones + sentence variations), and a persistent Application Tracker.
+Dual-entry Indonesian job aggregator with a decisive CV-first intelligence loop: guests immediately browse, search, and filter real aggregated listings without signing in, while authenticated verified users receive **+20 starter AI credits** (plus free missions, daily check-ins, referrals, and optional Midtrans Snap top-ups) to unlock Hybrid AI Natural Language Search (`5` credits/query, `2h` session pagination & chip-edit free), PDF-only CV analysis (`25` credits with SHA-256 duplicate free reactivation and multimodal OCR fallback), deterministic transparent match scoring (`45/35/20`), on-demand permanently cached Deep Match Advice (`3` credits), zero-LLM Smart Template Cover Letter drafting (`0` credits, `ID`/`EN`, 3 tones + sentence variations), and a persistent Application Tracker (`0` credits).
 
 ## Operating Context
 
@@ -33,7 +33,8 @@ Dual-entry Indonesian job aggregator with a decisive CV-first intelligence loop:
 ## Capabilities and Constraints
 
 - **Guest vs. Auth Boundary & Anti-Bypass Email Verification:** Zero login walls for catalog browse/filter (`/`, `/jobs`, `/jobs/[id]`, `/status`, `/cara-kerja`, `/partner`, `/tim`, `/feedback`) and no public 1-click demo login; AI NL Search, PDF CV upload, match scores, Deep Advice, Smart Template Cover Letter drafting, and Tracker require authentication with verified email (`email_confirmed_at IS NOT NULL`). Email + password sign-ups cannot obtain an active session or pass server/RLS guards until the inbox PKCE confirmation link (`/auth/confirm`) is completed via `/verify-email`; Google OAuth verifies automatically.
-- **Rp0 Free-Tier Resilience (Strict 2-Flash-LLM + Embedding-Only Boundary):** `gemini-2.5-flash` is reserved strictly for **2 high-value user features**: (1) 1-call AI CV Review & optional profile extraction (`10 req/day`; PDF upload only; multimodal PDF OCR only as fallback for scanned PDFs; identical PDF SHA-256 cache hits use `0` LLM tokens) and (2) on-demand Deep Match Advice (`5 req/day`, permanently cached in `job_match_reviews`). Scraper ingestion (adapter + skill dictionary + 2-sentence summary) and AI Natural Language Search filter parsing use **0 Flash LLM** (deterministic parsers + `gemini-embedding-001` `768-dim` only). Catalog filtering, `45/35/20` match math, **Smart Template Cover Letters (`ID`/`EN`, 3 tones + `Variasi Kalimat`)**, `Ringkasan Peran`, `/cv/share` privacy cards, and `/tracker` consume **0 LLM requests**, backed by per-user rate limits (`ai_usage_logs`) and graceful `429` degradation.
+- **Credit Billing, Free Missions, Referrals, & Midtrans Snap (Production):** Catalog browsing (`/`, `/jobs`, `/jobs/[id]`), Application Tracker (`/tracker`), Smart Template Cover Letters (`0 LLM`, `ID`/`EN`, 3 tones + `Variasi Kalimat`), `Ringkasan Peran`, `/cv/share` privacy cards, and CV profile edit re-embedding (`PATCH /api/cv/[id]`) stay **100% free (0 credits)**. Verified accounts receive **+20 signup credits** and earn additional credits via **Complete Profile (`+10`)**, **Share CV Score (`+5`)**, **Daily Check-In (`+2/day` WIB + `+6` bonus on 7-day streak)**, **YouTube Comment & Like Screenshot (`+15` via private `mission-proofs` bucket + Admin review `/admin/credits`)**, and **Referrals (`+15` inviter / `+5` invitee after verified email + 1st AI CV Review, max `10` referrals)**. Paid AI usage bills atomically (`AI CV Review = 25`, `AI NL Search = 5` with free `2h` filter/pagination reuse, `Deep Match Advice = 3` permanently cached; auto-refunded on AI/DB failures), with optional Midtrans Snap top-ups (`Mini Rp10k/18`, `Starter Rp15k/30`, `Pejuang Rp29k/70`, `All-Out Rp59k/160`).
+- **Gemini AI & Embedding Boundary:** `gemini-2.5-flash` stays restricted to AI CV Review (multimodal OCR fallback only for scanned PDFs; identical PDF SHA-256 reactivation costs `0` credits) and on-demand Deep Match Advice; `gemini-embedding-001` (`768-dim` MRL + L2-normalized) powers scraper indexing & AI NL Search (`0 Flash LLM`).
 - **Privacy & Security:** RLS on user tables, private signed-URL storage for PDFs, explicit warning not to upload NIK/sensitive IDs, prompt-injection stripping on scraped descriptions.
 - **v1 Visual Replacement:** Prior draft `docs/design/lamarin.figcraft` (`v1.0`) is retired as anti-reference; all surfaces are being redesigned before application coding (`M0`–`M7`).
 
@@ -44,9 +45,9 @@ Dual-entry Indonesian job aggregator with a decisive CV-first intelligence loop:
 
 ## Evidence on Hand
 
-- Product architecture, data schema (9 PostgreSQL tables), scoring formulas, and milestone plan (`M0`–`M7`): `docs/PRD.md`.
+- Product architecture, data schema (`PostgreSQL + pgvector`, migrations `0000`–`0005`), scoring formulas, and milestone plan (`M0`–`M7`): `docs/PRD.md`.
 - Academic exhibition, flyer, video, and team roster requirements (`5` creators): `/home/imyourdream/Study/university/BSI/semester-7/0689-digital-kreatif/tugas-akhir/PROYEK_AKHIR_0689_GUIDE.md`.
-- Production application code (`apps/`, `packages/`), real scraped jobs, testimonials, and live deployment URL do **not** exist yet — sample listings and metrics shown in design comps are illustrative previews until `M1`–`M7` ship (avoiding repetitive `(Contoh)` / `Data Contoh` suffixes in UI cards).
+- Production monorepo (`apps/web`, `packages/db`, `packages/ai`, `packages/scraper`) is live and tracked in `docs/DEV_LOG.md` & `docs/task-queue.md`, including migration `0005_credit_system.sql`, credit wallet/missions/referrals, admin verification queue, and Midtrans Snap integration.
 
 ## Product Principles
 

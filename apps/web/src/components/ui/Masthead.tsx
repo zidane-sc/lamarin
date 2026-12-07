@@ -1,9 +1,16 @@
 "use client";
 
-import { AlertTriangle, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Coins, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 import type { AuthSessionContext } from "@/lib/auth";
+import {
+  CREDITS_UPDATED_EVENT,
+  clearPendingReferralCode,
+  dispatchCreditsUpdated,
+  readPendingReferralCode,
+} from "@/lib/credits/client";
 import { BrandLogo } from "./BrandLogo";
 import { buttonVariants } from "./Button";
 import { cn } from "./cn";
@@ -13,13 +20,72 @@ import { SignOutButton } from "./SignOutButton";
 
 export interface MastheadProps {
   session: AuthSessionContext | null;
+  creditBalance?: number | null;
 }
 
-export function Masthead({ session }: MastheadProps) {
+export function Masthead({ session, creditBalance = null }: MastheadProps) {
   const pathname = usePathname();
+  const [liveCreditBalance, setLiveCreditBalance] = useState<number | null>(creditBalance);
   const displayName = session ? getDisplayName(session) : "";
   const isAdminRoute = pathname.startsWith("/admin");
   const isProfileRoute = pathname === "/profile" || pathname.startsWith("/profile/");
+  const isCreditsRoute = pathname === "/credits" || pathname.startsWith("/credits/");
+
+  useEffect(() => {
+    setLiveCreditBalance(creditBalance);
+  }, [creditBalance]);
+
+  useEffect(() => {
+    function handleCreditsUpdated(event: Event) {
+      const custom = event as CustomEvent<{ balance?: number }>;
+      if (typeof custom.detail?.balance === "number" && Number.isFinite(custom.detail.balance)) {
+        setLiveCreditBalance(custom.detail.balance);
+      }
+    }
+
+    window.addEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+    return () => window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (!session?.isVerified) {
+      return;
+    }
+
+    const pendingCode = readPendingReferralCode();
+    if (!pendingCode) {
+      return;
+    }
+
+    let cancelled = false;
+    void fetch("/api/credits/referrals/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ referralCode: pendingCode }),
+    })
+      .then(async (res) => {
+        if (cancelled) {
+          return;
+        }
+        if (res.ok || res.status === 400 || res.status === 404 || res.status === 409) {
+          clearPendingReferralCode();
+        }
+        if (res.ok) {
+          const json = (await res.json().catch(() => null)) as {
+            data?: { creditBalance?: number };
+          } | null;
+          if (typeof json?.data?.creditBalance === "number") {
+            setLiveCreditBalance(json.data.creditBalance);
+            dispatchCreditsUpdated(json.data.creditBalance);
+          }
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.isVerified]);
 
   return (
     <header className="sticky top-0 z-40 h-16 w-full border-b border-[#E5E7EB] bg-[#FFFFFF]">
@@ -82,6 +148,31 @@ export function Masthead({ session }: MastheadProps) {
             </>
           ) : (
             <>
+              <Link
+                href="/credits"
+                title="Dompet Kredit AI, Misi Gratis & Top Up"
+                aria-current={isCreditsRoute ? "page" : undefined}
+                className={cn(
+                  "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                  isCreditsRoute
+                    ? "border-[#0F766E] bg-[#0F766E] text-white"
+                    : liveCreditBalance !== null && liveCreditBalance < 5
+                      ? "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309] hover:bg-[#FEF3C7]"
+                      : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]/70",
+                )}
+              >
+                <Coins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {liveCreditBalance !== null ? (
+                    <>
+                      <span className="tnum-strict">{liveCreditBalance}</span> Kredit
+                    </>
+                  ) : (
+                    "Kredit AI"
+                  )}
+                </span>
+              </Link>
+
               {session.role === "admin" ? (
                 <Link
                   href="/admin/scraper"
@@ -119,7 +210,7 @@ export function Masthead({ session }: MastheadProps) {
           )}
         </div>
 
-        <MobileNav session={session} />
+        <MobileNav session={session} creditBalance={liveCreditBalance} />
       </div>
     </header>
   );

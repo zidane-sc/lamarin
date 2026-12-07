@@ -2,13 +2,21 @@ import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse, type ProxyConfig } from "next/server";
 import { safeRedirectPath } from "@/lib/security/url";
 
-const PROTECTED_PAGE_PREFIXES = ["/cv", "/tracker", "/ai-search", "/profile", "/admin"] as const;
+const PROTECTED_PAGE_PREFIXES = [
+  "/cv",
+  "/tracker",
+  "/ai-search",
+  "/profile",
+  "/credits",
+  "/admin",
+] as const;
 
 const PUBLIC_STATELESS_API_PATHS: Readonly<Record<string, true>> = {
   "/api/status": true,
   "/api/jobs/facets": true,
   "/api/health": true,
   "/api/internal/revalidate": true,
+  "/api/webhooks/midtrans": true,
 };
 
 export function isPublicStatelessApiPath(pathname: string): boolean {
@@ -50,6 +58,11 @@ export function buildContentSecurityPolicy(nonce: string): string {
   const connectSources = [
     "'self'",
     ...buildSupabaseConnectSources(),
+    "https://app.midtrans.com",
+    "https://app.sandbox.midtrans.com",
+    "https://api.midtrans.com",
+    "https://api.sandbox.midtrans.com",
+    "https://*.midtrans.com",
     ...(isProd
       ? []
       : ["http://localhost:*", "http://127.0.0.1:*", "ws://localhost:*", "ws://127.0.0.1:*"]),
@@ -61,9 +74,10 @@ export function buildContentSecurityPolicy(nonce: string): string {
     "font-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     isProd
-      ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`
-      : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`,
+      ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://app.midtrans.com https://app.sandbox.midtrans.com`
+      : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' https://app.midtrans.com https://app.sandbox.midtrans.com`,
     `connect-src ${connectSources.join(" ")}`,
+    "frame-src 'self' https://app.midtrans.com https://app.sandbox.midtrans.com https://*.midtrans.com",
     "frame-ancestors 'none'",
     "object-src 'none'",
     "base-uri 'self'",

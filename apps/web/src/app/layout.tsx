@@ -1,3 +1,4 @@
+import { getCreditBalanceForUser } from "@lamarin/db";
 import type { Metadata, Viewport } from "next";
 import { Schibsted_Grotesk } from "next/font/google";
 import { connection } from "next/server";
@@ -79,6 +80,9 @@ export default async function RootLayout({
 }>) {
   await connection();
   const session = await getAuthSessionContext().catch(() => null);
+  const creditBalance = session?.isVerified
+    ? await getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null)
+    : null;
 
   return (
     <html lang="id" className={schibstedGrotesk.variable}>
@@ -89,7 +93,7 @@ export default async function RootLayout({
         >
           Langsung ke konten utama
         </a>
-        <Masthead session={session} />
+        <Masthead session={session} creditBalance={creditBalance} />
         <main id="main-content" className="min-h-[calc(100vh-64px)]">
           {children}
         </main>

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -16,6 +17,16 @@ import {
   vector,
 } from "drizzle-orm/pg-core";
 import { authUsers } from "drizzle-orm/supabase";
+import type {
+  CreditOrderStatus,
+  CreditPackageKey,
+  CreditReferenceType,
+  CreditReferralStatus,
+  CreditTxType,
+  ManualMissionKey,
+  MissionKey,
+  MissionSubmissionStatus,
+} from "../credits/constants";
 
 export const EMBEDDING_DIMENSIONS = 768 as const;
 export const DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001:768:v1" as const;
@@ -548,6 +559,216 @@ export const geminiKeyEvents = pgTable(
   ],
 );
 
+export const creditWallets = pgTable(
+  "credit_wallets",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    balance: integer("balance").notNull().default(0),
+    lifetimeEarned: integer("lifetime_earned").notNull().default(0),
+    lifetimeSpent: integer("lifetime_spent").notNull().default(0),
+    referralCode: text("referral_code").notNull().unique(),
+    currentCheckinStreak: integer("current_checkin_streak").notNull().default(0),
+    lastCheckinDate: date("last_checkin_date", { mode: "string" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("chk_credit_wallets_balance", sql`${table.balance} >= 0`),
+    check("chk_credit_wallets_lifetime_earned", sql`${table.lifetimeEarned} >= 0`),
+    check("chk_credit_wallets_lifetime_spent", sql`${table.lifetimeSpent} >= 0`),
+    check("chk_credit_wallets_streak", sql`${table.currentCheckinStreak} >= 0`),
+    check("chk_credit_wallets_referral_code", sql`${table.referralCode} ~ '^LMR-[A-Z0-9]{6,10}$'`),
+  ],
+);
+
+export const creditTransactions = pgTable(
+  "credit_transactions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    txType: text("tx_type").$type<CreditTxType>().notNull(),
+    amount: integer("amount").notNull(),
+    balanceAfter: integer("balance_after").notNull(),
+    description: text("description").notNull(),
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    referenceType: text("reference_type").$type<CreditReferenceType>(),
+    referenceId: text("reference_id"),
+    metadataJson: jsonb("metadata_json").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "chk_credit_transactions_type",
+      sql`${table.txType} IN ('mission_reward', 'daily_checkin', 'referral_inviter', 'referral_invitee', 'topup_purchase', 'ai_spend', 'ai_refund', 'admin_adjustment')`,
+    ),
+    check("chk_credit_transactions_amount", sql`${table.amount} <> 0`),
+    check("chk_credit_transactions_balance_after", sql`${table.balanceAfter} >= 0`),
+    check(
+      "chk_credit_transactions_ref_type",
+      sql`${table.referenceType} IS NULL OR ${table.referenceType} IN ('ai_action', 'mission', 'checkin', 'referral', 'credit_order', 'mission_submission', 'admin')`,
+    ),
+    index("idx_credit_transactions_user_created").on(
+      table.userId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+  ],
+);
+
+export const missionClaims = pgTable(
+  "mission_claims",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    missionKey: text("mission_key").$type<MissionKey>().notNull(),
+    periodKey: text("period_key").notNull().default("once"),
+    creditsAwarded: integer("credits_awarded").notNull(),
+    metadataJson: jsonb("metadata_json").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("uq_mission_claims_user_key_period").on(table.userId, table.missionKey, table.periodKey),
+    check(
+      "chk_mission_claims_key",
+      sql`${table.missionKey} IN ('signup_verified', 'complete_profile', 'share_cv_score', 'youtube_engagement', 'daily_checkin', 'referral_invitee')`,
+    ),
+    check("chk_mission_claims_credits", sql`${table.creditsAwarded} > 0`),
+    index("idx_mission_claims_user_created").on(table.userId, table.createdAt.desc()),
+  ],
+);
+
+export const missionSubmissions = pgTable(
+  "mission_submissions",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    missionKey: text("mission_key").$type<ManualMissionKey>().notNull(),
+    status: text("status").$type<MissionSubmissionStatus>().notNull().default("pending"),
+    proofStoragePath: text("proof_storage_path").notNull(),
+    proofMimeType: text("proof_mime_type").notNull(),
+    proofSizeBytes: integer("proof_size_bytes").notNull(),
+    proofSha256: text("proof_sha256").notNull(),
+    userNote: text("user_note"),
+    reviewedByUserId: uuid("reviewed_by_user_id").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    rejectionReason: text("rejection_reason"),
+    creditsAwarded: integer("credits_awarded").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("chk_mission_submissions_key", sql`${table.missionKey} IN ('youtube_engagement')`),
+    check(
+      "chk_mission_submissions_status",
+      sql`${table.status} IN ('pending', 'approved', 'rejected')`,
+    ),
+    check(
+      "chk_mission_submissions_mime",
+      sql`${table.proofMimeType} IN ('image/png', 'image/jpeg', 'image/webp')`,
+    ),
+    check(
+      "chk_mission_submissions_size",
+      sql`${table.proofSizeBytes} > 0 AND ${table.proofSizeBytes} <= 3145728`,
+    ),
+    check("chk_mission_submissions_sha256", sql`${table.proofSha256} ~ '^[0-9a-f]{64}$'`),
+    check("chk_mission_submissions_credits", sql`${table.creditsAwarded} >= 0`),
+    uniqueIndex("uq_mission_submissions_active_user_mission")
+      .on(table.userId, table.missionKey)
+      .where(sql`${table.status} IN ('pending', 'approved')`),
+    uniqueIndex("uq_mission_submissions_active_proof_sha256")
+      .on(table.missionKey, table.proofSha256)
+      .where(sql`${table.status} IN ('pending', 'approved')`),
+    index("idx_mission_submissions_admin_queue").on(table.status, table.createdAt),
+  ],
+);
+
+export const creditReferrals = pgTable(
+  "credit_referrals",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    inviterUserId: uuid("inviter_user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    inviteeUserId: uuid("invitee_user_id")
+      .notNull()
+      .unique()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    inviteeCanonicalEmail: text("invitee_canonical_email").notNull(),
+    referralCodeUsed: text("referral_code_used").notNull(),
+    status: text("status").$type<CreditReferralStatus>().notNull().default("pending"),
+    inviterCredits: integer("inviter_credits").notNull().default(15),
+    inviteeCredits: integer("invitee_credits").notNull().default(5),
+    rewardedAt: timestamp("rewarded_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("chk_credit_referrals_not_self", sql`${table.inviterUserId} <> ${table.inviteeUserId}`),
+    check(
+      "chk_credit_referrals_status",
+      sql`${table.status} IN ('pending', 'rewarded', 'rejected')`,
+    ),
+    check("chk_credit_referrals_inviter_credits", sql`${table.inviterCredits} >= 0`),
+    check("chk_credit_referrals_invitee_credits", sql`${table.inviteeCredits} >= 0`),
+    uniqueIndex("uq_credit_referrals_canonical_email_rewarded")
+      .on(table.inviteeCanonicalEmail)
+      .where(sql`${table.status} = 'rewarded'`),
+    index("idx_credit_referrals_inviter_status").on(
+      table.inviterUserId,
+      table.status,
+      table.createdAt.desc(),
+    ),
+  ],
+);
+
+export const creditOrders = pgTable(
+  "credit_orders",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    orderId: text("order_id").notNull().unique(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    packageKey: text("package_key").$type<CreditPackageKey>().notNull(),
+    creditsAmount: integer("credits_amount").notNull(),
+    grossAmountIdr: integer("gross_amount_idr").notNull(),
+    status: text("status").$type<CreditOrderStatus>().notNull().default("created"),
+    midtransSnapToken: text("midtrans_snap_token"),
+    midtransRedirectUrl: text("midtrans_redirect_url"),
+    midtransTransactionId: text("midtrans_transaction_id"),
+    paymentType: text("payment_type"),
+    rawNotificationJson: jsonb("raw_notification_json").$type<Record<string, unknown>>(),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "chk_credit_orders_package",
+      sql`${table.packageKey} IN ('mini', 'starter', 'pejuang', 'allout')`,
+    ),
+    check("chk_credit_orders_credits", sql`${table.creditsAmount} > 0`),
+    check("chk_credit_orders_gross", sql`${table.grossAmountIdr} > 0`),
+    check(
+      "chk_credit_orders_status",
+      sql`${table.status} IN ('created', 'pending', 'paid', 'failed', 'expired', 'canceled', 'refunded')`,
+    ),
+    index("idx_credit_orders_user_created").on(table.userId, table.createdAt.desc()),
+    index("idx_credit_orders_status_created").on(table.status, table.createdAt.desc()),
+  ],
+);
+
 export const schema = {
   profiles,
   jobs,
@@ -561,6 +782,12 @@ export const schema = {
   rateLimitBuckets,
   queryEmbeddingCache,
   geminiKeyEvents,
+  creditWallets,
+  creditTransactions,
+  missionClaims,
+  missionSubmissions,
+  creditReferrals,
+  creditOrders,
 };
 
 export type Profile = typeof profiles.$inferSelect;
@@ -587,3 +814,15 @@ export type QueryEmbeddingCacheRow = typeof queryEmbeddingCache.$inferSelect;
 export type NewQueryEmbeddingCacheRow = typeof queryEmbeddingCache.$inferInsert;
 export type GeminiKeyEvent = typeof geminiKeyEvents.$inferSelect;
 export type NewGeminiKeyEvent = typeof geminiKeyEvents.$inferInsert;
+export type CreditWallet = typeof creditWallets.$inferSelect;
+export type NewCreditWallet = typeof creditWallets.$inferInsert;
+export type CreditTransaction = typeof creditTransactions.$inferSelect;
+export type NewCreditTransaction = typeof creditTransactions.$inferInsert;
+export type MissionClaim = typeof missionClaims.$inferSelect;
+export type NewMissionClaim = typeof missionClaims.$inferInsert;
+export type MissionSubmission = typeof missionSubmissions.$inferSelect;
+export type NewMissionSubmission = typeof missionSubmissions.$inferInsert;
+export type CreditReferral = typeof creditReferrals.$inferSelect;
+export type NewCreditReferral = typeof creditReferrals.$inferInsert;
+export type CreditOrder = typeof creditOrders.$inferSelect;
+export type NewCreditOrder = typeof creditOrders.$inferInsert;

@@ -1,10 +1,11 @@
 "use client";
 
-import { ChevronRight, Menu, ShieldCheck, Sparkles, X } from "lucide-react";
+import { ChevronRight, Coins, Menu, ShieldCheck, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { AuthSessionContext } from "@/lib/auth";
+import { CREDITS_UPDATED_EVENT } from "@/lib/credits/client";
 import { BrandLogo } from "./BrandLogo";
 import { buttonVariants } from "./Button";
 import { cn } from "./cn";
@@ -51,12 +52,30 @@ export function getDisplayName(session: AuthSessionContext): string {
 
 export interface MobileNavProps {
   session: AuthSessionContext | null;
+  creditBalance?: number | null;
 }
 
-export function MobileNav({ session }: MobileNavProps) {
+export function MobileNav({ session, creditBalance = null }: MobileNavProps) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [liveCreditBalance, setLiveCreditBalance] = useState<number | null>(creditBalance);
   const prevPathRef = useRef(pathname);
+
+  useEffect(() => {
+    setLiveCreditBalance(creditBalance);
+  }, [creditBalance]);
+
+  useEffect(() => {
+    function handleCreditsUpdated(event: Event) {
+      const custom = event as CustomEvent<{ balance?: number }>;
+      if (typeof custom.detail?.balance === "number" && Number.isFinite(custom.detail.balance)) {
+        setLiveCreditBalance(custom.detail.balance);
+      }
+    }
+
+    window.addEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+    return () => window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
+  }, []);
 
   useEffect(() => {
     if (prevPathRef.current !== pathname) {
@@ -246,6 +265,25 @@ export function MobileNav({ session }: MobileNavProps) {
                       </Link>
                     );
                   })()}
+
+                  <Link
+                    href="/credits"
+                    onClick={() => setOpen(false)}
+                    className={cn(
+                      "flex min-h-[44px] items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-sm font-semibold transition-colors",
+                      pathname.startsWith("/credits")
+                        ? "border-[#0F766E] bg-[#0F766E] text-white"
+                        : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]",
+                    )}
+                  >
+                    <span className="flex items-center gap-2">
+                      <Coins className="h-4 w-4" aria-hidden="true" />
+                      <span>Dompet Kredit &amp; Misi</span>
+                    </span>
+                    <span className="tnum-strict font-extrabold">
+                      {liveCreditBalance !== null ? `${liveCreditBalance} cr` : "Buka"}
+                    </span>
+                  </Link>
 
                   {session.role === "admin" ? (
                     <Link

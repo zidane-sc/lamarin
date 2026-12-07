@@ -121,6 +121,7 @@ function makeOverview(): ProfileOverviewDto {
     },
     activeCvSummary: null,
     storedCvFileCount: 0,
+    creditBalance: 20,
     quotas: {
       cvReview: { used: 0, limit: 10, remaining: 10, resetAt: "2026-12-07T00:00:00.000Z" },
       deepMatch: { used: 0, limit: 5, remaining: 5, resetAt: "2026-12-07T00:00:00.000Z" },
