@@ -120,9 +120,14 @@ function makeSameOriginHeaders(extra: Record<string, string> = {}) {
   };
 }
 
-function buildMidtransSignature(orderId: string, statusCode: string, grossAmount: string): string {
+function buildMidtransSignature(
+  orderId: string,
+  statusCode: string,
+  grossAmount: string,
+  secretKey: string = TEST_SERVER_KEY,
+): string {
   return createHash("sha512")
-    .update([orderId, statusCode, grossAmount, TEST_SERVER_KEY].join(""), "utf8")
+    .update([orderId, statusCode, grossAmount, secretKey].join(""), "utf8")
     .digest("hex");
 }
 
@@ -132,6 +137,8 @@ describe("Credit system, missions, referrals, CV duplicate, admin queue & Midtra
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.lamarin.id");
     vi.stubEnv("MIDTRANS_IS_PRODUCTION", "true");
     vi.stubEnv("MIDTRANS_SERVER_KEY", TEST_SERVER_KEY);
+    vi.stubEnv("MIDTRANS_SIGNATURE_SECRET_KEY", "");
+    vi.stubEnv("MIDTRANS_SIGNATURE_KEY", "");
     vi.stubEnv("NEXT_PUBLIC_MIDTRANS_CLIENT_KEY", "Mid-client-test-key");
 
     mocks.requireVerifiedUser.mockResolvedValue({
@@ -566,5 +573,66 @@ describe("Credit system, missions, referrals, CV duplicate, admin queue & Midtra
     );
 
     fetchSpy.mockRestore();
+  });
+
+  it("POST /api/webhooks/midtrans prioritizes MIDTRANS_SIGNATURE_SECRET_KEY over MIDTRANS_SERVER_KEY when set", async () => {
+    const dedicatedSigSecret = "dedicated-midtrans-signature-secret-xyz";
+    vi.stubEnv("MIDTRANS_SIGNATURE_SECRET_KEY", dedicatedSigSecret);
+
+    // Signature created with Server Key must be rejected once Signature Secret Key is configured
+    const serverKeySig = buildMidtransSignature(
+      "LMR-1700-SIGTEST",
+      "200",
+      "29000.00",
+      TEST_SERVER_KEY,
+    );
+    const rejectedRes = await postMidtransWebhook(
+      new Request("https://app.lamarin.id/api/webhooks/midtrans", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          order_id: "LMR-1700-SIGTEST",
+          status_code: "200",
+          gross_amount: "29000.00",
+          signature_key: serverKeySig,
+          transaction_status: "settlement",
+        }),
+      }),
+    );
+    expect(rejectedRes.status).toBe(403);
+    expect(mocks.settleCreditOrderFromMidtrans).not.toHaveBeenCalled();
+
+    // Signature created with MIDTRANS_SIGNATURE_SECRET_KEY succeeds
+    const validDedicatedSig = buildMidtransSignature(
+      "LMR-1700-SIGTEST",
+      "200",
+      "29000.00",
+      dedicatedSigSecret,
+    );
+    mocks.settleCreditOrderFromMidtrans.mockResolvedValue({
+      found: true,
+      amountMismatch: false,
+      order: { orderId: "LMR-1700-SIGTEST", status: "paid" },
+      creditsGranted: 70,
+      alreadyPaid: false,
+      walletBalance: 90,
+    });
+    const acceptedRes = await postMidtransWebhook(
+      new Request("https://app.lamarin.id/api/webhooks/midtrans", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          order_id: "LMR-1700-SIGTEST",
+          status_code: "200",
+          gross_amount: "29000.00",
+          signature_key: validDedicatedSig,
+          transaction_status: "settlement",
+          payment_type: "bank_transfer",
+        }),
+      }),
+    );
+    expect(acceptedRes.status).toBe(200);
+    const body = (await acceptedRes.json()) as { data: { creditsGranted: number } };
+    expect(body.data.creditsGranted).toBe(70);
   });
 });

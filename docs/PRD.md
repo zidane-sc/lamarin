@@ -476,7 +476,7 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 
 ## 9. Security, Privacy, Ethics & Abuse Guardrails (`0689-P02` & `P04`)
 
-1. **Zero Secret Leakage:** `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `MIDTRANS_SERVER_KEY`, dan `GITHUB_DISPATCH_TOKEN` hanya hidup di environment server/GitHub Secrets — tidak pernah berawalan `NEXT_PUBLIC_`.
+1. **Zero Secret Leakage:** `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `MIDTRANS_SERVER_KEY`, `MIDTRANS_SIGNATURE_SECRET_KEY`, dan `GITHUB_DISPATCH_TOKEN` hanya hidup di environment server/GitHub Secrets — tidak pernah berawalan `NEXT_PUBLIC_`.
 2. **Privasi CV & Transparansi AI:**
    - File PDF CV disimpan di **Private Bucket** Supabase Storage dengan RLS ketat (`auth.uid()`), hanya diakses lewat signed URL berumur pendek (5 menit).
    - Sebelum upload CV, tampilkan pemberitahuan singkat & jujur: *(a) data CV diproses oleh Google Gemini API untuk ekstraksi & rekomendasi; (b) hindari mencantumkan NIK/data sensitif yang tidak perlu; (c) skor AI bersifat pendukung keputusan (Human-in-the-Loop); (d) pengguna dapat menghapus PDF & seluruh data analisis kapan saja dalam 1 klik*.

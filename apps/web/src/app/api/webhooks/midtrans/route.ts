@@ -1,7 +1,10 @@
 import { settleCreditOrderFromMidtrans } from "@lamarin/db";
 import { z } from "zod";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
-import { getMidtransServerKey, verifyMidtransNotificationSignature } from "@/lib/payments/midtrans";
+import {
+  getMidtransWebhookSecretKey,
+  verifyMidtransNotificationSignature,
+} from "@/lib/payments/midtrans";
 
 export const dynamic = "force-dynamic";
 
@@ -23,8 +26,8 @@ export async function POST(req: Request) {
   const requestId = generateRequestId();
   const timing = new ServerTiming();
 
-  const serverKey = getMidtransServerKey();
-  if (!serverKey) {
+  const webhookSecretKey = getMidtransWebhookSecretKey();
+  if (!webhookSecretKey) {
     return apiError({
       code: "AI_UNAVAILABLE",
       status: 503,
@@ -104,7 +107,7 @@ export async function POST(req: Request) {
     statusCode: payload.status_code,
     grossAmount: grossAmountStr,
     signatureKey: payload.signature_key,
-    serverKey,
+    serverKey: webhookSecretKey,
   });
 
   if (!isSignatureValid) {

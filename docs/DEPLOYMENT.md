@@ -87,6 +87,11 @@ Siapkan juga `GEMINI_API_KEY` (mendukung 1 key atau beberapa key dipisahkan koma
 | `GITHUB_DISPATCH_TOKEN` | Server-only | GitHub fine-grained PAT (`Actions: write`) |
 | `GITHUB_REPO_OWNER` | Server-only | Username/org GitHub pemilik repo (mis. `zidane-sc`) |
 | `GITHUB_REPO_NAME` | Server-only | Nama repository (mis. `lamarin`) |
+| `MIDTRANS_IS_PRODUCTION` | Server-only | `true` untuk Production Live (`Mid-*`), `false` untuk Sandbox (`SB-Mid-*`) |
+| `MIDTRANS_SERVER_KEY` | Server-only | Midtrans Server Key untuk otorisasi Snap & Core API |
+| `MIDTRANS_SIGNATURE_SECRET_KEY` | Server-only | Midtrans Signature Secret Key untuk verifikasi `signature_key` webhook SHA-512 |
+| `NEXT_PUBLIC_MIDTRANS_CLIENT_KEY` | Publik (`NEXT_PUBLIC_`) | Midtrans Client Key untuk popup `snap.js` di browser |
+| `NEXT_PUBLIC_YOUTUBE_INTRO_URL` | Publik (`NEXT_PUBLIC_`) | URL video YouTube perkenalan LamarIn untuk misi screenshot |
 
 4. Setelah deploy pertama selesai dan domain `.vercel.app` terbit:
    - Pastikan `NEXT_PUBLIC_APP_URL` di Vercel bernilai persis `https://<domain-anda>.vercel.app`, lalu klik **Redeploy** (wajib karena variabel `NEXT_PUBLIC_*` di-inline saat build).

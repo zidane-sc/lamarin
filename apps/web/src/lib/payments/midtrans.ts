@@ -40,6 +40,18 @@ export function getMidtransServerKey(): string {
   return process.env.MIDTRANS_SERVER_KEY?.trim() ?? "";
 }
 
+export function getMidtransSignatureSecretKey(): string {
+  return (
+    process.env.MIDTRANS_SIGNATURE_SECRET_KEY?.trim() ||
+    process.env.MIDTRANS_SIGNATURE_KEY?.trim() ||
+    ""
+  );
+}
+
+export function getMidtransWebhookSecretKey(): string {
+  return getMidtransSignatureSecretKey() || getMidtransServerKey();
+}
+
 export function getMidtransClientKey(): string {
   return process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY?.trim() ?? "";
 }
@@ -299,7 +311,7 @@ export function verifyMidtransNotificationSignature(input: {
   signatureKey: string;
   serverKey?: string;
 }): boolean {
-  const key = (input.serverKey ?? getMidtransServerKey()).trim();
+  const key = (input.serverKey ?? getMidtransWebhookSecretKey()).trim();
   if (!key) {
     return false;
   }
