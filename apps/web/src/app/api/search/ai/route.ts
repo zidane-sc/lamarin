@@ -1,12 +1,19 @@
-import { embedSearchQueryWithCache, parseNaturalLanguageQuery } from "@lamarin/ai";
 import {
+  type EmbedSearchQueryResult,
+  embedSearchQueryWithCache,
+  parseNaturalLanguageQuery,
+} from "@lamarin/ai";
+import {
+  type ActiveUnlockedCvRef,
   AI_SEARCH_HOURLY_LIMIT,
   type AiQuotaStatus,
   checkDbHealth,
+  DEFAULT_AI_SEARCH_LIMIT,
   getActiveCvRefForUser,
   getAiUsageQuotaStatus,
   type HybridSearchResult,
   hybridSearchJobs,
+  MAX_AI_SEARCH_LIMIT,
   recordAiUsageLog,
 } from "@lamarin/db";
 import { requireVerifiedUser } from "@/lib/auth";
@@ -30,7 +37,6 @@ import { assertSameOrigin, buildOriginErrorResponse } from "@/lib/security";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const DEFAULT_AI_SEARCH_LIMIT = 24;
 const BURST_RATE_LIMIT = 6;
 const BURST_WINDOW_SECONDS = 60;
 const IN_FLIGHT_LOCK_TTL_SECONDS = 30;
@@ -162,7 +168,9 @@ export async function POST(req: Request) {
 
   const body = parsedBody.data;
   const userId = auth.user.userId;
-  const limit = body.limit ?? DEFAULT_AI_SEARCH_LIMIT;
+  const offset = body.offset ?? 0;
+  const remainingBudget = Math.max(1, MAX_AI_SEARCH_LIMIT - offset);
+  const limit = Math.min(body.limit ?? DEFAULT_AI_SEARCH_LIMIT, remainingBudget);
   const lockKey = `lock:ai-search:${userId}`;
   let lockToken: string | null = null;
 
@@ -199,7 +207,7 @@ export async function POST(req: Request) {
       });
     }
 
-    // Step 6: Hourly quota check (30 searches / hour)
+    // Step 6: Hourly quota check (30 uncached searches / hour)
     const quota = await timing.measure("quota", () =>
       getAiUsageQuotaStatus({
         userId,
@@ -209,20 +217,6 @@ export async function POST(req: Request) {
       }),
     );
 
-    if (quota.remaining <= 0) {
-      return apiError({
-        code: "RATE_LIMITED",
-        status: 429,
-        message: `Kuota pencarian AI jam ini (${quota.limit}/${quota.limit}) sudah penuh. Coba lagi nanti atau gunakan Cari Katalog gratis.`,
-        requestId,
-        timing,
-        headers: buildHourlyQuotaHeaders(quota, {
-          remainingOverride: 0,
-          includeRetryAfter: true,
-        }),
-      });
-    }
-
     // Step 7: Deterministic NL query parsing (0 Flash LLM calls) + override merge
     const parsed = parseNaturalLanguageQuery(body.query);
     const {
@@ -231,26 +225,73 @@ export async function POST(req: Request) {
       roleTerms: effectiveRoleTerms,
     } = mergeNlFiltersWithOverrides(parsed, body.overrides);
 
-    // Steps 8 & 9: Query embedding with L1+L2 cache + active unlocked CV + iterative_scan capability in parallel
-    const [embedRes, activeCvRef, supportsIterativeScan] = await Promise.all([
-      timing.measure("embed", async () => {
+    const cacheQuery = parsed.normalizedQuery || body.query;
+    const isQuotaExhausted = quota.remaining <= 0;
+
+    let embedRes: EmbedSearchQueryResult;
+    let activeCvRef: ActiveUnlockedCvRef | null;
+    let supportsIterativeScan: boolean;
+
+    if (isQuotaExhausted) {
+      // Allow pagination ("Muat Lebih Banyak") and chip adjustments on queries already in L1/L2 cache
+      // without invoking Gemini or charging quota; reject uncached queries with 429.
+      embedRes = await timing.measure("embed", async () => {
         try {
           return await embedSearchQueryWithCache({
-            query: parsed.normalizedQuery || body.query,
+            query: cacheQuery,
             sharedCache: postgresQueryEmbeddingCache,
+            cacheOnly: true,
           });
         } catch {
           return {
             embedding: null,
             cacheHit: false,
             usedVectorSearch: false,
-            degradedReason: "embedding_unavailable",
+            degradedReason: "cache_miss",
           };
         }
-      }),
-      timing.measure("cvref", () => getActiveCvRefForUser(userId).catch(() => null)),
-      timing.measure("db_cap", () => resolveIterativeScanSupport()),
-    ]);
+      });
+
+      if (!embedRes.cacheHit) {
+        return apiError({
+          code: "RATE_LIMITED",
+          status: 429,
+          message: `Kuota pencarian AI jam ini (${quota.limit}/${quota.limit}) sudah penuh. Coba lagi nanti atau gunakan Cari Katalog gratis.`,
+          requestId,
+          timing,
+          headers: buildHourlyQuotaHeaders(quota, {
+            remainingOverride: 0,
+            includeRetryAfter: true,
+          }),
+        });
+      }
+
+      [activeCvRef, supportsIterativeScan] = await Promise.all([
+        timing.measure("cvref", () => getActiveCvRefForUser(userId).catch(() => null)),
+        timing.measure("db_cap", () => resolveIterativeScanSupport()),
+      ]);
+    } else {
+      // Steps 8 & 9: Query embedding with L1+L2 cache + active unlocked CV + iterative_scan capability in parallel
+      [embedRes, activeCvRef, supportsIterativeScan] = await Promise.all([
+        timing.measure("embed", async () => {
+          try {
+            return await embedSearchQueryWithCache({
+              query: cacheQuery,
+              sharedCache: postgresQueryEmbeddingCache,
+            });
+          } catch {
+            return {
+              embedding: null,
+              cacheHit: false,
+              usedVectorSearch: false,
+              degradedReason: "embedding_unavailable",
+            };
+          }
+        }),
+        timing.measure("cvref", () => getActiveCvRefForUser(userId).catch(() => null)),
+        timing.measure("db_cap", () => resolveIterativeScanSupport()),
+      ]);
+    }
 
     const activeUnlockedCvId = activeCvRef?.id ?? null;
     const quotaCharged = embedRes.usedVectorSearch && !embedRes.cacheHit;
@@ -266,6 +307,7 @@ export async function POST(req: Request) {
           filters: effectiveFilters,
           queryEmbedding: embedRes.embedding,
           limit,
+          ...(offset > 0 ? { offset } : {}),
           activeUnlockedCvId,
           activeCvUserId: activeUnlockedCvId ? userId : null,
           supportsIterativeScan,
@@ -341,6 +383,8 @@ export async function POST(req: Request) {
 
     const degradedMode = !embedRes.usedVectorSearch;
     const degradedNotice = degradedMode ? DEGRADED_NOTICE_ID : null;
+    const totalAvailable = Math.min(searchResult.totalCandidates, MAX_AI_SEARCH_LIMIT);
+    const hasMore = offset + searchResult.items.length < totalAvailable;
 
     return apiSuccess(
       {
@@ -348,6 +392,10 @@ export async function POST(req: Request) {
         detectedFilters: effectiveFilters,
         detectedChips: effectiveChips,
         items: searchResult.items,
+        totalAvailable,
+        hasMore,
+        offset,
+        limit,
         relaxed: searchResult.relaxed,
         relaxedFilters: searchResult.relaxedFilters,
         relaxationMessage: searchResult.relaxationMessage,

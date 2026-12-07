@@ -858,4 +858,60 @@ describe("embedSearchQueryWithCache", () => {
       "Pencarian semantik belum dikonfigurasi, menampilkan hasil berbasis kata kunci.",
     );
   });
+
+  it("supports cacheOnly mode by returning L1/L2 hits without ever invoking embedFn on miss", async () => {
+    const l2Store = new Map<string, number[]>();
+    const hash = computeQueryEmbeddingCacheHash(
+      "data analyst jakarta",
+      "gemini-embedding-001:768:v1",
+    );
+    l2Store.set(`gemini-embedding-001:768:v1:${hash}`, [0.5, 0.5]);
+
+    const sharedCache: SharedQueryEmbeddingCache = {
+      get: vi.fn(async (key, model) => l2Store.get(`${model}:${key}`) ?? null),
+      set: vi.fn(async () => undefined),
+    };
+    const cache = new QueryEmbeddingCache({ ttlMs: 60_000, maxEntries: 10 });
+    const embedFn = vi.fn(async () => [0.9, 0.1]);
+
+    const miss = await embedSearchQueryWithCache({
+      query: "uncached query text",
+      cache,
+      sharedCache,
+      embedFn,
+      cacheOnly: true,
+    });
+    expect(miss).toEqual({
+      embedding: null,
+      cacheHit: false,
+      usedVectorSearch: false,
+      degradedReason: "cache_miss",
+    });
+    expect(embedFn).not.toHaveBeenCalled();
+
+    const l2Hit = await embedSearchQueryWithCache({
+      query: "Data Analyst Jakarta!",
+      cache,
+      sharedCache,
+      embedFn,
+      cacheOnly: true,
+    });
+    expect(l2Hit).toEqual({
+      embedding: [0.5, 0.5],
+      cacheHit: true,
+      usedVectorSearch: true,
+      degradedReason: null,
+    });
+    expect(embedFn).not.toHaveBeenCalled();
+
+    const l1Hit = await embedSearchQueryWithCache({
+      query: "data analyst jakarta",
+      cache,
+      sharedCache,
+      embedFn,
+      cacheOnly: true,
+    });
+    expect(l1Hit.cacheHit).toBe(true);
+    expect(sharedCache.get).toHaveBeenCalledTimes(2);
+  });
 });

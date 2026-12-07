@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Compass,
   Info,
+  Loader2,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -20,7 +21,7 @@ import type { AiSearchErrorState } from "@/components/search/useAiJobSearch";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
-import type { AiSearchResponseData } from "@/lib/search/ai-search";
+import { AI_SEARCH_MAX_RESULTS, type AiSearchResponseData } from "@/lib/search/ai-search";
 
 const TRANSPARENCY_STEPS = [
   {
@@ -57,12 +58,17 @@ export interface AiSearchResultsPanelProps {
   detectedChips: readonly DetectedFilterChip[];
   hasSearched: boolean;
   isLoading: boolean;
+  isLoadingMore?: boolean;
+  loadMoreError?: string | null;
+  hasMore?: boolean;
+  totalAvailable?: number;
   errorState: AiSearchErrorState | null;
   savedJobMap: Record<string, SavedBookmarkRef>;
   preferredSalaryMin?: number | null;
   nowMs: number;
   onSavedChange: (jobId: string, next: SavedBookmarkRef | null) => void;
   onRetry: () => void;
+  onLoadMore?: () => void;
   onClearDetectedFilters: () => void;
   onReset: () => void;
   onSwitchToCatalog: () => void;
@@ -93,12 +99,17 @@ export function AiSearchResultsPanel({
   detectedChips,
   hasSearched,
   isLoading,
+  isLoadingMore = false,
+  loadMoreError = null,
+  hasMore,
+  totalAvailable,
   errorState,
   savedJobMap,
   preferredSalaryMin = null,
   nowMs,
   onSavedChange,
   onRetry,
+  onLoadMore,
   onClearDetectedFilters,
   onReset,
   onSwitchToCatalog,
@@ -186,6 +197,18 @@ export function AiSearchResultsPanel({
 
   const items = searchResult?.items ?? [];
   const currentFilters: HybridSearchFilters | null = searchResult?.detectedFilters ?? null;
+  const resolvedTotalAvailable = Math.min(
+    AI_SEARCH_MAX_RESULTS,
+    Math.max(items.length, totalAvailable ?? searchResult?.totalAvailable ?? items.length),
+  );
+  const canLoadMore =
+    Boolean(hasMore ?? searchResult?.hasMore) && items.length < resolvedTotalAvailable;
+  const isNarrowExactResult =
+    !canLoadMore &&
+    items.length > 0 &&
+    items.length < 12 &&
+    !searchResult?.relaxed &&
+    detectedChips.length > 0;
 
   return (
     <div className="space-y-5">
@@ -438,12 +461,28 @@ export function AiSearchResultsPanel({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-medium text-[#334155]">
-              Menampilkan{" "}
-              <span className="tnum-strict font-bold text-[#111827]">{items.length}</span> lowongan
-              paling relevan untuk{" "}
-              <span className="font-semibold text-[#111827]">
-                &ldquo;{searchResult?.query}&rdquo;
-              </span>
+              {resolvedTotalAvailable > items.length ? (
+                <>
+                  Menampilkan{" "}
+                  <span className="tnum-strict font-bold text-[#111827]">{items.length}</span> dari{" "}
+                  <span className="tnum-strict font-bold text-[#111827]">
+                    {resolvedTotalAvailable}
+                  </span>{" "}
+                  lowongan paling relevan untuk{" "}
+                  <span className="font-semibold text-[#111827]">
+                    &ldquo;{searchResult?.query}&rdquo;
+                  </span>
+                </>
+              ) : (
+                <>
+                  Menampilkan{" "}
+                  <span className="tnum-strict font-bold text-[#111827]">{items.length}</span>{" "}
+                  lowongan paling relevan untuk{" "}
+                  <span className="font-semibold text-[#111827]">
+                    &ldquo;{searchResult?.query}&rdquo;
+                  </span>
+                </>
+              )}
             </p>
 
             {currentFilters && detectedChips.length === 0 ? (
@@ -498,6 +537,137 @@ export function AiSearchResultsPanel({
               );
             })}
           </div>
+
+          {canLoadMore ? (
+            <div className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-4 shadow-card sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-[#5B6779]">
+                  Menampilkan{" "}
+                  <span className="tnum-strict font-bold text-[#111827]">{items.length}</span> dari{" "}
+                  <span className="tnum-strict font-bold text-[#111827]">
+                    {resolvedTotalAvailable}
+                  </span>{" "}
+                  lowongan teratas
+                </p>
+                {loadMoreError ? (
+                  <p role="alert" className="text-xs font-medium text-[#BE123C]">
+                    {loadMoreError}
+                  </p>
+                ) : null}
+              </div>
+
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={onLoadMore}
+                disabled={isLoadingMore || !onLoadMore}
+                className="min-h-[44px] w-full shrink-0 sm:w-auto"
+              >
+                {isLoadingMore ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    <span>Memuat Lowongan…</span>
+                  </>
+                ) : (
+                  <span>{loadMoreError ? "Coba Muat Lagi" : "Muat Lebih Banyak"}</span>
+                )}
+              </Button>
+            </div>
+          ) : isNarrowExactResult ? (
+            <div className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-4 shadow-card lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-0.5">
+                <p className="text-sm font-semibold text-[#111827]">
+                  Hanya ada <span className="tnum-strict font-bold">{items.length}</span> kecocokan
+                  persis untuk seluruh filter aktif
+                </p>
+                <p className="text-xs leading-relaxed text-[#5B6779]">
+                  Lepas salah satu chip filter di atas (atau lepas semua filter sekaligus) untuk
+                  menampilkan lebih banyak lowongan relevan, atau jelajahi katalog reguler.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:shrink-0">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={onClearDetectedFilters}
+                  className="min-h-[44px] w-full sm:min-h-[38px] sm:w-auto"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Lepas Filter Terdeteksi</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="soft"
+                  size="sm"
+                  onClick={onSwitchToCatalog}
+                  className="min-h-[44px] w-full sm:min-h-[38px] sm:w-auto"
+                >
+                  <span>Jelajahi Katalog Gratis</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          ) : items.length < 12 ? (
+            <div className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-4 shadow-card lg:flex-row lg:items-center lg:justify-between">
+              <div className="space-y-0.5">
+                <p className="text-sm font-semibold text-[#111827]">
+                  Menampilkan <span className="tnum-strict font-bold">{items.length}</span> lowongan
+                  paling relevan yang tersedia saat ini
+                </p>
+                <p className="text-xs leading-relaxed text-[#5B6779]">
+                  Coba kata kunci yang lebih umum atau telusuri seluruh lowongan aktif di katalog
+                  gratis.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:shrink-0">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={onReset}
+                  className="min-h-[44px] w-full sm:min-h-[38px] sm:w-auto"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Atur Ulang Pencarian</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="soft"
+                  size="sm"
+                  onClick={onSwitchToCatalog}
+                  className="min-h-[44px] w-full sm:min-h-[38px] sm:w-auto"
+                >
+                  <span>Jelajahi Katalog Gratis</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-between gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-4 shadow-card sm:flex-row">
+              <p className="text-xs font-medium text-[#5B6779]">
+                Menampilkan{" "}
+                <span className="tnum-strict font-bold text-[#111827]">{items.length}</span>{" "}
+                lowongan · Semua hasil teratas yang paling relevan sudah ditampilkan
+              </p>
+
+              <Button
+                type="button"
+                variant="soft"
+                size="sm"
+                onClick={onSwitchToCatalog}
+                className="min-h-[44px] w-full shrink-0 sm:min-h-[36px] sm:w-auto"
+              >
+                <span>Jelajahi Katalog Gratis</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          )}
         </div>
       ) : null}
     </div>

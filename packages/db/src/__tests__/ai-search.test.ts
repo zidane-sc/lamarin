@@ -9,6 +9,7 @@ interface CapturedSelectCall {
   whereExpr: SQL | undefined;
   leftJoins: Array<{ table: unknown; on: SQL | undefined }>;
   limitRequested: number;
+  offsetRequested: number;
 }
 
 const mockState = vi.hoisted(() => ({
@@ -32,6 +33,7 @@ vi.mock("../client", () => {
     let whereExpr: SQL | undefined;
     const leftJoins: Array<{ table: unknown; on: SQL | undefined }> = [];
     let limitRequested = 0;
+    let offsetRequested = 0;
     let orderByCalled = false;
 
     const resolveRows = () => {
@@ -40,6 +42,7 @@ vi.mock("../client", () => {
         whereExpr,
         leftJoins,
         limitRequested,
+        offsetRequested,
       });
       return Promise.resolve(mockState.selectQueue.shift() ?? []);
     };
@@ -59,7 +62,17 @@ vi.mock("../client", () => {
             return {
               limit: vi.fn((n: number) => {
                 limitRequested = n;
-                return resolveRows();
+                let offsetCalled = false;
+                const limitPromise = Promise.resolve().then(() =>
+                  offsetCalled ? [] : resolveRows(),
+                );
+                return Object.assign(limitPromise, {
+                  offset: vi.fn((off: number) => {
+                    offsetCalled = true;
+                    offsetRequested = off;
+                    return resolveRows();
+                  }),
+                });
               }),
             };
           }),
@@ -189,7 +202,7 @@ describe("ai-search repository", () => {
     it("exports expected search limits", () => {
       expect(AI_SEARCH_HOURLY_LIMIT).toBe(30);
       expect(DEFAULT_AI_SEARCH_LIMIT).toBe(24);
-      expect(MAX_AI_SEARCH_LIMIT).toBe(30);
+      expect(MAX_AI_SEARCH_LIMIT).toBe(60);
     });
 
     it("formats valid 768-dim vectors cleanly and normalizes -0", () => {
@@ -676,7 +689,7 @@ describe("ai-search repository", () => {
           skills: ["Golang"],
         },
         queryEmbedding: vec,
-        limit: 50,
+        limit: 80,
         activeUnlockedCvId: cvId,
         supportsIterativeScan: true,
       });
@@ -701,10 +714,10 @@ describe("ai-search repository", () => {
       expect(mainSql).not.toContain("description_raw");
       expect(mainSql).not.toContain("requirements_json");
       expect(mainSql).not.toMatch(/\bj\.embedding\b(?!\s*(?:<=>|IS\s+NOT\s+NULL))/i);
-      // limit clamped to MAX_AI_SEARCH_LIMIT (30) -> candidate pool max(30*3, 60) = 90
+      // limit clamped to MAX_AI_SEARCH_LIMIT (60) -> candidate pool max(60*3, 180) = 180
       expect(mainParams).toContain(DEFAULT_EMBEDDING_MODEL);
-      expect(mainParams).toContain(90);
-      expect(mainParams).toContain(30);
+      expect(mainParams).toContain(180);
+      expect(mainParams).toContain(60);
       expect(mainParams).toContain(cvId);
       expect(mainParams).toContain("go");
 
@@ -1413,6 +1426,66 @@ describe("ai-search repository", () => {
       const relaxedVectorQuery = mockState.txExecutedQueries[7];
       expect(relaxedVectorQuery?.sql).toContain("0.26::float8");
       expect(relaxedVectorQuery?.params).toContain("%Bandung%");
+    });
+
+    it("supports offset pagination on vector & deterministic paths without triggering false relaxation", async () => {
+      const vec = makeUnitVector();
+      // Vector search page 2 (offset=24, limit=24 -> clamped to 24, totalCandidates=25 -> returns 1 strict row, must NOT relax!)
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "44444444-4444-4444-8444-444444444444",
+            totalCandidates: 25,
+          }),
+        ],
+      ];
+
+      const vecPage2 = await hybridSearchJobs({
+        query: "data analyst jakarta",
+        normalizedQuery: "data analyst",
+        roleTerms: ["data", "analyst"],
+        filters: { city: "Jakarta" },
+        queryEmbedding: vec,
+        limit: 24,
+        offset: 48,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(1);
+      expect(vecPage2.relaxed).toBe(false);
+      expect(vecPage2.totalCandidates).toBe(25);
+      const vectorPageSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const vectorPageParams = mockState.txExecutedQueries[3]?.params ?? [];
+      expect(vectorPageSql).toContain("OFFSET");
+      // offset=48 leaves remaining budget 60 - 48 = 12
+      expect(vectorPageParams).toContain(12);
+      expect(vectorPageParams).toContain(48);
+      expect(vectorPageParams).toContain(180);
+
+      // Deterministic path with offset=24, limit=12
+      mockState.selectCalls = [];
+      mockState.selectQueue.push([
+        makeRawJobRow({ id: "55555555-5555-4555-8555-555555555555", totalCandidates: 26 }),
+        makeRawJobRow({ id: "66666666-6666-4666-8666-666666666666", totalCandidates: 26 }),
+      ]);
+
+      const detPage2 = await hybridSearchJobs({
+        query: "data analyst jakarta",
+        normalizedQuery: "data analyst",
+        roleTerms: ["data", "analyst"],
+        filters: { city: "Jakarta" },
+        queryEmbedding: null,
+        limit: 12,
+        offset: 24,
+      });
+
+      expect(detPage2.relaxed).toBe(false);
+      expect(detPage2.items).toHaveLength(2);
+      expect(mockState.selectCalls[0]?.limitRequested).toBe(12);
+      expect(mockState.selectCalls[0]?.offsetRequested).toBe(24);
     });
   });
 });

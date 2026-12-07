@@ -36,6 +36,7 @@ export interface EmbedSearchQueryInput {
   cache?: QueryEmbeddingCache;
   sharedCache?: SharedQueryEmbeddingCache;
   embedFn?: (text: string) => Promise<number[]>;
+  cacheOnly?: boolean;
 }
 
 /**
@@ -315,6 +316,32 @@ export async function embedSearchQueryWithCache(
   const trimmedQuery = input.query.trim();
   const sharedCache = input.sharedCache;
   const cacheHash = sharedCache ? computeQueryEmbeddingCacheHash(input.query, embeddingModel) : "";
+
+  if (input.cacheOnly) {
+    if (sharedCache && cacheHash) {
+      try {
+        const l2Vector = await sharedCache.get(cacheHash, embeddingModel);
+        if (isValidFiniteVector(l2Vector)) {
+          activeCache.set(input.query, l2Vector, embeddingModel);
+          return {
+            embedding: [...l2Vector],
+            cacheHit: true,
+            usedVectorSearch: true,
+            degradedReason: null,
+          };
+        }
+      } catch {
+        // Best-effort L2 lookup: cache outage treated as miss under cacheOnly mode.
+      }
+    }
+
+    return {
+      embedding: null,
+      cacheHit: false,
+      usedVectorSearch: false,
+      degradedReason: "cache_miss",
+    };
+  }
 
   const compute = async (): Promise<EmbedSearchQueryResult> => {
     if (sharedCache && cacheHash) {

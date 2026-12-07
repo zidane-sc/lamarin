@@ -1074,12 +1074,17 @@ export function CatalogExplorer({
           detectedChips={aiSearch.detectedChips}
           hasSearched={aiSearch.hasSearched}
           isLoading={aiSearch.isLoading}
+          isLoadingMore={aiSearch.isLoadingMore}
+          loadMoreError={aiSearch.loadMoreError}
+          hasMore={aiSearch.hasMore}
+          totalAvailable={aiSearch.totalAvailable}
           errorState={aiSearch.errorState}
           savedJobMap={savedJobMap}
           preferredSalaryMin={userJobPreferences?.preferredSalaryMin ?? null}
           nowMs={nowMs}
           onSavedChange={handleSavedChange}
           onRetry={aiSearch.handleRetry}
+          onLoadMore={() => void aiSearch.loadMore()}
           onClearDetectedFilters={aiSearch.handleClearDetectedFilters}
           onReset={aiSearch.handleResetWorkspace}
           onSwitchToCatalog={() => handleTabChange("catalog")}

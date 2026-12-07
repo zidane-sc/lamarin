@@ -74,6 +74,10 @@ export const aiSearchOverridesSchema = z
   })
   .strict();
 
+export const AI_SEARCH_INITIAL_LIMIT = 24;
+export const AI_SEARCH_LOAD_MORE_STEP = 12;
+export const AI_SEARCH_MAX_RESULTS = 60;
+
 export const aiSearchRequestSchema = z
   .object({
     query: safeSearchText(
@@ -83,7 +87,13 @@ export const aiSearchRequestSchema = z
       "Pencarian maksimal 300 karakter.",
     ),
     overrides: aiSearchOverridesSchema.optional(),
-    limit: z.number().int().min(1).max(30).optional(),
+    limit: z.number().int().min(1).max(AI_SEARCH_MAX_RESULTS).optional(),
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .max(AI_SEARCH_MAX_RESULTS - 1)
+      .optional(),
   })
   .strict();
 
@@ -100,6 +110,10 @@ export interface AiSearchResponseData {
   detectedFilters: HybridSearchFilters;
   detectedChips: DetectedFilterChip[];
   items: AiSearchResultItem[];
+  totalAvailable?: number;
+  hasMore?: boolean;
+  offset?: number;
+  limit?: number;
   relaxed: boolean;
   relaxedFilters: RelaxedFilterKey[];
   relaxationMessage: string | null;

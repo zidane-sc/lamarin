@@ -27,11 +27,11 @@ import {
 
 export const AI_SEARCH_HOURLY_LIMIT = 30 as const;
 export const DEFAULT_AI_SEARCH_LIMIT = 24 as const;
-export const MAX_AI_SEARCH_LIMIT = 30 as const;
+export const MAX_AI_SEARCH_LIMIT = 60 as const;
 export const MIN_RESULTS_BEFORE_RELAXATION = 3 as const;
 
 const HNSW_CANDIDATE_MULTIPLIER = 3;
-const MIN_HNSW_CANDIDATES = 60;
+const MIN_HNSW_CANDIDATES = MAX_AI_SEARCH_LIMIT * HNSW_CANDIDATE_MULTIPLIER;
 const MIN_TRIGRAM_MATCH_THRESHOLD = 0.12;
 
 const QUERY_STOPWORDS: Readonly<Record<string, true>> = {
@@ -110,6 +110,7 @@ export interface HybridSearchInput {
   filters: HybridSearchFilters;
   queryEmbedding?: number[] | null;
   limit?: number;
+  offset?: number;
   activeUnlockedCvId?: string | null;
   activeCvUserId?: string | null;
   supportsIterativeScan?: boolean;
@@ -354,11 +355,19 @@ export function formatPgVectorLiteral(vector: readonly number[]): string {
   return `[${formattedValues.join(",")}]`;
 }
 
-function clampSearchLimit(limit?: number): number {
-  if (typeof limit !== "number" || !Number.isFinite(limit)) {
-    return DEFAULT_AI_SEARCH_LIMIT;
+function clampSearchOffset(offset?: number): number {
+  if (typeof offset !== "number" || !Number.isFinite(offset)) {
+    return 0;
   }
-  return Math.max(1, Math.min(MAX_AI_SEARCH_LIMIT, Math.trunc(limit)));
+  return Math.max(0, Math.min(MAX_AI_SEARCH_LIMIT - 1, Math.trunc(offset)));
+}
+
+function clampSearchLimit(limit?: number, offset = 0): number {
+  const remainingBudget = Math.max(1, MAX_AI_SEARCH_LIMIT - offset);
+  if (typeof limit !== "number" || !Number.isFinite(limit)) {
+    return Math.min(DEFAULT_AI_SEARCH_LIMIT, remainingBudget);
+  }
+  return Math.max(1, Math.min(remainingBudget, Math.trunc(limit)));
 }
 
 function normalizeUniqueTerms(values: readonly string[] | undefined): string[] {
@@ -1427,12 +1436,17 @@ async function runVectorSearchPass(
   filters: HybridSearchFilters,
   termsCtx: SearchTermsContext,
   limit: number,
+  offset: number,
   unlockedCvId: string | null,
   unlockedCvUserId: string | null,
   applyIterativeScan: boolean,
   preferredCity?: string | null,
 ): Promise<{ items: HybridSearchItemDto[]; totalCandidates: number }> {
-  const candidatePoolLimit = Math.max(limit * HNSW_CANDIDATE_MULTIPLIER, MIN_HNSW_CANDIDATES);
+  const candidatePoolLimit = Math.max(
+    (offset + limit) * HNSW_CANDIDATE_MULTIPLIER,
+    MIN_HNSW_CANDIDATES,
+  );
+  const limitOffsetSql = offset > 0 ? sql`LIMIT ${limit} OFFSET ${offset}` : sql`LIMIT ${limit}`;
   const whereSql = sql.join(buildVectorFilterClauses(filters), sql` AND `);
   const skillScoreSql = buildVectorSkillScoreSql(termsCtx.requestedSkills);
   const keywordScoreSql = buildVectorKeywordScoreSql(termsCtx);
@@ -1535,7 +1549,7 @@ async function runVectorSearchPass(
         count(*) OVER ()::int AS "totalCandidates"
       FROM scored s
       ORDER BY ${scoredOrderBySql}
-      LIMIT ${limit}
+      ${limitOffsetSql}
     )
     SELECT
       tr."id",
@@ -1661,7 +1675,7 @@ async function runVectorSearchPass(
       count(*) OVER ()::int AS "totalCandidates"
     FROM scored s
     ORDER BY ${scoredOrderBySql}
-    LIMIT ${limit}
+    ${limitOffsetSql}
   `;
 
   const rows = await getDb().transaction(async (tx) => {
@@ -1851,6 +1865,7 @@ async function runDeterministicSearchPass(
   filters: HybridSearchFilters,
   termsCtx: SearchTermsContext,
   limit: number,
+  offset: number,
   unlockedCvId: string | null,
   unlockedCvUserId: string | null,
   preferredCity?: string | null,
@@ -1888,7 +1903,7 @@ async function runDeterministicSearchPass(
       ...(unlockedCvUserId !== null ? [eq(cvProfiles.userId, unlockedCvUserId)] : []),
     ];
 
-    const rows = await getDb()
+    const baseQuery = getDb()
       .select({
         ...JOB_CARD_COLUMNS,
         keywordScore: keywordScoreSql,
@@ -1923,6 +1938,8 @@ async function runDeterministicSearchPass(
       .orderBy(...orderByClauses)
       .limit(limit);
 
+    const rows = await (offset > 0 ? baseQuery.offset(offset) : baseQuery);
+
     const items = rows.map((row) => mapRawRowToHybridItem(row, termsCtx, false));
     const rawTotal = Number(rows[0]?.totalCandidates ?? items.length);
     const totalCandidates = Number.isFinite(rawTotal)
@@ -1932,7 +1949,7 @@ async function runDeterministicSearchPass(
     return { items, totalCandidates };
   }
 
-  const rows = await getDb()
+  const baseQuery = getDb()
     .select({
       ...JOB_CARD_COLUMNS,
       keywordScore: keywordScoreSql,
@@ -1944,6 +1961,8 @@ async function runDeterministicSearchPass(
     .orderBy(...orderByClauses)
     .limit(limit);
 
+  const rows = await (offset > 0 ? baseQuery.offset(offset) : baseQuery);
+
   const items = rows.map((row) => mapRawRowToHybridItem(row, termsCtx, false));
   const rawTotal = Number(rows[0]?.totalCandidates ?? items.length);
   const totalCandidates = Number.isFinite(rawTotal)
@@ -1954,7 +1973,8 @@ async function runDeterministicSearchPass(
 }
 
 export async function hybridSearchJobs(input: HybridSearchInput): Promise<HybridSearchResult> {
-  const limit = clampSearchLimit(input.limit);
+  const offset = clampSearchOffset(input.offset);
+  const limit = clampSearchLimit(input.limit, offset);
   const normalizedFilters = normalizeFilters(input.filters);
   const termsCtx = buildSearchTermsContext(input, normalizedFilters);
   const hasActiveCvUserScope = input.activeCvUserId !== undefined;
@@ -1989,6 +2009,7 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
           passFilters,
           termsCtx,
           limit,
+          offset,
           unlockedCvId,
           unlockedCvUserId,
           applyIterativeScan,
@@ -1999,6 +2020,7 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
         passFilters,
         termsCtx,
         limit,
+        offset,
         unlockedCvId,
         unlockedCvUserId,
         normalizedFilters.city,
@@ -2007,11 +2029,15 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
 
     const initialPass = await runSinglePass(normalizedFilters);
     const initialCount = initialPass.items.length;
+    const effectiveInitialTotal =
+      offset > 0 && initialPass.totalCandidates > initialCount
+        ? initialPass.totalCandidates
+        : initialCount;
 
-    if (initialCount >= MIN_RESULTS_BEFORE_RELAXATION) {
+    if (effectiveInitialTotal >= MIN_RESULTS_BEFORE_RELAXATION) {
       return {
         bestPass: initialPass,
-        initialCount,
+        initialCount: effectiveInitialTotal,
         relaxedFilters: [],
         usedVectorSearch: useVector,
         iterativeScanApplied: useVector ? applyIterativeScan : false,

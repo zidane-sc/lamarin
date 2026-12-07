@@ -737,6 +737,102 @@ describe("GET & POST /api/search/ai", () => {
       expect(res.status).toBe(500);
       expect(recordAiUsageLogMock).not.toHaveBeenCalled();
     });
+
+    it("supports incremental offset pagination up to 60 results and caps totalAvailable at 60", async () => {
+      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 5, remaining: 25 }));
+      embedSearchQueryWithCacheMock.mockResolvedValue({
+        embedding: [0.1, 0.2, 0.3],
+        cacheHit: true,
+        usedVectorSearch: true,
+        degradedReason: null,
+      } satisfies EmbedSearchQueryResult);
+
+      const page2Items = Array.from({ length: 12 }, (_, idx) => ({
+        ...DEFAULT_JOB_ITEM,
+        id: `44444444-4444-4444-8444-${String(idx).padStart(12, "0")}`,
+      }));
+
+      hybridSearchJobsMock.mockResolvedValueOnce({
+        items: page2Items,
+        totalCandidates: 120,
+        relaxed: false,
+        relaxedFilters: [],
+        relaxationMessage: null,
+        usedVectorSearch: true,
+        iterativeScanApplied: true,
+      } satisfies HybridSearchResult);
+
+      const res = await POST(
+        makePostRequest({
+          query: "magang backend golang remote di Jakarta",
+          limit: 12,
+          offset: 24,
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.data.items).toHaveLength(12);
+      expect(json.data.offset).toBe(24);
+      expect(json.data.limit).toBe(12);
+      expect(json.data.totalAvailable).toBe(60);
+      expect(json.data.hasMore).toBe(true);
+      expect(hybridSearchJobsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          limit: 12,
+          offset: 24,
+        }),
+      );
+
+      for (const badPayload of [
+        { query: "magang backend golang", offset: -1 },
+        { query: "magang backend golang", offset: 60 },
+        { query: "magang backend golang", limit: 61 },
+      ]) {
+        const invalidRes = await POST(makePostRequest(badPayload));
+        expect(invalidRes.status).toBe(400);
+        const invalidJson = await invalidRes.json();
+        expect(invalidJson.error.code).toBe("VALIDATION_ERROR");
+      }
+    });
+
+    it("allows pagination on cached queries even when hourly quota remaining is 0 without calling Gemini", async () => {
+      getAiUsageQuotaStatusMock.mockResolvedValue(makeQuota({ used: 30, limit: 30, remaining: 0 }));
+      embedSearchQueryWithCacheMock.mockResolvedValueOnce({
+        embedding: [0.1, 0.2, 0.3],
+        cacheHit: true,
+        usedVectorSearch: true,
+        degradedReason: null,
+      } satisfies EmbedSearchQueryResult);
+      hybridSearchJobsMock.mockResolvedValueOnce({
+        items: [DEFAULT_JOB_ITEM],
+        totalCandidates: 25,
+        relaxed: false,
+        relaxedFilters: [],
+        relaxationMessage: null,
+        usedVectorSearch: true,
+        iterativeScanApplied: true,
+      } satisfies HybridSearchResult);
+
+      const res = await POST(
+        makePostRequest({
+          query: "magang backend golang remote di Jakarta",
+          limit: 12,
+          offset: 24,
+        }),
+      );
+
+      expect(res.status).toBe(200);
+      expect(embedSearchQueryWithCacheMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cacheOnly: true,
+        }),
+      );
+      expect(recordAiUsageLogMock).not.toHaveBeenCalled();
+      const json = await res.json();
+      expect(json.data.hasMore).toBe(false);
+      expect(json.data.quota).toMatchObject({ used: 30, limit: 30, remaining: 0 });
+    });
   });
 });
 

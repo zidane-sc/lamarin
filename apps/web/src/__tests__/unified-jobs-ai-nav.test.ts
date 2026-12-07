@@ -301,6 +301,120 @@ describe("Unified navbar & Lowongan + AI Search integration", () => {
     expect(resultsHtml).toContain("92%");
     expect(resultsHtml).toContain("Golang · Backend · Remote");
     expect(resultsHtml).toContain("Hapus dari lowongan tersimpan");
+    expect(resultsHtml).toContain("kecocokan persis untuk seluruh filter aktif");
+    expect(resultsHtml).toContain("Lepas Filter Terdeteksi");
+
+    const paginatedItems = Array.from({ length: 24 }, (_, idx) => ({
+      ...SAMPLE_AI_ITEM,
+      id: `job-ai-${idx}`,
+    }));
+
+    const loadMoreHtml = renderToStaticMarkup(
+      createElement(AiSearchResultsPanel, {
+        isAuthenticated: true,
+        isVerifiedUser: true,
+        userEmail: "mhs@kampus.ac.id",
+        aiQueryInput: "data analyst jakarta",
+        activeQuery: "data analyst jakarta",
+        quota: SAMPLE_QUOTA,
+        searchResult: {
+          query: "data analyst jakarta",
+          detectedFilters: {
+            cluster: "data-analytics",
+            workMode: null,
+            employmentType: null,
+            experienceLevel: null,
+            city: "Jakarta",
+            salaryMin: null,
+            skills: [],
+          },
+          detectedChips: [{ key: "city", value: "Jakarta", label: "Jakarta" }],
+          items: paginatedItems,
+          totalAvailable: 48,
+          hasMore: true,
+          relaxed: false,
+          relaxedFilters: [],
+          relaxationMessage: null,
+          usedVectorSearch: true,
+          degradedMode: false,
+          degradedNotice: null,
+          quota: SAMPLE_QUOTA,
+        },
+        detectedChips: [{ key: "city", value: "Jakarta", label: "Jakarta" }],
+        hasSearched: true,
+        isLoading: false,
+        isLoadingMore: false,
+        hasMore: true,
+        totalAvailable: 48,
+        errorState: null,
+        savedJobMap: {},
+        nowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+        onSavedChange: vi.fn(),
+        onRetry: vi.fn(),
+        onLoadMore: vi.fn(),
+        onClearDetectedFilters: vi.fn(),
+        onReset: vi.fn(),
+        onSwitchToCatalog: vi.fn(),
+      }),
+    );
+
+    expect(loadMoreHtml).toContain("Muat Lebih Banyak");
+    expect(loadMoreHtml).toContain(">24<");
+    expect(loadMoreHtml).toContain(">48<");
+    expect(loadMoreHtml).not.toContain("kecocokan persis untuk seluruh filter aktif");
+
+    const loadingMoreHtml = renderToStaticMarkup(
+      createElement(AiSearchResultsPanel, {
+        isAuthenticated: true,
+        isVerifiedUser: true,
+        userEmail: "mhs@kampus.ac.id",
+        aiQueryInput: "data analyst jakarta",
+        activeQuery: "data analyst jakarta",
+        quota: SAMPLE_QUOTA,
+        searchResult: {
+          query: "data analyst jakarta",
+          detectedFilters: {
+            cluster: "data-analytics",
+            workMode: null,
+            employmentType: null,
+            experienceLevel: null,
+            city: "Jakarta",
+            salaryMin: null,
+            skills: [],
+          },
+          detectedChips: [{ key: "city", value: "Jakarta", label: "Jakarta" }],
+          items: paginatedItems,
+          totalAvailable: 48,
+          hasMore: true,
+          relaxed: false,
+          relaxedFilters: [],
+          relaxationMessage: null,
+          usedVectorSearch: true,
+          degradedMode: false,
+          degradedNotice: null,
+          quota: SAMPLE_QUOTA,
+        },
+        detectedChips: [{ key: "city", value: "Jakarta", label: "Jakarta" }],
+        hasSearched: true,
+        isLoading: false,
+        isLoadingMore: true,
+        loadMoreError: "Terlalu banyak permintaan.",
+        hasMore: true,
+        totalAvailable: 48,
+        errorState: null,
+        savedJobMap: {},
+        nowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+        onSavedChange: vi.fn(),
+        onRetry: vi.fn(),
+        onLoadMore: vi.fn(),
+        onClearDetectedFilters: vi.fn(),
+        onReset: vi.fn(),
+        onSwitchToCatalog: vi.fn(),
+      }),
+    );
+
+    expect(loadingMoreHtml).toContain("Memuat Lowongan…");
+    expect(loadingMoreHtml).toContain("Terlalu banyak permintaan.");
   });
 
   it("redirects /ai-search cleanly to /jobs?tab=ai while enforcing session & email verification", async () => {
