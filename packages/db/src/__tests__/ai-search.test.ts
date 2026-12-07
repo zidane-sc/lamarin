@@ -1424,7 +1424,7 @@ describe("ai-search repository", () => {
       expect(result.relaxedFilters).toEqual(["city"]);
 
       const relaxedVectorQuery = mockState.txExecutedQueries[7];
-      expect(relaxedVectorQuery?.sql).toContain("0.26::float8");
+      expect(relaxedVectorQuery?.sql).toContain("0.07::float8");
       expect(relaxedVectorQuery?.params).toContain("%Bandung%");
     });
 
@@ -1486,6 +1486,347 @@ describe("ai-search repository", () => {
       expect(detPage2.items).toHaveLength(2);
       expect(mockState.selectCalls[0]?.limitRequested).toBe(12);
       expect(mockState.selectCalls[0]?.offsetRequested).toBe(24);
+    });
+
+    it("emits IDR currency guard with undisclosed fallback, non-punitive skill bonus, Jakarta sub-city aliases, and bilingual synonyms in SQL & computeMatchedTerms", async () => {
+      expect(
+        computeMatchedTerms("Accounting Internship", [], ["Accounting"], ["akuntansi"]),
+      ).toEqual(["Accounting", "akuntansi"]);
+      expect(computeMatchedTerms("Akuntansi Staff", ["Taxation"], [], ["accounting"])).toEqual([
+        "accounting",
+      ]);
+      expect(computeMatchedTerms("HR & Talent Acquisition", [], ["HR"], ["hrd"])).toEqual([
+        "HR",
+        "hrd",
+      ]);
+
+      const vec = makeUnitVector();
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "77777777-7777-4777-8777-777777777777",
+            title: "Backend Developer Python",
+            requiredSkills: ["Python"],
+            keywordScore: 0.85,
+            totalCandidates: 5,
+          }),
+          makeRawJobRow({
+            id: "88888888-8888-4888-8888-888888888888",
+            title: "Software Engineer",
+            requiredSkills: ["Python"],
+            keywordScore: 0.7,
+            totalCandidates: 5,
+          }),
+          makeRawJobRow({
+            id: "99999999-9999-4999-8999-999999999999",
+            title: "Backend Developer",
+            requiredSkills: ["Python"],
+            keywordScore: 0.7,
+            totalCandidates: 5,
+          }),
+        ],
+      ];
+
+      await hybridSearchJobs({
+        query: "backend developer python jakarta selatan gaji 8 juta",
+        normalizedQuery: "backend developer python",
+        roleTerms: ["backend", "akuntansi", "hr"],
+        filters: {
+          city: "Jakarta Selatan",
+          salaryMin: 8_000_000,
+          skills: ["Python"],
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      const techSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const techParams = mockState.txExecutedQueries[3]?.params ?? [];
+      expect(techSql).toContain("j.salary_currency = 'IDR'");
+      expect(techSql).toContain("j.salary_min IS NULL AND j.salary_max IS NULL");
+      expect(techSql).toContain("0.90::float8");
+      expect(techSql).toContain("0.62::float8");
+      expect(techSql).toContain("0.35::float8");
+      expect(techSql).toContain('0.11::float8 * s."skillScore"');
+      expect(techSql).toContain("0.05::float8");
+      expect(techSql).not.toContain("-0.12::float8");
+      expect(techSql).not.toContain("-0.07::float8");
+      expect(techSql).toContain("~*");
+      expect(techParams).toContain("%South Jakarta%");
+      expect(techParams).toContain("%Jaksel%");
+      expect(techParams.some((p) => typeof p === "string" && p.includes("accountings?"))).toBe(
+        true,
+      );
+
+      mockState.txExecutedQueries = [];
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            title: "Accounting Intern",
+            requiredSkills: ["Accounting"],
+            keywordScore: 0.95,
+            totalCandidates: 4,
+          }),
+          makeRawJobRow({
+            id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            title: "Accounting Staff",
+            requiredSkills: [],
+            keywordScore: 0.95,
+            totalCandidates: 4,
+          }),
+          makeRawJobRow({
+            id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            title: "Finance Accounting Intern",
+            requiredSkills: [],
+            keywordScore: 0.95,
+            totalCandidates: 4,
+          }),
+        ],
+      ];
+
+      await hybridSearchJobs({
+        query: "akuntansi magang",
+        normalizedQuery: "akuntansi magang",
+        roleTerms: ["akuntansi"],
+        filters: {
+          skills: ["Accounting"],
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      const roleOnlySql = mockState.txExecutedQueries[3]?.sql ?? "";
+      expect(roleOnlySql).toContain('0.08::float8 * s."skillScore"');
+      expect(roleOnlySql).not.toContain("-0.12::float8");
+    });
+
+    it("bridges internship+fresh_grad and non-internship+intern filters in SQL and prunes low-relevance tail", async () => {
+      const vec = makeUnitVector();
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            title: "Backend Developer Intern",
+            employmentType: "internship",
+            experienceLevel: "intern",
+            relevanceScore: 89,
+            totalCandidates: 15,
+          }),
+          makeRawJobRow({
+            id: "22222222-2222-4222-8222-222222222222",
+            title: "Backend Engineer Intern",
+            employmentType: "internship",
+            experienceLevel: "intern",
+            relevanceScore: 86,
+            totalCandidates: 15,
+          }),
+          makeRawJobRow({
+            id: "33333333-3333-4333-8333-333333333333",
+            title: "Golang Backend Intern",
+            employmentType: "internship",
+            experienceLevel: "intern",
+            relevanceScore: 84,
+            totalCandidates: 15,
+          }),
+          makeRawJobRow({
+            id: "44444444-4444-4444-8444-444444444444",
+            title: "Frontend Support Intern",
+            requiredSkills: ["Canva"],
+            preferredSkills: [],
+            summaryShort: "Support konten sosial media.",
+            keywordScore: 0.05,
+            relevanceScore: 54,
+            totalCandidates: 15,
+          }),
+        ],
+      ];
+
+      const res = await hybridSearchJobs({
+        query: "magang backend fresh graduate",
+        normalizedQuery: "magang backend",
+        roleTerms: ["backend"],
+        filters: {
+          employmentType: "internship",
+          experienceLevel: "fresh_grad",
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      const bridgeSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      expect(bridgeSql).toContain("j.experience_level IN ('intern', 'fresh_grad')");
+      expect(res.relaxed).toBe(false);
+      expect(res.items.map((i) => i.title)).toEqual([
+        "Backend Developer Intern",
+        "Backend Engineer Intern",
+        "Golang Backend Intern",
+      ]);
+      expect(res.totalCandidates).toBe(3);
+    });
+
+    it("triggers quality relaxation on offset=0 when strict pass returns >=12 rows with zero strong topic matches", async () => {
+      const vec = makeUnitVector();
+      const unrelatedRows = Array.from({ length: 14 }, (_, idx) =>
+        makeRawJobRow({
+          id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+          title: `Sales Representative #${idx}`,
+          requiredSkills: ["CRM"],
+          preferredSkills: [],
+          summaryShort: "Role penjualan lapangan.",
+          keywordScore: 0.05,
+          relevanceScore: 68,
+          totalCandidates: 14,
+        }),
+      );
+
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        unrelatedRows,
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            title: "Backend Developer Python",
+            requiredSkills: ["Python"],
+            keywordScore: 0.9,
+            relevanceScore: 91,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+            title: "Python Software Engineer",
+            requiredSkills: ["Python", "Django"],
+            keywordScore: 0.8,
+            relevanceScore: 88,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+            title: "Junior Backend Python",
+            requiredSkills: ["Python"],
+            keywordScore: 0.85,
+            relevanceScore: 86,
+            totalCandidates: 3,
+          }),
+        ],
+      ];
+
+      const res = await hybridSearchJobs({
+        query: "backend python jakarta gaji 8 juta",
+        normalizedQuery: "backend python",
+        roleTerms: ["backend"],
+        filters: {
+          city: "Jakarta",
+          salaryMin: 8_000_000,
+          skills: ["Python"],
+        },
+        queryEmbedding: vec,
+        limit: 24,
+        offset: 0,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(2);
+      expect(res.relaxed).toBe(true);
+      expect(res.relaxedFilters).toEqual(["salaryMin", "city"]);
+      expect(res.items[0]?.title).toBe("Backend Developer Python");
+    });
+
+    it("does not falsely relax city when relaxed pass yields no extra topic matches and prunes off-topic tail on partial-role queries", async () => {
+      const vec = makeUnitVector();
+      const strictRows = [
+        makeRawJobRow({
+          id: "11111111-1111-4111-8111-111111111111",
+          title: "Content Writer & Client Support",
+          keywordScore: 0.95,
+          relevanceScore: 80,
+          totalCandidates: 5,
+        }),
+        makeRawJobRow({
+          id: "22222222-2222-4222-8222-222222222222",
+          title: "Freelance Copywriter",
+          keywordScore: 0.425,
+          relevanceScore: 71,
+          totalCandidates: 5,
+        }),
+        makeRawJobRow({
+          id: "33333333-3333-4333-8333-333333333333",
+          title: "Content Creator",
+          keywordScore: 0.425,
+          relevanceScore: 65,
+          totalCandidates: 5,
+        }),
+        makeRawJobRow({
+          id: "44444444-4444-4444-8444-444444444444",
+          title: "Teller Bank",
+          requiredSkills: [],
+          preferredSkills: [],
+          summaryShort: "Melayani transaksi nasabah.",
+          keywordScore: 0.02,
+          relevanceScore: 52,
+          totalCandidates: 5,
+        }),
+        makeRawJobRow({
+          id: "55555555-5555-4555-8555-555555555555",
+          title: "Agen Property",
+          requiredSkills: [],
+          preferredSkills: [],
+          summaryShort: "Penjualan properti residensial.",
+          keywordScore: 0,
+          relevanceScore: 50,
+          totalCandidates: 5,
+        }),
+      ];
+
+      // Strict returns 5 rows with 1 strong match (< 3), Tier 1 (relaxed city) finds no more strong matches
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        strictRows,
+        undefined,
+        undefined,
+        undefined,
+        strictRows,
+      ];
+
+      const res = await hybridSearchJobs({
+        query: "content writer freelance jakarta",
+        normalizedQuery: "content writer",
+        roleTerms: ["content", "writer"],
+        filters: {
+          cluster: "digital-marketing",
+          city: "Jakarta",
+          employmentType: "freelance",
+        },
+        queryEmbedding: vec,
+        limit: 24,
+        offset: 0,
+        supportsIterativeScan: true,
+      });
+
+      expect(res.relaxed).toBe(false);
+      expect(res.relaxedFilters).toEqual([]);
+      expect(res.items.map((i) => i.title)).toEqual([
+        "Content Writer & Client Support",
+        "Freelance Copywriter",
+        "Content Creator",
+      ]);
+      expect(res.totalCandidates).toBe(3);
     });
   });
 });

@@ -22,7 +22,11 @@ import {
   trimTrailingChar,
 } from "./adapters/shared";
 import {
+  buildSummaryShort,
+  classifyCategoryCluster,
+  extractCanonicalSkills,
   formatCityDisplayName,
+  isForeignLocationJob,
   isOutOfScopeJobListing,
   normalizeCity,
   normalizeEmploymentType,
@@ -249,6 +253,309 @@ export function deduplicateNormalizedJobs(
   }
 
   return { unique, deduplicatedCount, logs };
+}
+
+export interface LegacyCleanupCandidateRow {
+  id: string;
+  sourcePortal: string;
+  sourceUrl: string;
+  title: string;
+  companyName: string;
+  locationRaw: string | null;
+  city: string | null;
+  workMode: WorkMode;
+  employmentType: EmploymentType;
+  categoryCluster: CategoryCluster;
+  experienceLevel: ExperienceLevel;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  summaryShort: string | null;
+  requirementsJson: unknown;
+  descriptionRaw: string;
+}
+
+export interface LegacyJobMetadataUpdate {
+  id: string;
+  city: string | null;
+  employmentType: EmploymentType;
+  categoryCluster: CategoryCluster;
+  experienceLevel: ExperienceLevel;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  summaryShort: string | null;
+}
+
+function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function planLegacyActiveJobCleanups(activeRows: readonly LegacyCleanupCandidateRow[]): {
+  archiveIds: string[];
+  metadataUpdates: LegacyJobMetadataUpdate[];
+} {
+  const isLegacyKarirhubBareUuidUrl = (url: string): boolean =>
+    /^https:\/\/karirhub\.kemnaker\.go\.id\/lowongan-dalam-negeri\/lowongan\/[0-9a-f-]{36}$/i.test(
+      url,
+    );
+
+  const hasValidDeallsUrls = activeRows.some(
+    (r) => r.sourcePortal === "dealls" && r.sourceUrl.includes("~"),
+  );
+  const hasValidKarirhubV2Urls = activeRows.some(
+    (r) => r.sourcePortal === "karirhub" && !isLegacyKarirhubBareUuidUrl(r.sourceUrl),
+  );
+  const FOREIGN_ONSITE_CITIES: Readonly<Record<string, true>> = {
+    singapore: true,
+    malaysia: true,
+    philippines: true,
+    vietnam: true,
+    thailand: true,
+    india: true,
+    usa: true,
+    europe: true,
+    americas: true,
+    japan: true,
+    australia: true,
+  };
+
+  const archiveIds: string[] = [];
+  const metadataUpdates: LegacyJobMetadataUpdate[] = [];
+
+  for (const row of activeRows) {
+    if (isOutOfScopeJobListing({ title: row.title })) {
+      archiveIds.push(row.id);
+      continue;
+    }
+    if (
+      isForeignLocationJob({
+        sourcePortal: row.sourcePortal,
+        locationRaw: row.locationRaw,
+        city: row.city,
+      })
+    ) {
+      archiveIds.push(row.id);
+      continue;
+    }
+    if (row.sourcePortal === "remotive" && !isIndonesiaEligibleRemoteLocation(row.locationRaw)) {
+      archiveIds.push(row.id);
+      continue;
+    }
+    if (
+      row.workMode !== "remote" &&
+      row.city !== null &&
+      FOREIGN_ONSITE_CITIES[row.city.trim().toLowerCase()] === true
+    ) {
+      archiveIds.push(row.id);
+      continue;
+    }
+    if (hasValidDeallsUrls && row.sourcePortal === "dealls" && !row.sourceUrl.includes("~")) {
+      archiveIds.push(row.id);
+      continue;
+    }
+    if (
+      hasValidKarirhubV2Urls &&
+      row.sourcePortal === "karirhub" &&
+      isLegacyKarirhubBareUuidUrl(row.sourceUrl)
+    ) {
+      archiveIds.push(row.id);
+      continue;
+    }
+
+    const normalizedRemotiveCity =
+      row.sourcePortal === "remotive" && row.locationRaw
+        ? normalizeCity(row.locationRaw, row.workMode)
+        : null;
+    const normalizedLocationCity =
+      row.sourcePortal !== "remotive" && row.locationRaw
+        ? normalizeCity(row.locationRaw, row.workMode)
+        : null;
+    const fixedCity =
+      normalizedRemotiveCity ??
+      normalizedLocationCity ??
+      (row.city ? formatCityDisplayName(row.city) : null);
+
+    const badgeEmpLine =
+      row.descriptionRaw.match(/-\s*Tipe Pekerjaan:\s*([^\n]+)/i)?.[1]?.trim() ?? "";
+    const badgeExpLine = row.descriptionRaw.match(/-\s*Pengalaman:\s*([^\n]+)/i)?.[1]?.trim() ?? "";
+
+    let nextEmp = row.employmentType;
+    if (
+      row.sourcePortal === "glints" &&
+      row.employmentType === "internship" &&
+      !/\b(?:internship|intern|internsip|magang|pkl|kampus\s+merdeka|msib)\b/i.test(row.title)
+    ) {
+      if (
+        badgeEmpLine.includes(",") &&
+        /\b(?:penuh\s+waktu|full[- ]?time|kontrak|contract)\b/i.test(badgeEmpLine)
+      ) {
+        const nonInternFirst = badgeEmpLine
+          .split(",")
+          .map((part) => part.trim())
+          .find((part) => part.length > 0 && !/^(?:magang|internship)$/i.test(part));
+        if (nonInternFirst) {
+          nextEmp = normalizeEmploymentType({
+            employmentTypeHint: nonInternFirst,
+            title: row.title,
+            descriptionRaw: "",
+          });
+        }
+      }
+    }
+
+    const rawSkillsValue =
+      row.requirementsJson &&
+      typeof row.requirementsJson === "object" &&
+      !Array.isArray(row.requirementsJson) &&
+      "rawSkills" in row.requirementsJson
+        ? row.requirementsJson.rawSkills
+        : null;
+    const rawSkillsFromMeta = Array.isArray(rawSkillsValue)
+      ? rawSkillsValue.filter((entry): entry is string => typeof entry === "string")
+      : [];
+
+    const GLUED_GLINTS_NOISE_REGEX =
+      /(?:perusahaan\s+premium.+|lamar\s+cepat.+|aktif\s+direkrut.+|gaji\s+tidak\s+ditampilkan.+|(?:kontrak|penuh\s+waktu|paruh\s+waktu|magang)(?:minimal|\d)|\d\s+tahun[a-z]|(?:sma\/smk|\(s1\)|\(d1\s*-\s*d4\)|sarjana|diploma)[a-z+#0-9])/i;
+
+    const cleanRawSkillsFromMeta = rawSkillsFromMeta.filter(
+      (s) => !GLUED_GLINTS_NOISE_REGEX.test(s),
+    );
+    const gluedNoiseCount = rawSkillsFromMeta.length - cleanRawSkillsFromMeta.length;
+
+    const hasMultiCardGlintsLeak =
+      row.sourcePortal === "glints" &&
+      (badgeEmpLine.includes(",") ||
+        badgeExpLine.includes(",") ||
+        gluedNoiseCount >= 2 ||
+        rawSkillsFromMeta.length >= 12 ||
+        row.requiredSkills.length >= 8);
+
+    const effectiveDescForCleanup = hasMultiCardGlintsLeak
+      ? row.descriptionRaw
+          .split(/\r?\n/)
+          .filter((line) => {
+            if (/^-\s*Keahlian & Kategori:/i.test(line)) {
+              return false;
+            }
+            if (
+              /^-\s*(?:Tipe Pekerjaan|Pengalaman|Sistem Kerja):/i.test(line) &&
+              line.includes(",")
+            ) {
+              return false;
+            }
+            return true;
+          })
+          .join("\n")
+      : row.sourcePortal === "glints"
+        ? row.descriptionRaw
+            .split(/\r?\n/)
+            .map((line) => {
+              if (!/^-\s*Keahlian & Kategori:/i.test(line)) {
+                return line;
+              }
+              const cleanedTags = line
+                .replace(/^-\s*Keahlian & Kategori:\s*/i, "")
+                .split(",")
+                .map((part) => part.trim())
+                .filter((part) => part.length > 0 && !GLUED_GLINTS_NOISE_REGEX.test(part));
+              return cleanedTags.length > 0
+                ? `- Keahlian & Kategori: ${cleanedTags.join(", ")}`
+                : "";
+            })
+            .filter((line) => line.length > 0)
+            .join("\n")
+        : row.descriptionRaw;
+
+    const nextExp = normalizeExperienceLevel({
+      title: row.title,
+      descriptionRaw: effectiveDescForCleanup,
+      employmentType: nextEmp,
+    });
+
+    const effectiveRawSkills = hasMultiCardGlintsLeak ? [] : cleanRawSkillsFromMeta;
+    const skillsResult = extractCanonicalSkills(
+      `${row.title}\n${effectiveDescForCleanup}`,
+      effectiveRawSkills,
+    );
+
+    const recomputedCluster = classifyCategoryCluster({
+      title: row.title,
+      descriptionRaw: effectiveDescForCleanup,
+      skills: [...skillsResult.requiredSkills, ...skillsResult.preferredSkills],
+    });
+    const nextCluster =
+      recomputedCluster !== "product-ops" ? recomputedCluster : row.categoryCluster;
+
+    const isIdrCurrency = (row.salaryCurrency || "IDR").toUpperCase() === "IDR";
+    const nextSalaryMin =
+      isIdrCurrency && row.salaryMin !== null && row.salaryMin < 100_000 ? null : row.salaryMin;
+    const nextSalaryMax =
+      isIdrCurrency && row.salaryMax !== null && row.salaryMax < 100_000 ? null : row.salaryMax;
+
+    const requiredSkillsChanged = !stringArraysEqual(
+      skillsResult.requiredSkills,
+      row.requiredSkills,
+    );
+    const preferredSkillsChanged = !stringArraysEqual(
+      skillsResult.preferredSkills,
+      row.preferredSkills,
+    );
+
+    const nextSummaryShort =
+      !row.summaryShort ||
+      fixedCity !== row.city ||
+      nextEmp !== row.employmentType ||
+      requiredSkillsChanged
+        ? buildSummaryShort({
+            title: row.title,
+            companyName: row.companyName,
+            city: fixedCity,
+            workMode: row.workMode,
+            employmentType: nextEmp,
+            requiredSkills: skillsResult.requiredSkills,
+            cleanDescription: row.descriptionRaw,
+          })
+        : row.summaryShort;
+
+    if (
+      fixedCity !== row.city ||
+      nextEmp !== row.employmentType ||
+      nextCluster !== row.categoryCluster ||
+      nextExp !== row.experienceLevel ||
+      nextSalaryMin !== row.salaryMin ||
+      nextSalaryMax !== row.salaryMax ||
+      requiredSkillsChanged ||
+      preferredSkillsChanged ||
+      nextSummaryShort !== row.summaryShort
+    ) {
+      metadataUpdates.push({
+        id: row.id,
+        city: fixedCity,
+        employmentType: nextEmp,
+        categoryCluster: nextCluster,
+        experienceLevel: nextExp,
+        salaryMin: nextSalaryMin,
+        salaryMax: nextSalaryMax,
+        requiredSkills: skillsResult.requiredSkills,
+        preferredSkills: skillsResult.preferredSkills,
+        summaryShort: nextSummaryShort,
+      });
+    }
+  }
+
+  return { archiveIds, metadataUpdates };
 }
 
 export function createPgPipelineStore(): PipelineStore {
@@ -669,171 +976,32 @@ export function createPgPipelineStore(): PipelineStore {
 
     async cleanupLegacyActiveJobs() {
       const sql = getPgClient("direct");
-      const activeRows = await sql<
-        Array<{
-          id: string;
-          sourcePortal: string;
-          sourceUrl: string;
-          title: string;
-          locationRaw: string | null;
-          city: string | null;
-          workMode: WorkMode;
-          employmentType: EmploymentType;
-          experienceLevel: ExperienceLevel;
-          salaryMin: number | null;
-          salaryMax: number | null;
-          salaryCurrency: string;
-          descriptionRaw: string;
-        }>
-      >`
+      const activeRows = await sql<LegacyCleanupCandidateRow[]>`
         SELECT
           id,
           source_portal AS "sourcePortal",
           source_url AS "sourceUrl",
           title,
+          company_name AS "companyName",
           location_raw AS "locationRaw",
           city,
           work_mode AS "workMode",
           employment_type AS "employmentType",
+          category_cluster AS "categoryCluster",
           experience_level AS "experienceLevel",
           salary_min AS "salaryMin",
           salary_max AS "salaryMax",
           salary_currency AS "salaryCurrency",
+          COALESCE(required_skills, '{}'::text[]) AS "requiredSkills",
+          COALESCE(preferred_skills, '{}'::text[]) AS "preferredSkills",
+          summary_short AS "summaryShort",
+          requirements_json AS "requirementsJson",
           description_raw AS "descriptionRaw"
         FROM public.jobs
         WHERE status = 'active'
       `;
 
-      const isLegacyKarirhubBareUuidUrl = (url: string): boolean =>
-        /^https:\/\/karirhub\.kemnaker\.go\.id\/lowongan-dalam-negeri\/lowongan\/[0-9a-f-]{36}$/i.test(
-          url,
-        );
-
-      const hasValidDeallsUrls = activeRows.some(
-        (r) => r.sourcePortal === "dealls" && r.sourceUrl.includes("~"),
-      );
-      const hasValidKarirhubV2Urls = activeRows.some(
-        (r) => r.sourcePortal === "karirhub" && !isLegacyKarirhubBareUuidUrl(r.sourceUrl),
-      );
-      const FOREIGN_ONSITE_CITIES: Readonly<Record<string, true>> = {
-        singapore: true,
-        malaysia: true,
-        philippines: true,
-        vietnam: true,
-        thailand: true,
-        india: true,
-        usa: true,
-        europe: true,
-        americas: true,
-        japan: true,
-        australia: true,
-      };
-
-      const archiveIds: string[] = [];
-      const metadataUpdates: Array<{
-        id: string;
-        city: string | null;
-        employmentType: EmploymentType;
-        experienceLevel: ExperienceLevel;
-        salaryMin: number | null;
-        salaryMax: number | null;
-      }> = [];
-
-      for (const row of activeRows) {
-        if (isOutOfScopeJobListing({ title: row.title })) {
-          archiveIds.push(row.id);
-          continue;
-        }
-        if (
-          row.sourcePortal === "remotive" &&
-          !isIndonesiaEligibleRemoteLocation(row.locationRaw)
-        ) {
-          archiveIds.push(row.id);
-          continue;
-        }
-        if (
-          row.workMode !== "remote" &&
-          row.city !== null &&
-          FOREIGN_ONSITE_CITIES[row.city.trim().toLowerCase()] === true
-        ) {
-          archiveIds.push(row.id);
-          continue;
-        }
-        if (hasValidDeallsUrls && row.sourcePortal === "dealls" && !row.sourceUrl.includes("~")) {
-          archiveIds.push(row.id);
-          continue;
-        }
-        if (
-          hasValidKarirhubV2Urls &&
-          row.sourcePortal === "karirhub" &&
-          isLegacyKarirhubBareUuidUrl(row.sourceUrl)
-        ) {
-          archiveIds.push(row.id);
-          continue;
-        }
-
-        const normalizedRemotiveCity =
-          row.sourcePortal === "remotive" && row.locationRaw
-            ? normalizeCity(row.locationRaw, row.workMode)
-            : null;
-        const fixedCity =
-          normalizedRemotiveCity ?? (row.city ? formatCityDisplayName(row.city) : null);
-        let nextEmp = row.employmentType;
-        let nextExp = row.experienceLevel;
-
-        if (
-          row.sourcePortal === "glints" &&
-          row.employmentType === "internship" &&
-          !/\b(?:internship|intern|internsip|magang|pkl|kampus\s+merdeka|msib)\b/i.test(row.title)
-        ) {
-          const badgeMatch = row.descriptionRaw.match(/-\s*Tipe Pekerjaan:\s*([^\n]+)/i);
-          const badgeLine = badgeMatch?.[1]?.trim() ?? "";
-          if (
-            badgeLine.includes(",") &&
-            /\b(?:penuh\s+waktu|full[- ]?time|kontrak|contract)\b/i.test(badgeLine)
-          ) {
-            const nonInternFirst = badgeLine
-              .split(",")
-              .map((part) => part.trim())
-              .find((part) => part.length > 0 && !/^(?:magang|internship)$/i.test(part));
-            if (nonInternFirst) {
-              nextEmp = normalizeEmploymentType({
-                employmentTypeHint: nonInternFirst,
-                title: row.title,
-                descriptionRaw: "",
-              });
-              nextExp = normalizeExperienceLevel({
-                title: row.title,
-                descriptionRaw: row.descriptionRaw,
-                employmentType: nextEmp,
-              });
-            }
-          }
-        }
-
-        const isIdrCurrency = (row.salaryCurrency || "IDR").toUpperCase() === "IDR";
-        const nextSalaryMin =
-          isIdrCurrency && row.salaryMin !== null && row.salaryMin < 100_000 ? null : row.salaryMin;
-        const nextSalaryMax =
-          isIdrCurrency && row.salaryMax !== null && row.salaryMax < 100_000 ? null : row.salaryMax;
-
-        if (
-          fixedCity !== row.city ||
-          nextEmp !== row.employmentType ||
-          nextExp !== row.experienceLevel ||
-          nextSalaryMin !== row.salaryMin ||
-          nextSalaryMax !== row.salaryMax
-        ) {
-          metadataUpdates.push({
-            id: row.id,
-            city: fixedCity,
-            employmentType: nextEmp,
-            experienceLevel: nextExp,
-            salaryMin: nextSalaryMin,
-            salaryMax: nextSalaryMax,
-          });
-        }
-      }
+      const { archiveIds, metadataUpdates } = planLegacyActiveJobCleanups(activeRows);
 
       let archivedOutOfScope = 0;
       if (archiveIds.length > 0) {
@@ -853,24 +1021,51 @@ export function createPgPipelineStore(): PipelineStore {
       let updatedMetadata = 0;
       for (let i = 0; i < metadataUpdates.length; i += DEFAULT_UPSERT_CHUNK_SIZE) {
         const chunk = metadataUpdates.slice(i, i + DEFAULT_UPSERT_CHUNK_SIZE);
-        const payloadJson = JSON.stringify(chunk);
+        const payloadJson = JSON.stringify(
+          chunk.map((item) => ({
+            id: item.id,
+            city: item.city,
+            employmentType: item.employmentType,
+            categoryCluster: item.categoryCluster,
+            experienceLevel: item.experienceLevel,
+            salaryMin: item.salaryMin,
+            salaryMax: item.salaryMax,
+            requiredSkillsJson: item.requiredSkills,
+            preferredSkillsJson: item.preferredSkills,
+            summaryShort: item.summaryShort,
+          })),
+        );
         const updatedRows = await sql<{ count: number }[]>`
           WITH updated AS (
             UPDATE public.jobs AS j
             SET
               city = v.city,
               employment_type = v."employmentType",
+              category_cluster = v."categoryCluster",
               experience_level = v."experienceLevel",
               salary_min = v."salaryMin",
               salary_max = v."salaryMax",
+              required_skills = COALESCE(ARRAY(SELECT jsonb_array_elements_text(v."requiredSkillsJson")), '{}'::text[]),
+              preferred_skills = COALESCE(ARRAY(SELECT jsonb_array_elements_text(v."preferredSkillsJson")), '{}'::text[]),
+              summary_short = v."summaryShort",
+              embedding = CASE
+                WHEN j.category_cluster IS DISTINCT FROM v."categoryCluster"
+                  OR j.required_skills IS DISTINCT FROM COALESCE(ARRAY(SELECT jsonb_array_elements_text(v."requiredSkillsJson")), '{}'::text[])
+                THEN NULL
+                ELSE j.embedding
+              END,
               updated_at = now()
             FROM jsonb_to_recordset((${payloadJson}::text)::jsonb) AS v(
               id uuid,
               city text,
               "employmentType" text,
+              "categoryCluster" text,
               "experienceLevel" text,
               "salaryMin" int,
-              "salaryMax" int
+              "salaryMax" int,
+              "requiredSkillsJson" jsonb,
+              "preferredSkillsJson" jsonb,
+              "summaryShort" text
             )
             WHERE j.id = v.id
               AND j.status = 'active'
@@ -1263,12 +1458,15 @@ export async function runScraperPipeline(
         const MAX_PER_COMPANY_IN_BATCH = MAX_PER_COMPANY_PER_PORTAL;
 
         for (const rawJob of fetchResult.jobs) {
-          if (isOutOfScopeJobListing(rawJob)) {
+          if (
+            isOutOfScopeJobListing(rawJob) ||
+            isForeignLocationJob({ sourcePortal: portal, locationRaw: rawJob.locationRaw })
+          ) {
             deduplicatedCount += 1;
             logs.push(
               createLogEntry(
                 "info",
-                `Skipped out-of-scope listing ${rawJob.externalId}: ${rawJob.title}`,
+                `Skipped out-of-scope or foreign listing ${rawJob.externalId}: ${rawJob.title}`,
                 { portal, externalId: rawJob.externalId },
                 now,
               ),

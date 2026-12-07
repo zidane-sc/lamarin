@@ -203,9 +203,12 @@ const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
       "python dan r",
       "r & python",
       "r dan python",
+      "r python",
+      "python r",
       "sql & r",
       "r & sql",
     ],
+    strictAliases: ["r"],
   },
   { canonical: "Pandas", cluster: "data-analytics", aliases: ["pandas"] },
   { canonical: "NumPy", cluster: "data-analytics", aliases: ["numpy"] },
@@ -335,7 +338,14 @@ const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
   {
     canonical: "Social Media",
     cluster: "digital-marketing",
-    aliases: ["social media", "social media management", "media sosial", "instagram", "tiktok"],
+    aliases: [
+      "social media",
+      "social media management",
+      "media sosial",
+      "sosial media",
+      "instagram",
+      "tiktok",
+    ],
   },
   { canonical: "TikTok Ads", cluster: "digital-marketing", aliases: ["tiktok ads", "tiktok shop"] },
   {
@@ -539,6 +549,9 @@ const PG_FALSE_POSITIVE_PHRASE_REGEX =
   /\b(?:pg\s+diploma|post\s*graduate\s*\(?pg\)?|p\.g\.|pg\.?\s+\d+)\b/gi;
 
 const HR_DURATION_FALSE_POSITIVE_REGEX = /\b\d+\s*hr\b/gi;
+const R_FALSE_POSITIVE_REGEX = /\b(?:r\s*(?:&|\/|\+)\s*d|r&d|pt\.?\s*r\b|mr\.?|dr\.?)\b/gi;
+const R_DATA_CONTEXT_REGEX =
+  /\b(?:data\s+scien(?:tist|ce)|data\s+analy(?:st|tics|sis)|statisti[ck]a?|python|sql|tableau|power\s*bi|machine\s+learning|bi\s+analyst|big\s+data|sas|spss|stata|matlab)\b/i;
 const REACT_NATIVE_SPAN_REGEX = /\breact\s+native\b/gi;
 const JS_FRAMEWORK_SPAN_REGEX = /\b(?:next|node|express|vue|nuxt|nest|react)\s+js\b/gi;
 const ACCURATE_FINANCE_CONTEXT_REGEX =
@@ -568,6 +581,7 @@ function extractSkillsFromText(text: string): {
   const sanitizedForGo = text.replace(GO_FALSE_POSITIVE_PHRASE_REGEX, " ");
   const sanitizedForPg = text.replace(PG_FALSE_POSITIVE_PHRASE_REGEX, " ");
   const sanitizedForHr = text.replace(HR_DURATION_FALSE_POSITIVE_REGEX, " ");
+  const sanitizedForR = text.replace(R_FALSE_POSITIVE_REGEX, " ");
   const sanitizedForReact = text.replace(REACT_NATIVE_SPAN_REGEX, " ");
   const sanitizedForJs = text.replace(JS_FRAMEWORK_SPAN_REGEX, " ");
 
@@ -609,6 +623,9 @@ function extractSkillsFromText(text: string): {
       if (entry.canonical === "Accurate" && !ACCURATE_FINANCE_CONTEXT_REGEX.test(text)) {
         continue;
       }
+      if (entry.canonical === "R" && !R_DATA_CONTEXT_REGEX.test(sanitizedForR)) {
+        continue;
+      }
 
       const strictTarget =
         entry.canonical === "Golang"
@@ -617,7 +634,9 @@ function extractSkillsFromText(text: string): {
             ? sanitizedForPg
             : entry.canonical === "HR"
               ? sanitizedForHr
-              : text;
+              : entry.canonical === "R"
+                ? sanitizedForR
+                : text;
 
       const strictIndex = findEarliestPatternIndex(strictTarget, entry.strictPatterns);
       if (strictIndex !== null) {
@@ -753,7 +772,8 @@ function extractEmploymentType(text: string): EmploymentType | null {
 
 const FRESH_GRAD_LEVEL_REGEX =
   /\b(?:fresh\s*grad(?:uate)?|freshgrad|lulusan\s+baru|baru\s+lulus|entry[- ]?level|pemula|tanpa\s+pengalaman|no\s+experience|0\s*(?:-\s*1\s*)?(?:tahun|thn|years?|yrs?))\b/i;
-const STUDENT_LEVEL_REGEX = /\b(?:mahasiswa|student|semester(?:\s*\d+)?|kuliah|tingkat\s+akhir)\b/i;
+const STUDENT_LEVEL_REGEX =
+  /\b(?:mahasiswa|student|semester(?:\s*(?:\d+|akhir|tua))?|kuliah|tingkat\s+akhir)\b/i;
 const LEAD_MARKETING_FALSE_POSITIVE_REGEX =
   /\blead\s+(?:gen(?:eration)?|nurtur(?:e|ing)|scoring|management)\b/gi;
 const SENIOR_LEVEL_REGEX =
@@ -922,7 +942,7 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterRule[]>> =
   "software-it": [
     {
       pattern:
-        /\b(?:software\s+engineer|software\s+developer|full[- ]?stack|back[- ]?end|front[- ]?end|web\s+developer|web\s+dev|mobile\s+developer|mobile\s+dev|android\s+developer|ios\s+developer|devops|sre|site\s+reliability|qa\s+engineer|quality\s+assurance|sdet|automation\s+qa|cloud\s+engineer|platform\s+engineer|programmer|sysadmin|system\s+administrator|it\s+support|network\s+engineer|cyber\s*security|security\s+engineer)\b/i,
+        /\b(?:software\s+engineer|software\s+developer|full[- ]?stack|back[- ]?end|front[- ]?end|web\s+developer|web\s+dev|mobile\s+developer|mobile\s+dev|android\s+developer|ios\s+developer|devops|sre|site\s+reliability|qa\s+engineer|quality\s+assurance|sdet|automation\s+qa|cloud\s+engineer|platform\s+engineer|programmer|sysadmin|system\s+administrator|system\s+analyst|it\s+support|it\s+helpdesk|helpdesk|network\s+engineer|cyber\s*security|security\s+engineer|pengembang\s+(?:web|software|aplikasi|backend|frontend|mobile|sistem))\b/i,
       weight: 5,
     },
     {
@@ -934,7 +954,7 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterRule[]>> =
   "data-analytics": [
     {
       pattern:
-        /\b(?:data\s+analyst|data\s+scientist|data\s+science|data\s+engineer|analytics\s+engineer|business\s+intelligence|bi\s+analyst|bi\s+developer|machine\s+learning|ml\s+engineer|ai\s+engineer|data\s+analytics|data\s+analysis|analisis\s+data|big\s+data|statistician)\b/i,
+        /\b(?:data\s+anal(?:yst|is)|analis\s+data|data\s+scientist|data\s+science|data\s+engineer|analytics\s+engineer|business\s+intelligence|bi\s+analyst|bi\s+developer|machine\s+learning|ml\s+engineer|ai\s+engineer|data\s+analytics|data\s+analysis|analisis\s+data|big\s+data|statistician)\b/i,
       weight: 5,
     },
     {
@@ -945,7 +965,7 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterRule[]>> =
   "uiux-design": [
     {
       pattern:
-        /\b(?:ui\s*\/?\s*ux|uiux|ui\s+designer|ux\s+designer|ux\s+researcher|product\s+designer|product\s+design|graphic\s+designer|desain\s+grafis|desainer\s+grafis|visual\s+designer|creative\s+designer|motion\s+designer|brand\s+designer|video\s+editor)\b/i,
+        /\b(?:ui\s*\/?\s*ux(?:\s+design(?:er)?)?|uiux|ui\s+design(?:er)?|ux\s+design(?:er)?|ux\s+researcher|ux\s+writ(?:er|ing)|content\s+design(?:er)?|product\s+design(?:er)?|graphic\s+design(?:er)?|desain\s+grafis|desainer\s+grafis|visual\s+design(?:er)?|creative\s+design(?:er)?|motion\s+design(?:er)?|brand\s+design(?:er)?|illustrator|video\s+editor)\b/i,
       weight: 6,
     },
     {
@@ -956,7 +976,7 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterRule[]>> =
   "digital-marketing": [
     {
       pattern:
-        /\b(?:digital\s+marketing|performance\s+marketing|growth\s+marketing|social\s+media|content\s+marketing|content\s+creator|content\s+writer|content\s+writing|penulis\s+konten|copywriter|copywriting|seo|sem|media\s+buyer|ads\s+specialist|kol\s+specialist|influencer\s+marketing|crm\s+specialist|email\s+marketing|pemasaran\s+digital)\b/i,
+        /\b(?:digital\s+marketing|performance\s+marketing|growth\s+marketing|social\s+media|media\s+sosial|sosial\s+media|content\s+marketing|content\s+creator|content\s+writer|content\s+writing|penulis\s+konten|copywriter|copywriting|seo|sem|media\s+buyer|ads\s+specialist|kol\s+specialist|influencer\s+marketing|crm\s+specialist|email\s+marketing|pemasaran\s+digital)\b/i,
       weight: 5,
     },
     {
@@ -1183,7 +1203,7 @@ const ROLE_STRIP_PATTERNS: readonly RegExp[] = [
   /\b(?:full[- ]?time|fulltime|penuh\s+waktu|purna\s+waktu)\b/gi,
   // Experience level modifiers
   /\b(?:fresh\s*grad(?:uate)?|freshgrad|lulusan\s+baru|baru\s+lulus|entry[- ]?level|pemula|tanpa\s+pengalaman|no\s+experience)\b/gi,
-  /\b(?:mahasiswa|student|semester(?:\s*\d+)?|kuliah|tingkat\s+akhir)\b/gi,
+  /\b(?:mahasiswa|student|semester(?:\s*(?:\d+|akhir|tua))?|kuliah|tingkat\s+akhir)\b/gi,
   /\b(?:senior|sr\.?|junior|jr\.?|mid[- ]?level|middle|menengah)\b/gi,
   /\b\d+(?:\s*[-–to]+\s*\d+)?\+?\s*(?:tahun|thn|years?|yrs?|bulan|bln|months?)\b/gi,
 ];

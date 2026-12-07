@@ -1140,4 +1140,94 @@ describe("portal adapters & registry", () => {
     expect(res.jobs).toHaveLength(25);
     expect(res.jobs.some((j) => j.externalId.startsWith("dl-gen-"))).toBe(true);
   });
+
+  it("kalibrrAdapter skips foreign locations during production-sized runs (limit > MAX_PER_COMPANY_PER_PORTAL)", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 880001,
+                slug: "seo-manila",
+                name: "Digital Marketing SEO Specialist",
+                company_info: { name: "Manila Agency", url_slug: "manila-agency" },
+                google_location: { address_components: { city: "Makati", country: "Philippines" } },
+                description: "SEO growth role in Makati.",
+              },
+              {
+                id: 880002,
+                slug: "seo-jakarta",
+                name: "Digital Marketing SEO Specialist",
+                company_info: { name: "Jakarta Growth", url_slug: "jakarta-growth" },
+                google_location: { address_components: { city: "Jakarta", country: "Indonesia" } },
+                description: "SEO growth role in Jakarta.",
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+
+    const res = await kalibrrAdapter.fetchJobs({
+      limit: 20,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs.map((j) => j.externalId)).toEqual(["880002"]);
+  });
+
+  it("glintsAdapter ignores outer CompactJobCardList multi-card wrappers and glued TagList containers", async () => {
+    const html = `
+      <html><body>
+        <div class="CompactJobCardList">
+          <div class="CompactJobCardWrapper">
+            <div class="CompactJobCard_item">
+              <a href="/id/opportunities/jobs/backend-nodejs/11111111-1111-1111-1111-111111111111">
+                <h2>Back-End Developer (NodeJS)</h2>
+              </a>
+              <span data-cy="company_name_job_card">PT Awan Kencana</span>
+              <span data-cy="location_job_card">Jakarta Selatan</span>
+              <div class="TagList">
+                <span class="Tag">Perusahaan Premium</span>
+                <span class="Tag">Kontrak</span>
+                <span class="Tag">1–3 tahun</span>
+                <span class="Tag">Node.js</span>
+              </div>
+            </div>
+          </div>
+          <div class="CompactJobCard_item">
+            <a href="/id/opportunities/jobs/data-bi/22222222-2222-2222-2222-222222222222">
+              <h2>Data Analyst</h2>
+            </a>
+            <span data-cy="company_name_job_card">PT Data Bersama</span>
+            <span data-cy="location_job_card">Bandung</span>
+            <div class="TagList">
+              <span class="Tag">Power BI</span>
+              <span class="Tag">Python</span>
+            </div>
+          </div>
+        </div>
+      </body></html>
+    `;
+
+    const res = await glintsAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: vi.fn<typeof fetch>(async () => new Response(html, { status: 200 })),
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(2);
+    expect(res.jobs[0]?.title).toBe("Back-End Developer (NodeJS)");
+    expect(res.jobs[0]?.rawSkills).toEqual(["Node.js"]);
+    expect(res.jobs[1]?.title).toBe("Data Analyst");
+    expect(res.jobs[1]?.rawSkills).toEqual(["Power BI", "Python"]);
+  });
 });

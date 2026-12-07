@@ -12,6 +12,7 @@ import {
   deduplicateNormalizedJobs,
   type ExistingJobState,
   type PipelineStore,
+  planLegacyActiveJobCleanups,
   type ReembedJobRow,
   redactScraperErrorMessage,
   reembedJobs,
@@ -1030,5 +1031,223 @@ describe("scraper pipeline & deduplication", () => {
 
     expect(embedFn).toHaveBeenCalledTimes(2);
     expect(res).toEqual({ scanned: 250, updated: 100, failed: 150 });
+  });
+
+  it("runScraperPipeline skips foreign-location non-remotive listings before normalizing or upserting", async () => {
+    const upsertedTitles: string[] = [];
+    const store = createMockStore({
+      upsertJobs: vi.fn(async (records) => {
+        for (const rec of records) {
+          upsertedTitles.push(rec.title);
+        }
+        return { insertedCount: records.length, updatedCount: 0 };
+      }),
+    });
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["kalibrr"],
+        limit: 10,
+        skipEmbedding: true,
+        logger: NOOP_LOGGER,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        adapters: {
+          kalibrr: makeAdapter("kalibrr", async () => ({
+            portal: "kalibrr",
+            status: "success",
+            jobs: [
+              {
+                sourcePortal: "kalibrr",
+                externalId: "ph-1",
+                sourceUrl: "https://www.kalibrr.com/c/co/jobs/1/seo-makati",
+                title: "Digital Marketing SEO",
+                companyName: "Manila Digital",
+                locationRaw: "Makati, Metro Manila, Philippines",
+                descriptionRaw: "Manage SEO and WFH.",
+              },
+              {
+                sourcePortal: "kalibrr",
+                externalId: "id-1",
+                sourceUrl: "https://www.kalibrr.com/c/co/jobs/2/seo-jakarta",
+                title: "Digital Marketing SEO",
+                companyName: "Jakarta Digital",
+                locationRaw: "Jakarta, Indonesia",
+                descriptionRaw: "Manage SEO in Jakarta.",
+              },
+            ],
+            warnings: [],
+          })),
+        },
+      },
+    );
+
+    expect(summary.portals[0]?.status).toBe("success");
+    expect(upsertedTitles).toEqual(["Digital Marketing SEO"]);
+    expect(summary.portals[0]?.jobsInserted).toBe(1);
+  });
+
+  it("planLegacyActiveJobCleanups archives foreign jobs and refreshes clusters, experience, skills, and Sukabumi city", () => {
+    const plan = planLegacyActiveJobCleanups([
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        sourcePortal: "kalibrr",
+        sourceUrl: "https://www.kalibrr.com/c/co/jobs/1/seo-makati",
+        title: "Digital Marketing SEO",
+        companyName: "Manila Corp",
+        locationRaw: "Makati, Philippines",
+        city: "Makati",
+        workMode: "remote",
+        employmentType: "full_time",
+        categoryCluster: "digital-marketing",
+        experienceLevel: "mid",
+        salaryMin: null,
+        salaryMax: null,
+        salaryCurrency: "PHP",
+        requiredSkills: ["SEO"],
+        preferredSkills: [],
+        summaryShort: "Role summary.",
+        requirementsJson: {},
+        descriptionRaw: "SEO role in Makati.",
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000002",
+        sourcePortal: "dealls",
+        sourceUrl: "https://dealls.com/loker/tax-staff~go-mandor",
+        title: "Tax Staff - Go-Mandor",
+        companyName: "Go-Mandor",
+        locationRaw: "Sukabumi Regency",
+        city: "Sukabumi Regency",
+        workMode: "onsite",
+        employmentType: "full_time",
+        categoryCluster: "product-ops",
+        experienceLevel: "fresh_grad",
+        salaryMin: null,
+        salaryMax: null,
+        salaryCurrency: "IDR",
+        requiredSkills: ["Golang"],
+        preferredSkills: [],
+        summaryShort: "Tax staff di Go-Mandor.",
+        requirementsJson: { rawSkills: [] },
+        descriptionRaw: "Tax Staff di Go-Mandor menangani PPh dan PPN.",
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000003",
+        sourcePortal: "karirhub",
+        sourceUrl: "https://karirhub.kemnaker.go.id/detail/abc",
+        title: "Operation Supervisor",
+        companyName: "Logistik Maju",
+        locationRaw: "Jakarta Selatan",
+        city: "Jakarta",
+        workMode: "onsite",
+        employmentType: "full_time",
+        categoryCluster: "product-ops",
+        experienceLevel: "fresh_grad",
+        salaryMin: null,
+        salaryMax: null,
+        salaryCurrency: "IDR",
+        requiredSkills: [],
+        preferredSkills: [],
+        summaryShort: "Mengawasi operasional gudang.",
+        requirementsJson: { rawSkills: [] },
+        descriptionRaw: "Mengawasi tim operasional harian di Jakarta Selatan.",
+      },
+    ]);
+
+    expect(plan.archiveIds).toEqual(["00000000-0000-4000-8000-000000000001"]);
+    expect(plan.metadataUpdates).toHaveLength(2);
+
+    const taxUpdate = plan.metadataUpdates.find(
+      (u) => u.id === "00000000-0000-4000-8000-000000000002",
+    );
+    expect(taxUpdate?.city).toBe("Sukabumi");
+    expect(taxUpdate?.categoryCluster).toBe("finance-admin");
+    expect(taxUpdate?.requiredSkills).not.toContain("Golang");
+    expect(taxUpdate?.requiredSkills).toContain("Taxation");
+
+    const supUpdate = plan.metadataUpdates.find(
+      (u) => u.id === "00000000-0000-4000-8000-000000000003",
+    );
+    expect(supUpdate?.experienceLevel).toBe("mid");
+  });
+
+  it("planLegacyActiveJobCleanups strips multi-card Glints skill leaks while keeping clean single-card Glints tags", () => {
+    const plan = planLegacyActiveJobCleanups([
+      {
+        id: "00000000-0000-4000-8000-000000000010",
+        sourcePortal: "glints",
+        sourceUrl: "https://glints.com/id/opportunities/jobs/backend-nodejs/10",
+        title: "Back-End Developer (NodeJS)",
+        companyName: "PT Mitreka",
+        locationRaw: "Jakarta",
+        city: "Jakarta",
+        workMode: "hybrid",
+        employmentType: "contract",
+        categoryCluster: "software-it",
+        experienceLevel: "fresh_grad",
+        salaryMin: 8_000_000,
+        salaryMax: 12_000_000,
+        salaryCurrency: "IDR",
+        requiredSkills: [
+          "Power BI",
+          "Statistics",
+          ".NET",
+          "Python",
+          "Node.js",
+          "SQL",
+          "React",
+          "PostgreSQL",
+        ],
+        preferredSkills: [],
+        summaryShort: "Old polluted summary.",
+        requirementsJson: {
+          rawSkills: [
+            "Perusahaan PremiumKontrak1–3 tahunMinimal Sarjana (S1)SQL+2",
+            "Power BI",
+            "Python",
+            "Node.js",
+          ],
+        },
+        descriptionRaw:
+          "Lowongan Back-End Developer (NodeJS) di PT Mitreka, penempatan Jakarta.\n- Tipe Pekerjaan: Kontrak, Penuh Waktu\n- Pengalaman: 1–3 tahun, 3–5 tahun\n- Keahlian & Kategori: Power BI, Python, Node.js",
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000011",
+        sourcePortal: "glints",
+        sourceUrl: "https://glints.com/id/opportunities/jobs/devops/11",
+        title: "DevOps",
+        companyName: "PT Awan",
+        locationRaw: "Jakarta Selatan",
+        city: "Jakarta",
+        workMode: "onsite",
+        employmentType: "full_time",
+        categoryCluster: "software-it",
+        experienceLevel: "junior",
+        salaryMin: null,
+        salaryMax: null,
+        salaryCurrency: "IDR",
+        requiredSkills: ["Kubernetes"],
+        preferredSkills: [],
+        summaryShort: "DevOps role.",
+        requirementsJson: {
+          rawSkills: ["Penuh Waktu1–3 tahunMinimal Sarjana (S1)Kubernetes+2", "Kubernetes"],
+        },
+        descriptionRaw:
+          "Lowongan DevOps di PT Awan, penempatan Jakarta Selatan.\n- Tipe Pekerjaan: Penuh Waktu\n- Pengalaman: 1–3 tahun\n- Keahlian & Kategori: Penuh Waktu1–3 tahunMinimal Sarjana (S1)Kubernetes+2, Kubernetes",
+      },
+    ]);
+
+    expect(plan.archiveIds).toEqual([]);
+    const leakedFix = plan.metadataUpdates.find(
+      (u) => u.id === "00000000-0000-4000-8000-000000000010",
+    );
+    expect(leakedFix?.requiredSkills).toEqual(["Node.js"]);
+
+    const cleanDevOps = plan.metadataUpdates.find(
+      (u) => u.id === "00000000-0000-4000-8000-000000000011",
+    );
+    expect(cleanDevOps).toBeUndefined();
   });
 });

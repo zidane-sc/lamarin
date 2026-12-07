@@ -113,6 +113,9 @@ const GLINTS_EXPERIENCE_TAG_REGEX =
 const GLINTS_EDUCATION_TAG_REGEX =
   /^(?:minimal\s+.+|min\.?\s+(?:sma|smk|d1|d2|d3|d4|s1|s2|diploma|sarjana).*|sma\/smk|diploma|sarjana)$/i;
 
+const GLINTS_GLUED_BADGE_NOISE_REGEX =
+  /(?:perusahaan\s+premium.+|lamar\s+cepat.+|aktif\s+direkrut.+|gaji\s+tidak\s+ditampilkan.+|(?:kontrak|penuh\s+waktu|paruh\s+waktu|magang)(?:minimal|\d)|\d\s+tahun[a-z]|(?:sma\/smk|\(s1\)|\(d1\s*-\s*d4\)|sarjana|diploma)[a-z+#0-9])/i;
+
 const MAX_GLINTS_PER_COMPANY = 5;
 
 function parseGlintsMetaAndSkills(rawTags: readonly string[]): {
@@ -131,7 +134,7 @@ function parseGlintsMetaAndSkills(rawTags: readonly string[]): {
 
   for (const rawTag of rawTags) {
     const clean = collapseWhitespace(rawTag);
-    if (!clean || clean.length > 60) {
+    if (!clean || clean.length > 60 || GLINTS_GLUED_BADGE_NOISE_REGEX.test(clean)) {
       continue;
     }
     const key = clean.toLowerCase();
@@ -177,14 +180,14 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
   const seenExternalIds = new Set<string>();
   const companyCounts = new Map<string, number>();
 
-  const cardSelectors = [
+  const cardSelectorQuery = [
     '[class*="CompactJobCard"]',
     '[data-testid="job-card"]',
     ".job-search-results_job-card_link",
     "article",
-  ];
+  ].join(", ");
 
-  let cardNodes = $(cardSelectors.join(", "));
+  let cardNodes = $(cardSelectorQuery);
   if (cardNodes.length === 0) {
     cardNodes = $('a[href*="/id/opportunities/jobs/"]').parent();
   }
@@ -203,6 +206,38 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
     }
 
     const card = $(el);
+    const jobIdsInNode = new Set<string>();
+    if (card.is('a[href*="/id/opportunities/jobs/"]')) {
+      const selfParsed = parseGlintsJobUrl(card.attr("href") ?? "");
+      if (selfParsed) {
+        jobIdsInNode.add(selfParsed.externalId);
+      }
+    }
+    card.find('a[href*="/id/opportunities/jobs/"]').each((_i, anchorEl) => {
+      const anchorParsed = parseGlintsJobUrl($(anchorEl).attr("href") ?? "");
+      if (anchorParsed) {
+        jobIdsInNode.add(anchorParsed.externalId);
+      }
+    });
+
+    // Skip multi-card wrapper containers (e.g., CompactJobCardList) and empty nodes
+    if (jobIdsInNode.size !== 1) {
+      return undefined;
+    }
+
+    // Prefer the innermost matching card node if a wrapper wraps a single inner card
+    const hasInnerMatchedCard =
+      card
+        .find(cardSelectorQuery)
+        .filter(
+          (_i, childEl) =>
+            $(childEl).find('a[href*="/id/opportunities/jobs/"]').length > 0 ||
+            $(childEl).is('a[href*="/id/opportunities/jobs/"]'),
+        ).length > 0;
+    if (hasInnerMatchedCard) {
+      return undefined;
+    }
+
     const linkEl = card.is('a[href*="/id/opportunities/jobs/"]')
       ? card
       : card.find('a[href*="/id/opportunities/jobs/"]').first();
@@ -263,7 +298,11 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
 
     const rawTags: string[] = [];
     card.find('[class*="Tag"], [class*="Skill"], [class*="Chip"]').each((_i, tagEl) => {
-      const text = collapseWhitespace($(tagEl).text());
+      const tagNode = $(tagEl);
+      if (tagNode.find('[class*="Tag"], [class*="Skill"], [class*="Chip"]').length > 0) {
+        return;
+      }
+      const text = collapseWhitespace(tagNode.text());
       if (text && text.length <= 60) {
         rawTags.push(text);
       }

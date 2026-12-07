@@ -546,6 +546,43 @@ describe("parseNaturalLanguageQuery", () => {
     const multiCueSalary = parseNaturalLanguageQuery("gaji minimal rp 6 juta backend golang");
     expect(multiCueSalary.salaryMin).toBe(6_000_000);
   });
+
+  it("detects R in data science context without false-positives on R&D and handles Indonesian graphic design/analis roles", () => {
+    const dataScienceR = parseNaturalLanguageQuery("Data science magang R Python");
+    expect(dataScienceR.cluster).toBe("data-analytics");
+    expect(dataScienceR.employmentType).toBe("internship");
+    expect(dataScienceR.skills).toEqual(["R", "Python"]);
+
+    const rdStaff = parseNaturalLanguageQuery("R&D staff food manufacturing");
+    expect(rdStaff.skills).not.toContain("R");
+
+    const graphicDesign = parseNaturalLanguageQuery("Magang graphic design Jakarta");
+    expect(graphicDesign.cluster).toBe("uiux-design");
+    expect(graphicDesign.employmentType).toBe("internship");
+    expect(graphicDesign.city).toBe("Jakarta");
+
+    const dataAnalis = parseNaturalLanguageQuery("Data analis Jakarta");
+    expect(dataAnalis.cluster).toBe("data-analytics");
+
+    const adminSosmed = parseNaturalLanguageQuery("Admin sosial media part time");
+    expect(adminSosmed.cluster).toBe("digital-marketing");
+    expect(adminSosmed.employmentType).toBe("part_time");
+    expect(adminSosmed.skills).toEqual(["Social Media"]);
+
+    const uxWriter = parseNaturalLanguageQuery("UX writer Jakarta");
+    expect(uxWriter.cluster).toBe("uiux-design");
+    expect(uxWriter.city).toBe("Jakarta");
+
+    const semesterAkhir = parseNaturalLanguageQuery(
+      "Mahasiswa semester akhir cari kerja part time",
+    );
+    expect(semesterAkhir.employmentType).toBe("part_time");
+    expect(semesterAkhir.roleTerms).toEqual([]);
+
+    const qaJakarta = parseNaturalLanguageQuery("Quality assurance Jakarta");
+    expect(qaJakarta.cluster).toBe("software-it");
+    expect(qaJakarta.skills).toEqual(["QA Testing"]);
+  });
 });
 
 describe("normalizeQueryCacheKey & QueryEmbeddingCache", () => {

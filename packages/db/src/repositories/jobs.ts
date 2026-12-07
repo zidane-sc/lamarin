@@ -369,6 +369,14 @@ const SKILL_ALIAS_TO_CANONICAL: Readonly<Record<string, readonly string[]>> = {
   tensorflow: ["Machine Learning"],
   pytorch: ["Machine Learning"],
   nlp: ["Machine Learning"],
+  r: ["R"],
+  "bahasa r": ["R"],
+  "r programming": ["R"],
+  "r studio": ["R"],
+  rstudio: ["R"],
+  "data analysis": ["Data Analysis"],
+  "analisis data": ["Data Analysis"],
+  "data analytics": ["Data Analysis"],
   // UI/UX & Design
   figma: ["Figma"],
   figjam: ["Figma"],
@@ -393,9 +401,9 @@ const SKILL_ALIAS_TO_CANONICAL: Readonly<Record<string, readonly string[]>> = {
   "motion graphics": ["Motion Design"],
   "after effects": ["Motion Design"],
   "premiere pro": ["Motion Design"],
-  "ui/ux": ["Figma", "User Research", "Wireframing", "Prototyping", "Design System"],
-  "ui ux": ["Figma", "User Research", "Wireframing", "Prototyping", "Design System"],
-  uiux: ["Figma", "User Research", "Wireframing", "Prototyping", "Design System"],
+  "ui/ux": ["UI/UX", "Figma", "User Research", "Wireframing", "Prototyping", "Design System"],
+  "ui ux": ["UI/UX", "Figma", "User Research", "Wireframing", "Prototyping", "Design System"],
+  uiux: ["UI/UX", "Figma", "User Research", "Wireframing", "Prototyping", "Design System"],
   // Digital Marketing
   seo: ["SEO"],
   "search engine optimization": ["SEO"],
@@ -414,10 +422,13 @@ const SKILL_ALIAS_TO_CANONICAL: Readonly<Record<string, readonly string[]>> = {
   copywriting: ["Copywriting"],
   copywriter: ["Copywriting"],
   "ux writing": ["Copywriting"],
+  "content writing": ["Content Writing"],
+  "penulis konten": ["Content Writing"],
   "content marketing": ["Content Marketing"],
   "content strategy": ["Content Marketing"],
   "social media": ["Social Media"],
   "media sosial": ["Social Media"],
+  "sosial media": ["Social Media"],
   instagram: ["Social Media"],
   tiktok: ["Social Media"],
   "tiktok ads": ["TikTok Ads"],
@@ -453,6 +464,14 @@ const SKILL_ALIAS_TO_CANONICAL: Readonly<Record<string, readonly string[]>> = {
   procurement: ["Vendor Management"],
   purchasing: ["Vendor Management"],
   sop: ["SOP"],
+  "business development": ["Business Development"],
+  bizdev: ["Business Development"],
+  busdev: ["Business Development"],
+  sales: ["Sales"],
+  "b2b sales": ["Sales"],
+  "account executive": ["Sales"],
+  "sales pipeline": ["Sales"],
+  penjualan: ["Sales"],
   // Finance & Admin
   accounting: ["Accounting"],
   akuntansi: ["Accounting"],
@@ -499,6 +518,14 @@ const SKILL_ALIAS_TO_CANONICAL: Readonly<Record<string, readonly string[]>> = {
   "microsoft word": ["Microsoft Office"],
   powerpoint: ["Microsoft Office"],
   "google workspace": ["Microsoft Office"],
+  hr: ["HR"],
+  hrd: ["HR"],
+  hrga: ["HR"],
+  "human resources": ["HR"],
+  "human resource": ["HR"],
+  "people ops": ["HR"],
+  "talent acquisition": ["HR"],
+  rekrutmen: ["HR"],
 };
 
 const MAX_SKILL_CANDIDATES = 32;
@@ -913,9 +940,9 @@ function pickBaseJobDetailFields(
 }
 
 const CATALOG_SCOPE_OUT_REGEX_PG =
-  "\\m(?:cleaning\\s+service|office\\s+boy|office\\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\\s+guard|housekeeping|maid|field\\s+collection|field\\s+collector|desk\\s+collection|tele\\s*collection|penagihan\\s+lapangan|debt\\s+collector|tukang|kuli|juru\\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|room\\s+boy|helper\\s+gudang|barback|bartender|cook|chef|kasir|cashier|kepala\\s+shift|call\\s+center|community\\s+officer|gold\\s+officer|customer\\s+service|greeter|crew\\s+outlet|bcrew|fitness\\s+consultant|sales\\s+motoris|canvasser|sales\\s+generalis|sales\\s+mikro|sales\\s+fmcg|sales\\s+mala|sales\\s+pla|sales\\s+area|sales\\s+supervisor|credit\\s+marketing\\s+officer|field\\s+sales|direct\\s+sales|telesales|telemarketing|bar\\s+captain|spg|spb|promotor|tentor|guru\\s+(?:bimbel|les|bahasa|mandarin|english|inggris|matematika)|chief\\s+financial\\s+officer|chief\\s+executive\\s+officer|chief\\s+operating\\s+officer|cfo|ceo|coo)\\M";
+  "\\m(?:cleaning\\s+service|janitor|office\\s+boy|office\\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\\s+guard|housekeeping|maid|terapis|therapist|beautician|nail\\s+artist|capster|barberman|hair\\s*stylist|dokter|doctor|perawat|bidan|apoteker|pharmacist|fisioterap(?:is|i)|nurse|penjahit|field\\s+collection|field\\s+collector|desk\\s+collection|tele\\s*collection|penagihan\\s+lapangan|debt\\s+collector|tukang|kuli|juru\\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|room\\s+boy|helper\\s+gudang|barback|bartender|barista|cook|chef|kasir|cashier|kepala\\s+shift|call\\s+center|community\\s+officer|gold\\s+officer|customer\\s+service|greeter|crew\\s+outlet|bcrew|fitness\\s+consultant|sales\\s+motoris|canvasser|sales\\s+generalis|sales\\s+mikro|sales\\s+fmcg|sales\\s+mala|sales\\s+pla|sales\\s+area|sales\\s+supervisor|credit\\s+marketing\\s+officer|field\\s+sales|direct\\s+sales|telesales|telemarketing|bar\\s+captain|spg|spb|promotor|tentor|guru|teacher\\s+for\\s+kids|lecturer|dosen|welder|mekanik|montir|teknisi\\s+(?:ac|listrik|mesin|otomotif|motor|mobil|bengkel)|operator\\s+(?:mesin|produksi|forklift|crane|cnc|lathe|bubut|cutting|packing|filling|sealing)|chief\\s+financial\\s+officer|chief\\s+executive\\s+officer|chief\\s+operating\\s+officer|cfo|ceo|coo)\\M";
 const CATALOG_SCOPE_IN_REGEX_PG =
-  "\\m(?:software|developer|engineer|programmer|analyst|data|ui\\s*/?\\s*ux|design(?:er)?|marketing|seo|sem|content|product|project|finance|accounting|akuntansi|audit|tax|pajak|hr|human\\s+resources)\\M";
+  "\\m(?:software|developer|engineer|programmer|analyst|data|ui\\s*/?\\s*ux|design(?:er)?|marketing|seo|sem|content|product|project|finance|accounting|akuntansi|audit|tax|pajak|hr|human\\s+resources|it\\s+support|helpdesk|coding\\s+(?:mentor|instructor|teacher))\\M";
 const CATALOG_SCOPE_HARD_OUT_REGEX_PG =
   "\\m(?:field\\s+collect(?:or|ion)|debt\\s+collect(?:or)?|credit\\s+marketing\\s+officer|penagihan\\s+lapangan)\\M";
 

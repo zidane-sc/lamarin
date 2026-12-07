@@ -529,7 +529,7 @@ export function AiSearchResultsPanel({
                     bookmarkLoginHref={
                       !isAuthenticated ? `/login?next=/jobs/${item.id}` : "/verify-email"
                     }
-                    preferredSalaryMin={preferredSalaryMin}
+                    preferredSalaryMin={currentFilters?.salaryMin ?? preferredSalaryMin ?? null}
                     onSavedChange={onSavedChange}
                     className="flex-1 rounded-none border-0 shadow-none hover:shadow-none"
                   />

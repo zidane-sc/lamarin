@@ -3,11 +3,14 @@ import { describe, expect, it } from "vitest";
 import { sanitizeSlugSegment, trimChar, trimTrailingChar } from "../adapters/shared";
 import {
   buildSummaryShort,
+  classifyCategoryCluster,
   computeJobContentHash,
   extractCanonicalSkills,
+  isForeignLocationJob,
   isOutOfScopeJobListing,
   normalizeCity,
   normalizeEmploymentType,
+  normalizeExperienceLevel,
   normalizeJob,
   parseSalaryRange,
   stripHtmlToText,
@@ -785,5 +788,115 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
         employmentTypeHint: "Penuh Waktu, Kontrak, Freelance, Magang",
       }),
     ).toBe("full_time");
+  });
+
+  it("extracts R/Content Writing/Business Development/Sales safely and guards Go-Mandor from Golang", () => {
+    const goMandor = extractCanonicalSkills(
+      "Tax Staff - Go-Mandor Indonesia\nMengelola pelaporan PPh dan PPN.",
+    );
+    expect(goMandor.requiredSkills).not.toContain("Golang");
+    expect(goMandor.requiredSkills).toContain("Taxation");
+
+    const rData = extractCanonicalSkills(
+      "Data Analyst Intern\nMengolah dataset statistik menggunakan R dan Python (R/Python) serta RStudio.",
+    );
+    expect(rData.requiredSkills).toEqual(expect.arrayContaining(["Data Analysis", "Python", "R"]));
+
+    const rNoise = extractCanonicalSkills(
+      "Admin Gudang\nTim R&D membutuhkan bantuan shortcut Ctrl+R pada komputer.",
+    );
+    expect(rNoise.requiredSkills).not.toContain("R");
+
+    const contentAndSales = extractCanonicalSkills(
+      "Sales & Business Development Executive\nSkill: B2B sales pipeline dan content writing.",
+    );
+    expect(contentAndSales.requiredSkills).toEqual(
+      expect.arrayContaining(["Sales", "Business Development", "Content Writing"]),
+    );
+
+    const afterSalesFp = extractCanonicalSkills(
+      "Mechanical Technician\nMelayani perbaikan mesin after sales untuk pelanggan.",
+    );
+    expect(afterSalesFp.requiredSkills).not.toContain("Sales");
+  });
+
+  it("classifies HR/Graphic Design/Finance clusters, senior/mid titles, Sukabumi city, and foreign/out-of-scope jobs", () => {
+    expect(classifyCategoryCluster({ title: "HR Internship" })).toBe("finance-admin");
+    expect(classifyCategoryCluster({ title: "Graphic Design Intern" })).toBe("uiux-design");
+    expect(classifyCategoryCluster({ title: "Back Office Admin" })).toBe("finance-admin");
+    expect(classifyCategoryCluster({ title: "Pengembang Backend" })).toBe("software-it");
+    expect(classifyCategoryCluster({ title: "Data Analis Junior" })).toBe("data-analytics");
+
+    expect(normalizeExperienceLevel({ title: "Operation Supervisor" })).toBe("mid");
+    expect(normalizeExperienceLevel({ title: "Assistant Manager Finance" })).toBe("mid");
+    expect(normalizeExperienceLevel({ title: "Marketing Lead" })).toBe("senior");
+    expect(normalizeExperienceLevel({ title: "Lead Data Engineer" })).toBe("senior");
+    expect(normalizeExperienceLevel({ title: "Lead Generation Specialist" })).not.toBe("senior");
+
+    expect(
+      classifyCategoryCluster({
+        title: "System Analyst",
+        skills: ["PRD", "SQL", "UI/UX"],
+      }),
+    ).toBe("software-it");
+    expect(
+      classifyCategoryCluster({
+        title: "Electrical Engineer",
+        descriptionRaw: "Prepare schematic design and panel layout.",
+      }),
+    ).toBe("product-ops");
+
+    expect(normalizeCity("Sukabumi Regency", "onsite")).toBe("Sukabumi");
+
+    expect(
+      isForeignLocationJob({ sourcePortal: "kalibrr", locationRaw: "Makati, Philippines" }),
+    ).toBe(true);
+    expect(
+      isForeignLocationJob({ sourcePortal: "kalibrr", locationRaw: "Jakarta, Indonesia" }),
+    ).toBe(false);
+    expect(
+      isForeignLocationJob({ sourcePortal: "remotive", locationRaw: "Manila, Philippines" }),
+    ).toBe(false);
+
+    expect(isOutOfScopeJobListing({ title: "Dokter Gigi" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Beautician Klinik" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Jaga Warung dan Masak" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Teknisi Fiber Optik" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Operator Cutting Plate" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "English Teacher for Kids" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Guru Baca Tulis" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Aesthetic Doctor" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Leader Security" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Direct Collector" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Quality Control - Fashion" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Network Technician" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Quality Control/Quality Assurance Engineer" })).toBe(
+      false,
+    );
+
+    expect(normalizeExperienceLevel({ title: "Entry Level Backend Developer" })).toBe("fresh_grad");
+    expect(normalizeExperienceLevel({ title: "Junior / Entry Level Backend Developer" })).toBe(
+      "junior",
+    );
+
+    expect(
+      classifyCategoryCluster({
+        title: "Quality Assurance",
+        descriptionRaw: "Manual & API testing with Jira",
+      }),
+    ).toBe("software-it");
+    expect(
+      classifyCategoryCluster({
+        title: "Quality Assurance & Regulatory Affair",
+        descriptionRaw: "BPOM compliance, GMP, and halal documentation.",
+      }),
+    ).not.toBe("software-it");
+    expect(classifyCategoryCluster({ title: "Admin Sosial Media" })).toBe("digital-marketing");
+
+    const englishCopy = extractCanonicalSkills(
+      "Freelance Copywriter\nWrite accurate copy and SEO articles for accounting and finance clients.",
+    );
+    expect(englishCopy.requiredSkills).toContain("SEO");
+    expect(englishCopy.requiredSkills).not.toContain("Accurate");
   });
 });

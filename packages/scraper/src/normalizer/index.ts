@@ -4,6 +4,7 @@ export {
   computeJobContentHash,
   decodeHtmlEntities,
   formatCityDisplayName,
+  isForeignLocationJob,
   isOutOfScopeJobListing,
   MAX_SUMMARY_LENGTH,
   normalizeCity,

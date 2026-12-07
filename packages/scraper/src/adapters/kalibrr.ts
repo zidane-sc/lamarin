@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isOutOfScopeJobListing } from "../normalizer/classifier";
+import { isForeignLocationJob, isOutOfScopeJobListing } from "../normalizer/classifier";
 import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
@@ -475,7 +475,11 @@ export const kalibrrAdapter: JobScraperAdapter = {
             postedAt: firstNonEmpty(item.activation_date, item.created_at, item.updated_at),
           };
 
-          if (limit > MAX_PER_COMPANY_PER_PORTAL && isOutOfScopeJobListing(record)) {
+          if (
+            limit > MAX_PER_COMPANY_PER_PORTAL &&
+            (isOutOfScopeJobListing(record) ||
+              isForeignLocationJob({ sourcePortal: "kalibrr", locationRaw: record.locationRaw }))
+          ) {
             continue;
           }
 

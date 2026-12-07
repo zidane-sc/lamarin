@@ -948,5 +948,41 @@ describe("AI search chip override helpers", () => {
       salaryMin: null,
       skills: [],
     });
+
+    const accountingCleared = mergeNlFiltersWithOverrides(
+      {
+        ...DEFAULT_PARSED_FILTERS,
+        cluster: "finance-admin",
+        employmentType: "internship",
+        city: "Surabaya",
+        skills: ["Accounting"],
+        roleTerms: ["akuntansi"],
+      },
+      cleared,
+    );
+    expect(accountingCleared.filters.skills).toEqual([]);
+    expect(accountingCleared.roleTerms).toEqual(["akuntansi"]);
+
+    const hrCleared = mergeNlFiltersWithOverrides(
+      {
+        ...DEFAULT_PARSED_FILTERS,
+        cluster: "finance-admin",
+        city: "Jakarta Selatan",
+        skills: ["HR"],
+        roleTerms: ["hr", "recruitment"],
+      },
+      cleared,
+    );
+    expect(hrCleared.roleTerms).toEqual(["hr", "recruitment"]);
+
+    const mixedTechCleared = mergeNlFiltersWithOverrides(
+      {
+        ...DEFAULT_PARSED_FILTERS,
+        skills: ["Golang", "Python"],
+        roleTerms: ["golang"],
+      },
+      cleared,
+    );
+    expect(mixedTechCleared.roleTerms).toEqual(["golang"]);
   });
 });

@@ -254,6 +254,7 @@ const SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER: Readonly<Record<string, readonly s
     "social media",
     "social media management",
     "media sosial",
+    "sosial media",
     "instagram",
     "tiktok",
   ],
@@ -324,6 +325,33 @@ const SKILL_STRIP_ALIASES_BY_CANONICAL_LOWER: Readonly<Record<string, readonly s
   ],
 };
 
+const ROLE_DEFINING_SKILL_LOWERS: Readonly<Record<string, true>> = {
+  "ui/ux": true,
+  "data analysis": true,
+  "product management": true,
+  "project management": true,
+  "content marketing": true,
+  "content writing": true,
+  "social media": true,
+  copywriting: true,
+  "user research": true,
+  "motion design": true,
+  "email marketing": true,
+  "supply chain": true,
+  "vendor management": true,
+  operations: true,
+  "business development": true,
+  sales: true,
+  accounting: true,
+  taxation: true,
+  audit: true,
+  bookkeeping: true,
+  payroll: true,
+  budgeting: true,
+  hr: true,
+  "qa testing": true,
+};
+
 function stripRemovedSkillsFromRoleTerms(
   parsedRoleTerms: readonly string[],
   parsedSkills: readonly string[],
@@ -334,9 +362,14 @@ function stripRemovedSkillsFromRoleTerms(
   }
 
   const effectiveSkillLowers = new Set(effectiveSkills.map((skill) => skill.trim().toLowerCase()));
-  const removedSkills = parsedSkills.filter(
-    (skill) => !effectiveSkillLowers.has(skill.trim().toLowerCase()),
-  );
+  const removedSkills = parsedSkills.filter((skill) => {
+    const lower = skill.trim().toLowerCase();
+    return (
+      lower.length > 0 &&
+      !effectiveSkillLowers.has(lower) &&
+      !Object.hasOwn(ROLE_DEFINING_SKILL_LOWERS, lower)
+    );
+  });
 
   if (removedSkills.length === 0) {
     return [...parsedRoleTerms];
@@ -430,7 +463,7 @@ function stripRemovedSkillsFromRoleTerms(
     i += 1;
   }
 
-  return filtered;
+  return filtered.length > 0 ? filtered : [...parsedRoleTerms];
 }
 
 function formatSalaryChipLabel(salaryMin: number): string {

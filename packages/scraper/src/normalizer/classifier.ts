@@ -228,6 +228,9 @@ export function normalizeEmploymentType(input: {
   return "full_time";
 }
 
+const LEAD_MARKETING_FP_REGEX =
+  /\blead\s+(?:gen(?:eration)?|nurtur(?:e|ing)|scoring|management)\b/gi;
+
 export function normalizeExperienceLevel(input: {
   title?: string;
   descriptionRaw?: string;
@@ -236,7 +239,7 @@ export function normalizeExperienceLevel(input: {
 }): ExperienceLevel {
   const title = (input.title ?? "").trim();
   const hint = (input.experienceHint ?? "").trim();
-  const combinedHead = `${hint} ${title}`.toLowerCase();
+  const combinedHead = `${hint} ${title}`.toLowerCase().replace(LEAD_MARKETING_FP_REGEX, " ");
 
   if (
     input.employmentType === "internship" ||
@@ -246,19 +249,19 @@ export function normalizeExperienceLevel(input: {
   }
 
   if (
-    /\b(?:senior|sr\.?|principal|staff\s+engineer|tech\s+lead|team\s+lead|lead\s+|head\s+of|director|\bvp\b|architect)\b/i.test(
+    /\b(?:senior|sr\.?|principal|staff\s+engineer|(?:tech|team|project|product|design|hub|ops|marketing|sales|chapter|squad|engineering|qa|data|backend|frontend|fullstack|software|mobile|finance|process|kol)\s+lead|lead\s+(?:engineer(?:ing)?|developer|programmer|architect|analyst|consultant|qa|qc|product|project|design(?:er)?|finance|accounting|sales|marketing|kol|process|software|data|frontend|backend)|head\s+of|(?:department|dept|division|branch|section|unit|regional|area)\s+head|director|\bvp\b|chief\s+(?:executive|technology|operating|financial|marketing|product|human|revenue|data)\s+officer|\b(?:ceo|cto|coo|cfo|cmo|cpo|chro)\b|architect)\b/i.test(
       combinedHead,
     )
   ) {
     return "senior";
   }
 
-  if (/\b(?:junior|jr\.?|entry[- ]level|associate)\b/i.test(combinedHead)) {
+  if (/\b(?:junior|jr\.?|associate)\b/i.test(combinedHead)) {
     return "junior";
   }
 
   if (
-    /\b(?:fresh\s*grad(?:uate)?|lulusan\s+baru|management\s+trainee|mt\b|odp\b|mdp\b|trainee|graduate\s+program)\b/i.test(
+    /\b(?:fresh\s*grad(?:uate)?|lulusan\s+baru|entry[- ]?level|management\s+trainee|mt\b|odp\b|mdp\b|trainee|graduate\s+program)\b/i.test(
       combinedHead,
     )
   ) {
@@ -304,7 +307,11 @@ export function normalizeExperienceLevel(input: {
     }
   }
 
-  if (/\bmanager\b/i.test(combinedHead) && !/\bassistant\b/i.test(combinedHead)) {
+  if (
+    /\b(?:manager|manajer|supervisor|spv|superintendent|coordinator|koordinator|leader|kepala\s+(?:bagian|divisi|cabang|toko|gudang)|lead)\b/i.test(
+      combinedHead,
+    )
+  ) {
     return "mid";
   }
 
@@ -320,7 +327,7 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterKeywordRul
   "software-it": [
     {
       pattern:
-        /\b(?:software\s+engineer|software\s+developer|full[- ]?stack|back[- ]?end|front[- ]?end|web\s+developer|mobile\s+developer|android\s+developer|ios\s+developer|devops|sre|site\s+reliability|qa\s+engineer|quality\s+assurance\s+engineer|sdet|automation\s+qa|cloud\s+engineer|platform\s+engineer|golang|laravel|react|next\.?js|flutter|sysadmin|system\s+administrator|it\s+support|network\s+engineer|cyber\s*security|security\s+engineer|programmer)\b/i,
+        /\b(?:software\s+engineer|software\s+developer|full[- ]?stack|back[- ]?end|front[- ]?end|web\s+developer|mobile\s+(?:developer|engineer)|android\s+(?:developer|engineer)|ios\s+(?:developer|engineer)|devops|sre|site\s+reliability|qa\s+engineer|quality\s+assurance\s+engineer|software\s+quality\s+assurance|it\s+quality\s+assurance|quality\s+assurance\s+(?:tester|specialist|analyst|staff|intern)|sdet|automation\s+qa|cloud\s+engineer|platform\s+engineer|production\s+support(?:\s+(?:engineer|specialist|analyst))?|golang|laravel|react|next\.?js|flutter|sysadmin|system\s+administrator|system\s+analyst|it\s+support|it\s+helpdesk|helpdesk|it\s+technical\s+support|technical\s+support\s+(?:engineer|it|software|aplikasi|jaringan|network|specialist)|desktop\s+support|it\s+staff|staff\s+it|network\s+engineer|cyber\s*security|security\s+engineer|programmer|pengembang\s+(?:web|software|aplikasi|backend|frontend|mobile|sistem))\b/i,
       weight: 4,
     },
     {
@@ -332,7 +339,7 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterKeywordRul
   "data-analytics": [
     {
       pattern:
-        /\b(?:data\s+analyst|data\s+scientist|data\s+science|data\s+engineer|analytics\s+engineer|business\s+intelligence|bi\s+analyst|bi\s+developer|machine\s+learning|ml\s+engineer|ai\s+engineer|data\s+analytics|big\s+data|statistician|research\s+analyst|quantitative\s+analyst)\b/i,
+        /\b(?:data\s+anal(?:yst|is)|analis\s+data|analisis\s+data|data\s+scientist|data\s+science|data\s+engineer|analytics\s+engineer|business\s+intelligence|bi\s+analyst|bi\s+developer|machine\s+learning|ml\s+engineer|ai\s+engineer|data\s+analytics|big\s+data|statistician|research\s+analyst|quantitative\s+analyst)\b/i,
       weight: 5,
     },
     {
@@ -344,19 +351,19 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterKeywordRul
   "uiux-design": [
     {
       pattern:
-        /\b(?:ui\s*\/?\s*ux|ui\s+designer|ux\s+designer|ux\s+researcher|product\s+designer|graphic\s+designer|desainer\s+grafis|visual\s+designer|creative\s+designer|motion\s+designer|brand\s+designer|illustrator|video\s+editor|art\s+director)\b/i,
+        /\b(?:ui\s*\/?\s*ux(?:\s+design(?:er)?)?|uiux|ui\s+design(?:er)?|ux\s+design(?:er)?|ux\s+researcher|ux\s+writ(?:er|ing)|content\s+design(?:er)?|product\s+design(?:er)?|graphic\s+design(?:er)?|desain\s+grafis|desainer\s+grafis|visual\s+design(?:er)?|creative\s+design(?:er)?|motion\s+design(?:er)?|brand\s+design(?:er)?|2d\s+design(?:er)?|3d\s+design(?:er)?|illustrator|video\s+editor|art\s+director)\b/i,
       weight: 5,
     },
     {
       pattern:
-        /\b(?:figma|wirefram|prototyp|design\s+system|usability\s+testing|user\s+research|adobe\s+xd|photoshop|canva|desain|ui\s+design|ux\s+design|multimedia)\b/i,
+        /\b(?:figma|wirefram|prototyp|design\s+system|usability\s+testing|user\s+research|adobe\s+xd|photoshop|canva|desain\s+(?:grafis|ui|ux|produk|visual|komunikasi|konten|web|aplikasi|multimedia)|ui\s+design|ux\s+design|multimedia)\b/i,
       weight: 2,
     },
   ],
   "digital-marketing": [
     {
       pattern:
-        /\b(?:digital\s+marketing|performance\s+marketing|growth\s+marketing|social\s+media|content\s+marketing|content\s+creator|content\s+writer|copywriter|copywriting|seo\s+specialist|sem\s+specialist|media\s+buyer|ads\s+specialist|kol\s+specialist|influencer\s+marketing|crm\s+specialist|email\s+marketing|pemasaran\s+digital)\b/i,
+        /\b(?:digital\s+marketing|performance\s+marketing|growth\s+marketing|social\s+media|media\s+sosial|sosial\s+media|content\s+marketing|content\s+creator|content\s+writer|copywriter|copywriting|seo\s+specialist|sem\s+specialist|media\s+buyer|ads\s+specialist|kol\s+specialist|influencer\s+marketing|crm\s+specialist|email\s+marketing|pemasaran\s+digital)\b/i,
       weight: 5,
     },
     {
@@ -368,24 +375,24 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterKeywordRul
   "product-ops": [
     {
       pattern:
-        /\b(?:product\s+manager|product\s+owner|associate\s+product\s+manager|project\s+manager|project\s+coordinator|scrum\s+master|business\s+development|business\s+analyst|operations\s+(?:specialist|lead|manager|associate|staff)|supply\s+chain|logistics|logistik|procurement|purchasing|vendor\s+management|customer\s+success|general\s+affairs)\b/i,
+        /\b(?:product\s+manager|product\s+owner|associate\s+product\s+manager|project\s+manager|project\s+coordinator|scrum\s+master|business\s+development|business\s+analyst|operations\s+(?:specialist|lead|manager|associate|staff)|supply\s+chain|logistics|logistik|procurement|purchasing|vendor\s+management|customer\s+success|general\s+affairs|sales\s+representative|account\s+(?:executive|manager))\b/i,
       weight: 4,
     },
     {
       pattern:
-        /\b(?:product\s+management|operations|operasional|agile|scrum|jira|prd|okr|sop|warehouse|gudang|partnership|kemitraan|merchandising|program\s+management)\b/i,
+        /\b(?:product\s+management|operations|operasional|agile|scrum|jira|prd|okr|sop|warehouse|gudang|partnership|kemitraan|merchandising|program\s+management|sales|penjualan)\b/i,
       weight: 2,
     },
   ],
   "finance-admin": [
     {
       pattern:
-        /\b(?:finance|keuangan|accounting|akuntansi|akuntan|tax\s+(?:staff|specialist|consultant|officer)|perpajakan|pajak|audit(?:or)?|bookkeeper|pembukuan|payroll|treasury|accounts\s+payable|accounts\s+receivable|staf\s+administrasi|administration|administrative|sekretaris|secretary|human\s+resources|hrd|hrga|people\s+ops|talent\s+acquisition|recruiter|rekrutmen)\b/i,
+        /\b(?:finance|keuangan|accounting|akuntansi|akuntan|tax\s+(?:staff|specialist|consultant|officer)|perpajakan|pajak|audit(?:or)?|bookkeeper|pembukuan|payroll|treasury|accounts\s+payable|accounts\s+receivable|staf\s+administrasi|administration|administrative|sekretaris|secretary|human\s+resources?|human\s+capital|hrd|hrga|people\s+(?:ops|partner|development|culture|experience|operations)|talent\s+acquisition|recruiter|rekrutmen|recruitment|general\s+admin|office\s+admin|back\s+office|staf\s+admin|admin\s+(?:keuangan|hr|pajak|kantor|umum|surat|online))\b/i,
       weight: 5,
     },
     {
       pattern:
-        /\b(?:brevet|accurate|sap\s+fico|laporan\s+keuangan|financial\s+modeling|budgeting|anggaran|invoicing|billing|rekonsiliasi|reconciliation|admin|administrasi|pph|ppn|e-faktur|hris)\b/i,
+        /\b(?:brevet|accurate|sap\s+fico|laporan\s+keuangan|financial\s+modeling|budgeting|anggaran|invoicing|billing|rekonsiliasi|reconciliation|admin|administrasi|pph|ppn|e-faktur|hris|(?<!\d\s*)hr)\b/i,
       weight: 2,
     },
   ],
@@ -399,6 +406,11 @@ const CLUSTER_ORDER: readonly CategoryCluster[] = [
   "product-ops",
   "finance-admin",
 ];
+
+const GENERIC_CLUSTER_NEUTRAL_SKILLS: Readonly<Record<string, true>> = {
+  Excel: true,
+  "Microsoft Office": true,
+};
 
 function scoreTextAgainstClusters(
   text: string,
@@ -416,6 +428,9 @@ function scoreTextAgainstClusters(
     }
   }
 }
+
+const NON_TECH_QA_CONTEXT_REGEX =
+  /\b(?:garment|apparel|tekstil|textile|food|pangan|fmcg|pabrik|factory|manufactur|produksi|farmasi|pharma|qc\s+line|iso\s+9001|haccp|gmp|halal|sewing|poliester|polyester|plastik|kertas|logam|baja|boiler|mesin|packaging|kemasan|regulatory\s+affair|bpom)\b/i;
 
 export function classifyCategoryCluster(input: {
   title: string;
@@ -436,9 +451,19 @@ export function classifyCategoryCluster(input: {
   scoreTextAgainstClusters(input.categoryHint ?? "", 2, scores);
   scoreTextAgainstClusters((input.descriptionRaw ?? "").slice(0, 2200), 1, scores);
 
+  if (
+    /\bquality\s+assurance\b/i.test(input.title) &&
+    !NON_TECH_QA_CONTEXT_REGEX.test(`${input.title} ${(input.descriptionRaw ?? "").slice(0, 1500)}`)
+  ) {
+    scores["software-it"] += 12;
+  }
+
   if (input.skills && input.skills.length > 0) {
     const skillClusterMap = getSkillClusterMap();
     for (const skill of input.skills) {
+      if (Object.hasOwn(GENERIC_CLUSTER_NEUTRAL_SKILLS, skill)) {
+        continue;
+      }
       const cluster = skillClusterMap.get(skill);
       if (cluster) {
         scores[cluster] += 1.5;
@@ -555,6 +580,7 @@ export function normalizeCity(
   const firstPart = cleaned
     .split(/[,/|]/)[0]
     ?.replace(/^(?:kota|kabupaten|kab\.?)\s+/i, "")
+    .replace(/\s+regency$/i, "")
     .trim();
 
   if (!firstPart || firstPart.length > 60) {
@@ -564,6 +590,25 @@ export function normalizeCity(
   return formatCityDisplayName(firstPart);
 }
 
+const FOREIGN_LOCATION_REGEX =
+  /\b(?:philippines|manila|makati|pasig|quezon(?:\s+city)?|taguig|mandaluyong|para[ñn]aque|cebu(?:\s+city)?|muntinlupa|santa\s+rosa|cabuyao|taytay|mandaue|davao|iloilo|baguio|ortigas|bgc|singapore|malaysia|kuala\s+lumpur|penang|johor|vietnam|ho\s+chi\s+minh|hanoi|thailand|bangkok|india|bengaluru|bangalore|mumbai|delhi|united\s+states|united\s+kingdom|london|australia|sydney|melbourne|japan|tokyo|south\s+korea|seoul|taiwan|hong\s+kong)\b/i;
+
+export function isForeignLocationJob(input: {
+  sourcePortal?: string | null;
+  locationRaw?: string | null;
+  city?: string | null;
+}): boolean {
+  if (input.sourcePortal === "remotive") {
+    return false;
+  }
+  const locationRaw = (input.locationRaw ?? "").trim();
+  const city = (input.city ?? "").trim();
+  if (/\bindonesia\b/i.test(locationRaw)) {
+    return false;
+  }
+  return FOREIGN_LOCATION_REGEX.test(locationRaw) || FOREIGN_LOCATION_REGEX.test(city);
+}
+
 const SUMMARY_SKIP_PREFIX_REGEX =
   /^(?:job\s+description|deskripsi\s+pekerjaan|about\s+(?:the\s+)?(?:company|us|role)|tentang\s+(?:perusahaan|posisi)|responsibilities|tanggung\s+jawab|requirements|kualifikasi|persyaratan|qualifications)\s*:?\s*$/i;
 
@@ -571,15 +616,16 @@ const ABBREVIATION_END_REGEX =
   /(?:^|[\s(])(?:kab|kota|kec|kel|prov|ds|jl|no|pt|cv|ud|tbk|dr|ir|prof|min|maks|dll|dsb|dkk|tsb|e\.g|i\.e|vs|approx|s\.kom|s\.si|s\.t|s\.e|s\.pd|m\.kom|st)\.$/i;
 
 const OUT_OF_SCOPE_TITLE_REGEX =
-  /\b(?:cleaning\s+service|office\s+boy|office\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\s+guard|housekeeping|maid|terapis\s+(?:refleksi|spa|pijat|massage)|spa\s+terapis|beauty\s+therapist|field\s+collection|field\s+collector|desk\s+collection|tele\s*collection|penagihan\s+lapangan|staff\s+penagihan|debt\s+collector|tukang|kuli|juru\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|room\s+boy|helper\s+gudang|staff\s+gudang|(?:tim|staff|crew|helper)\s+loading|bongkar\s+muat|barback|bartender|(?:crew\s+)?barista|cook|chef|crew\s+kitchen|kitchen\s+(?:staff|crew|helper|assistant)|laundry\s+(?:staff|crew|attendant|operator)|electrician|welder|(?:staff|crew|operator)\s+packing|packing\s+(?:staff|crew)|(?:staff|crew)\s+store|store\s+(?:staff|crew)|(?:crew\s+)?sales\s+store|(?:staff|setter|helper)\s+produksi|(?:supervisor|spv|kepala)\s+(?:produksi|gudang)|teknisi\s+outlet|operator\s+(?:mesin|produksi|forklift|bordir)|kasir|cashier|kepala\s+shift|call\s+center|community\s+officer|gold\s+officer|customer\s+service|greeter|crew\s+outlet|penjaga\s+toko|pramuniaga|bcrew|fitness\s+consultant|sales\s+motoris|sales\s+lapangan|canvasser|sales\s+generalis|sales\s+mikro|sales\s+fmcg|sales\s+mala|sales\s+pla|sales\s+area|sales\s+supervisor|credit\s+marketing(?:\s+(?:officer|executive|head|staff))?|marketing\s+dana\s+tunai|marketing\s+pembiayaan|field\s+sales|direct\s+sales|telesales|telemarketing|bar\s+captain|spg|spb|promotor|tentor|guru\s+(?:bimbel|les|bahasa|mandarin|english|inggris|matematika))\b/i;
+  /\b(?:cleaning\s+service|janitor|office\s+boy|office\s+girl|pramubakti|driver|supir|sopir|kurir|courier|satpam|security\s+guard|housekeeping|maid|terapis(?:\s+(?:refleksi|spa|pijat|massage))?|spa\s+terapis|(?:spa|beauty|behavior|reflexology|massage|occupational|physical)\s+therapist|beautician|nail\s+artist|capster|barberman|hair\s*stylist|dokter(?:\s+(?:umum|gigi|hewan|klinik|kecantikan|estetik(?:a)?|aesthetic|researcher))?|(?:aesthetic|beauty|clinic|medical|general|dental)\s+doctor|perawat(?:\s+gigi)?|bidan|apoteker|pharmacist|tenaga\s+teknis\s+kefarmasian|radiografer|analis\s+kesehatan|rekam\s+medis|fisioterap(?:is|i)|nurse(?:\s+(?:ipd|opd|icu|ugd|igd))?|penjahit|tim\s+jahit|operator\s+jahit|jaga\s+warung|field\s+collection|field\s+collector|direct\s+collector|desk\s+collect(?:or|ion)|tele\s*collect(?:or|ion)|penagihan\s+lapangan|staff\s+penagihan|debt\s+collector|tukang|kuli|juru\s+parkir|steward|dishwasher|pramusaji|waiter|waitress|server\s+part\s*time|part\s*time\s+floor|room\s+boy|staff\s+gudang|helper(?:\s+(?:gudang|maintenance|produksi|dapur|kitchen|restoran|toko))?|(?:tim|staff|crew|helper)\s+loading|bongkar\s+muat|barback|bartender|(?:crew\s+)?barista|cook|chef|baker|pastry\s+cook|crew\s+kitchen|kitchen\s+(?:staff|crew|helper|assistant)|(?:asst|assistant)\s+kitchen\s+manager|laundry\s+(?:staff|crew|attendant|operator)|karyawan\s+laundry|staff\s+laundry|electrician|welder|mekanik|montir|teknisi(?:\s+(?:ac|listrik|listik|fiber\s+optik|mesin|jaringan\s+lapangan|aki|detailer|otomotif|motor|mobil|bengkel|kulkas|elektronik|gedung|sipil|outlet|kalibrasi|lapangan|magang))?|(?:staff|crew|operator)\s+packing|packing\s+(?:staff|crew)|(?:staff|crew)\s+store|store\s+(?:staff|crew)|outlet\s+(?:staff|crew)|(?:crew\s+)?sales\s+store|(?:staff|setter|helper)\s+produksi|(?:supervisor|spv|kepala)\s+(?:produksi|gudang)|pemagangan\s+operator|operator\s+(?:mesin|produksi|forklift|bordir|qc|quality\s+control|gudang|warehouse|crane|cnc|lathe|bubut|cutting|packing|filling|sealing|printing|print|digital\s+print|boiler|alat\s+berat|pengolahan|laundry|pom|spbu)|quality\s+control|^produksi$|kasir|cashier|kepala\s+shift|call\s+center|community\s+officer|gold\s+officer|customer\s+service|greeter|crew\s+outlet|penjaga\s+(?:toko|warung|stand|booth)|pramuniaga|bcrew|fitness\s+consultant|sales\s+motoris|sales\s+lapangan|canvasser|sales\s+generalis|sales\s+mikro|sales\s+fmcg|sales\s+mala|sales\s+pla|sales\s+area|sales\s+supervisor|credit\s+marketing(?:\s+(?:officer|executive|head|staff))?|marketing\s+dana\s+tunai|marketing\s+pembiayaan|field\s+sales|direct\s+sales|telesales|telemarketing|bar\s+captain|spg|spb|promotor|tentor|guru(?:\s+(?:tk|paud|sd|smp|sma|smk|bimbel|les|bahasa|mandarin|english|inggris|matematika|baca\s+tulis|musik|olahraga|agama|privat|sekolah|magang))?|(?:english|math(?:ematics)?|physics|chemistry|biology|science|music|sports?|mandarin|kids|preschool|kindergarten|elementary|assistant)\s+teacher|teacher\s+for\s+kids|lecturer|dosen|pengajar(?:\s+(?:matematika|bahasa|inggris|bimbel|privat|les))?)\b/i;
 
-const BARE_SECURITY_GUARD_TITLE_REGEX = /^(?:staff\s+)?security(?:\s*[-–]\s*[a-z0-9\s]+)?$/i;
+const BARE_SECURITY_GUARD_TITLE_REGEX =
+  /^(?:(?:staff|leader|kepala|anggota|petugas|koordinator)\s+)?security(?:\s+(?:guard|wanita|pria|kantor|pabrik|gedung|toko|outlet|mall|cluster|perumahan))?(?:\s*[-–/]\s*[a-z0-9\s]+)?$/i;
 
 const IN_SCOPE_ROLE_OVERRIDE_REGEX =
-  /\b(?:software|developer|engineer|programmer|analyst|data|ui\s*\/?\s*ux|design(?:er)?|marketing|seo|sem|content|product|project|finance|accounting|akuntansi|audit|tax|pajak|hr|human\s+resources|admin(?:istrasi)?|coordinator)\b/i;
+  /\b(?:software|developer|engineer|programmer|analyst|data|ui\s*\/?\s*ux|design(?:er)?|marketing|seo|sem|content|product|project|finance|accounting|akuntansi|audit|tax|pajak|hr|human\s+resources|admin(?:istrasi)?|coordinator|cyber\s*security|info(?:rmation)?\s*security|application\s+security|cloud\s+security|network\s+security|it\s+support|helpdesk|network\s+technician|it\s+technician|forensic|penetration|coding\s+(?:mentor|instructor|teacher))\b/i;
 
 const HARD_OUT_OF_SCOPE_REGEX =
-  /\b(?:field\s+collect(?:or|ion)|debt\s+collect(?:or)?|credit\s+marketing(?:\s+(?:officer|executive|head|staff))?|marketing\s+dana\s+tunai|marketing\s+pembiayaan|penagihan\s+lapangan|staff\s+penagihan)\b/i;
+  /\b(?:field\s+collect(?:or|ion)|direct\s+collector|desk\s+collect(?:or|ion)|tele\s*collect(?:or|ion)|debt\s+collect(?:or)?|credit\s+marketing(?:\s+(?:officer|executive|head|staff))?|marketing\s+dana\s+tunai|marketing\s+pembiayaan|penagihan\s+lapangan|staff\s+penagihan)\b/i;
 
 export function isOutOfScopeJobListing(input: {
   title: string;

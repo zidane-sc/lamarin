@@ -18,6 +18,7 @@ export const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
     cluster: "software-it",
     aliases: ["javascript", "ecmascript", "es6", "js"],
   },
+  { canonical: "React Native", cluster: "software-it", aliases: ["react native"] },
   { canonical: "React", cluster: "software-it", aliases: ["react", "reactjs", "react.js"] },
   { canonical: "Next.js", cluster: "software-it", aliases: ["next.js", "nextjs", "next js"] },
   { canonical: "Node.js", cluster: "software-it", aliases: ["node.js", "nodejs", "node js"] },
@@ -120,7 +121,6 @@ export const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
   { canonical: "NestJS", cluster: "software-it", aliases: ["nestjs", "nest.js"] },
   { canonical: "FastAPI", cluster: "software-it", aliases: ["fastapi"] },
   { canonical: "Django", cluster: "software-it", aliases: ["django"] },
-  { canonical: "React Native", cluster: "software-it", aliases: ["react native"] },
   { canonical: "Terraform", cluster: "software-it", aliases: ["terraform", "iac"] },
   { canonical: "Azure", cluster: "software-it", aliases: ["azure", "microsoft azure"] },
   { canonical: "Cypress", cluster: "software-it", aliases: ["cypress"] },
@@ -177,9 +177,55 @@ export const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
     cluster: "data-analytics",
     aliases: ["machine learning", "deep learning", "tensorflow", "pytorch", "nlp"],
   },
+  {
+    canonical: "R",
+    cluster: "data-analytics",
+    aliases: [
+      "bahasa r",
+      "bahasa pemrograman r",
+      "pemrograman r",
+      "r studio",
+      "rstudio",
+      "r programming",
+      "r language",
+      "r stats",
+      "r statistical",
+      "r/python",
+      "python/r",
+      "python & r",
+      "python dan r",
+      "r & python",
+      "r dan python",
+      "r python",
+      "python r",
+      "sql & r",
+      "r & sql",
+    ],
+    strictAliases: ["r"],
+  },
+  {
+    canonical: "Data Analysis",
+    cluster: "data-analytics",
+    aliases: ["data analysis", "analisis data", "data analytics", "data analyst", "data analis"],
+  },
 
   // UI/UX & Desain
   { canonical: "Figma", cluster: "uiux-design", aliases: ["figma", "figjam"] },
+  {
+    canonical: "UI/UX",
+    cluster: "uiux-design",
+    aliases: [
+      "ui/ux",
+      "ui ux",
+      "uiux",
+      "ui/ux design",
+      "ui ux design",
+      "ui design",
+      "ux design",
+      "user interface design",
+      "user experience design",
+    ],
+  },
   { canonical: "Adobe XD", cluster: "uiux-design", aliases: ["adobe xd"] },
   {
     canonical: "User Research",
@@ -257,6 +303,11 @@ export const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
     aliases: ["copywriting", "copywriter", "ux writing"],
   },
   {
+    canonical: "Content Writing",
+    cluster: "digital-marketing",
+    aliases: ["content writing", "penulis konten"],
+  },
+  {
     canonical: "Content Marketing",
     cluster: "digital-marketing",
     aliases: ["content marketing", "content strategy", "content creation", "content planning"],
@@ -264,7 +315,14 @@ export const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
   {
     canonical: "Social Media",
     cluster: "digital-marketing",
-    aliases: ["social media", "social media management", "media sosial", "instagram", "tiktok"],
+    aliases: [
+      "social media",
+      "social media management",
+      "media sosial",
+      "sosial media",
+      "instagram",
+      "tiktok",
+    ],
   },
   { canonical: "TikTok Ads", cluster: "digital-marketing", aliases: ["tiktok ads", "tiktok shop"] },
   {
@@ -320,6 +378,17 @@ export const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
     cluster: "product-ops",
     aliases: ["sop", "standard operating procedure"],
   },
+  {
+    canonical: "Business Development",
+    cluster: "product-ops",
+    aliases: ["business development", "bizdev", "busdev"],
+  },
+  {
+    canonical: "Sales",
+    cluster: "product-ops",
+    aliases: ["b2b sales", "account executive", "sales pipeline", "sales strategy"],
+    strictAliases: ["sales", "penjualan"],
+  },
 
   // Finance & Admin
   {
@@ -349,7 +418,8 @@ export const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
   {
     canonical: "Accurate",
     cluster: "finance-admin",
-    aliases: ["accurate", "accurate online", "accurate accounting"],
+    aliases: ["accurate online", "accurate accounting"],
+    strictAliases: ["accurate"],
   },
   {
     canonical: "Financial Modeling",
@@ -393,6 +463,21 @@ export const SKILL_DEFINITIONS: readonly SkillDefinition[] = [
       "google workspace",
     ],
   },
+  {
+    canonical: "HR",
+    cluster: "finance-admin",
+    aliases: [
+      "hrd",
+      "hrga",
+      "human resources",
+      "human resource",
+      "people ops",
+      "talent acquisition",
+      "rekrutmen",
+      "recruitment",
+    ],
+    strictAliases: ["hr"],
+  },
 ];
 
 const PREFERRED_HEADER_REGEX =
@@ -402,20 +487,39 @@ const REQUIRED_HEADER_REGEX =
   /^(?:required(?:\s+qualifications?|\s+skills?|\s+requirements?)?|minimum\s+qualifications?|requirements?|qualifications?|kualifikasi(?:\s+minimum|\s+umum)?|persyaratan(?:\s+umum)?|responsibilities|tanggung\s+jawab|job\s+description|deskripsi\s+pekerjaan)\b/i;
 
 const GO_FALSE_POSITIVE_PHRASE_REGEX =
-  /\b(?:go\s+(?:to|live|ahead|through|into|beyond|for|on|up|down|out|back)|go-to|to\s+go|on\s+the\s+go|way\s+to\s+go|willing\s+to\s+go|able\s+to\s+go|ready\s+to\s+go|let'?s\s+go|must\s+go|will\s+go)\b/gi;
+  /\b(?:go\s+(?:to|live|ahead|through|into|beyond|for|on|up|down|out|back|international|public|green)|go-to|to\s+go|on\s+the\s+go|way\s+to\s+go|willing\s+to\s+go|able\s+to\s+go|ready\s+to\s+go|let'?s\s+go|must\s+go|will\s+go)\b/gi;
 
 const PG_FALSE_POSITIVE_PHRASE_REGEX =
   /\b(?:pg\s+diploma|post\s*graduate\s*\(?pg\)?|p\.g\.|pg\.?\s+\d+)\b/gi;
+
+const HR_DURATION_FALSE_POSITIVE_REGEX = /\b\d+\s*hr\b/gi;
+const R_FALSE_POSITIVE_REGEX = /\b(?:r\s*(?:&|\/|\+)\s*d|r&d|pt\.?\s*r\b|mr\.?|dr\.?)\b/gi;
+const R_DATA_CONTEXT_REGEX =
+  /\b(?:data\s+scien(?:tist|ce)|data\s+analy(?:st|tics|sis)|statisti[ck]a?|python|sql|tableau|power\s*bi|machine\s+learning|bi\s+analyst|big\s+data|sas|spss|stata|matlab)\b/i;
+const SALES_CONTEXT_REGEX =
+  /\b(?:sales|account\s+executive|business\s+development|b2b|b2c|penjualan|omzet|target\s+penjualan|pipeline|closing)\b/i;
+const REACT_NATIVE_SPAN_REGEX = /\breact\s+native\b/gi;
+const JS_FRAMEWORK_SPAN_REGEX = /\b(?:next|node|express|vue|nuxt|nest|react)\s+js\b/gi;
+const ACCURATE_FINANCE_CONTEXT_REGEX =
+  /(?:\baccurate\s+(?:online|accounting|software|pos|5)\b|\b(?:akuntansi|akuntan|keuangan|perpajakan|pajak|pembukuan|jurnal|rekonsiliasi|laporan\s+keuangan|neraca|laba\s+rugi|penggajian|brevet|faktur|e-faktur|efaktur|admin\s+keuangan|staff\s+finance)\b)/i;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function buildTokenBoundaryRegex(alias: string): RegExp {
+function buildTokenBoundaryRegex(alias: string, excludeHyphenBoundary = false): RegExp {
   const trimmed = alias.trim();
   const escaped = escapeRegExp(trimmed);
-  const leftLookbehind = trimmed.startsWith(".") ? "(?<![a-z0-9_+#])" : "(?<![a-z0-9_+#.])";
-  const rightLookahead = "(?![a-z0-9_+#]|\\.[a-z0-9_])";
+  const leftLookbehind = excludeHyphenBoundary
+    ? trimmed.startsWith(".")
+      ? "(?<![a-z0-9_+#-])"
+      : "(?<![a-z0-9_+#.-])"
+    : trimmed.startsWith(".")
+      ? "(?<![a-z0-9_+#])"
+      : "(?<![a-z0-9_+#.])";
+  const rightLookahead = excludeHyphenBoundary
+    ? "(?![a-z0-9_+#-]|\\.[a-z0-9_])"
+    : "(?![a-z0-9_+#]|\\.[a-z0-9_])";
   return new RegExp(`${leftLookbehind}${escaped}${rightLookahead}`, "i");
 }
 
@@ -441,8 +545,8 @@ const COMPILED_SKILLS: readonly CompiledSkillEntry[] = SKILL_DEFINITIONS.map((de
     canonical: def.canonical,
     cluster: def.cluster,
     exactLookup: exactSet,
-    patterns: def.aliases.map(buildTokenBoundaryRegex),
-    strictPatterns: (def.strictAliases ?? []).map(buildTokenBoundaryRegex),
+    patterns: def.aliases.map((alias) => buildTokenBoundaryRegex(alias, false)),
+    strictPatterns: (def.strictAliases ?? []).map((alias) => buildTokenBoundaryRegex(alias, true)),
   };
 });
 
@@ -533,28 +637,59 @@ function splitRequiredAndPreferredText(text: string): {
   };
 }
 
-function matchSkillsInText(text: string): string[] {
+function matchSkillsInText(text: string, fullContextText = text): string[] {
   if (!text.trim()) {
     return [];
   }
 
   const sanitizedForGo = text.replace(GO_FALSE_POSITIVE_PHRASE_REGEX, " ");
   const sanitizedForPg = text.replace(PG_FALSE_POSITIVE_PHRASE_REGEX, " ");
+  const sanitizedForHr = text.replace(HR_DURATION_FALSE_POSITIVE_REGEX, " ");
+  const sanitizedForR = text.replace(R_FALSE_POSITIVE_REGEX, " ");
+  const sanitizedForReact = text.replace(REACT_NATIVE_SPAN_REGEX, " ");
+  const sanitizedForJs = text.replace(JS_FRAMEWORK_SPAN_REGEX, " ");
   const found: string[] = [];
+  let hasReactNative = false;
 
   for (const entry of COMPILED_SKILLS) {
-    if (entry.patterns.some((pattern) => pattern.test(text))) {
+    const targetForNormal =
+      entry.canonical === "React" && hasReactNative
+        ? sanitizedForReact
+        : entry.canonical === "JavaScript"
+          ? sanitizedForJs
+          : text;
+
+    if (entry.patterns.some((pattern) => pattern.test(targetForNormal))) {
       found.push(entry.canonical);
+      if (entry.canonical === "React Native") {
+        hasReactNative = true;
+      }
       continue;
     }
 
     if (entry.strictPatterns.length > 0) {
+      if (entry.canonical === "Accurate" && !ACCURATE_FINANCE_CONTEXT_REGEX.test(fullContextText)) {
+        continue;
+      }
+      if (entry.canonical === "R" && !R_DATA_CONTEXT_REGEX.test(fullContextText)) {
+        continue;
+      }
+      if (entry.canonical === "Sales") {
+        const headline = fullContextText.split(/\r?\n/)[0] ?? "";
+        if (!SALES_CONTEXT_REGEX.test(headline)) {
+          continue;
+        }
+      }
       const targetText =
         entry.canonical === "Golang"
           ? sanitizedForGo
           : entry.canonical === "PostgreSQL"
             ? sanitizedForPg
-            : text;
+            : entry.canonical === "HR"
+              ? sanitizedForHr
+              : entry.canonical === "R"
+                ? sanitizedForR
+                : text;
       if (entry.strictPatterns.some((pattern) => pattern.test(targetText))) {
         found.push(entry.canonical);
       }
@@ -594,11 +729,11 @@ export function extractCanonicalSkills(
 
   const { requiredText, preferredText } = splitRequiredAndPreferredText(text);
 
-  for (const skill of matchSkillsInText(requiredText)) {
+  for (const skill of matchSkillsInText(requiredText, text)) {
     requiredSet.add(skill);
   }
 
-  for (const skill of matchSkillsInText(preferredText)) {
+  for (const skill of matchSkillsInText(preferredText, text)) {
     if (!requiredSet.has(skill)) {
       preferredSet.add(skill);
     }

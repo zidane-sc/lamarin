@@ -29,6 +29,7 @@ export const AI_SEARCH_HOURLY_LIMIT = 30 as const;
 export const DEFAULT_AI_SEARCH_LIMIT = 24 as const;
 export const MAX_AI_SEARCH_LIMIT = 60 as const;
 export const MIN_RESULTS_BEFORE_RELAXATION = 3 as const;
+const MAX_RESULTS_BEFORE_QUALITY_RELAXATION = 12 as const;
 
 const HNSW_CANDIDATE_MULTIPLIER = 3;
 const MIN_HNSW_CANDIDATES = MAX_AI_SEARCH_LIMIT * HNSW_CANDIDATE_MULTIPLIER;
@@ -512,7 +513,64 @@ interface SearchTermsContext {
   roleTerms: string[];
   keywordQueryText: string;
   effectiveTextTerms: string[];
+  roleOnlyKeywordText: string;
+  roleOnlyTextTerms: string[];
   hasExplicitEmptyRoleTerms: boolean;
+}
+
+const ROLE_LIKE_SKILL_LOWERS: Readonly<Record<string, true>> = {
+  "ui/ux": true,
+  "data analysis": true,
+  "product management": true,
+  "project management": true,
+  "content marketing": true,
+  "social media": true,
+  copywriting: true,
+  "user research": true,
+  "motion design": true,
+  "email marketing": true,
+  "supply chain": true,
+  "vendor management": true,
+  accounting: true,
+  taxation: true,
+  audit: true,
+  bookkeeping: true,
+  payroll: true,
+  budgeting: true,
+  operations: true,
+  hr: true,
+  "content writing": true,
+  "business development": true,
+  sales: true,
+  "qa testing": true,
+};
+
+function buildSkillTokenStripSet(requestedSkills: readonly string[]): Set<string> {
+  const tokensToStrip = new Set<string>();
+  for (const skill of requestedSkills) {
+    const skillLower = skill.trim().toLowerCase();
+    if (!skillLower || Object.hasOwn(ROLE_LIKE_SKILL_LOWERS, skillLower)) {
+      continue;
+    }
+    for (const part of skillLower.split(/\s+/)) {
+      if (part.length > 0) {
+        tokensToStrip.add(part);
+      }
+    }
+    const reverseAliases = Object.hasOwn(CANONICAL_REVERSE_SKILL_ALIASES, skillLower)
+      ? CANONICAL_REVERSE_SKILL_ALIASES[skillLower]
+      : undefined;
+    if (reverseAliases) {
+      for (const alias of reverseAliases) {
+        for (const part of alias.toLowerCase().split(/\s+/)) {
+          if (part.length >= 2) {
+            tokensToStrip.add(part);
+          }
+        }
+      }
+    }
+  }
+  return tokensToStrip;
 }
 
 function buildSearchTermsContext(
@@ -541,12 +599,25 @@ function buildSearchTermsContext(
           ? effectiveTextTerms.join(" ")
           : fallbackQuery;
 
+  const stripTokens = buildSkillTokenStripSet(requestedSkills);
+  const strippedRoleTerms =
+    stripTokens.size > 0
+      ? effectiveTextTerms.filter((term) => !stripTokens.has(term.toLowerCase()))
+      : [];
+  const roleOnlyTextTerms =
+    strippedRoleTerms.length > 0 && strippedRoleTerms.length < effectiveTextTerms.length
+      ? strippedRoleTerms
+      : [];
+  const roleOnlyKeywordText = roleOnlyTextTerms.length > 0 ? roleOnlyTextTerms.join(" ") : "";
+
   return {
     requestedSkills,
     lowerSkills,
     roleTerms,
     keywordQueryText,
     effectiveTextTerms,
+    roleOnlyKeywordText,
+    roleOnlyTextTerms,
     hasExplicitEmptyRoleTerms,
   };
 }
@@ -562,6 +633,148 @@ function containsBoundaryTerm(textLower: string, termLower: string): boolean {
   const pattern = new RegExp(`(?:^|[^a-z0-9])${escapeRegexLiteral(termLower)}(?:$|[^a-z0-9])`);
   return pattern.test(textLower);
 }
+
+const BILINGUAL_ROLE_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  akuntansi: ["accounting", "accountant", "akuntan"],
+  akuntan: ["accountant", "accounting", "akuntansi"],
+  accounting: ["akuntansi", "akuntan"],
+  accountant: ["akuntan", "akuntansi"],
+  keuangan: ["finance", "financial"],
+  finance: ["keuangan"],
+  pajak: ["tax", "taxation"],
+  perpajakan: ["taxation", "tax", "pajak"],
+  tax: ["pajak", "perpajakan"],
+  taxation: ["perpajakan", "pajak"],
+  pemasaran: ["marketing"],
+  marketing: ["pemasaran"],
+  desain: ["design", "designer", "desainer"],
+  desainer: ["designer", "design", "desain"],
+  design: ["desain", "desainer", "designer"],
+  designer: ["desainer", "desain", "design"],
+  grafis: ["graphic"],
+  graphic: ["grafis"],
+  pengembang: ["developer", "engineer"],
+  developer: ["pengembang"],
+  analis: ["analyst", "analytics"],
+  analyst: ["analis"],
+  administrasi: ["administration", "administrative", "admin"],
+  administration: ["administrasi"],
+  administrative: ["administrasi"],
+  admin: ["administrasi"],
+  penjualan: ["sales"],
+  sales: ["penjualan"],
+  rekrutmen: ["recruitment", "recruiter", "talent acquisition", "hr", "hrd"],
+  recruitment: ["rekrutmen", "recruiter", "talent acquisition", "hr", "hrd"],
+  recruiter: ["rekrutmen", "recruitment", "talent acquisition", "hr", "hrd"],
+  hrd: [
+    "hr",
+    "hrga",
+    "human resources",
+    "human resource",
+    "people ops",
+    "talent acquisition",
+    "recruiter",
+    "recruitment",
+  ],
+  hr: [
+    "hrd",
+    "hrga",
+    "human resources",
+    "human resource",
+    "people ops",
+    "talent acquisition",
+    "recruiter",
+    "recruitment",
+  ],
+  hrga: ["hr", "hrd", "human resources", "general affairs"],
+  operasional: ["operations", "operational"],
+  operations: ["operasional"],
+  penulis: ["writer", "copywriter", "content writer"],
+  writer: ["penulis", "copywriter"],
+  copywriter: ["penulis", "copywriting"],
+  konten: ["content"],
+  content: ["konten"],
+  manajemen: ["management"],
+  management: ["manajemen"],
+  manajer: ["manager"],
+  manager: ["manajer"],
+  backend: ["back-end", "back end"],
+  "back-end": ["backend", "back end"],
+  frontend: ["front-end", "front end"],
+  "front-end": ["frontend", "front end"],
+  fullstack: ["full-stack", "full stack"],
+  "full-stack": ["fullstack", "full stack"],
+  "node.js": ["nodejs", "node js"],
+  nodejs: ["node.js", "node js"],
+  "next.js": ["nextjs", "next js"],
+  nextjs: ["next.js", "next js"],
+  "vue.js": ["vuejs", "vue"],
+  vuejs: ["vue.js", "vue"],
+  "express.js": ["expressjs", "express"],
+  expressjs: ["express.js", "express"],
+  "react.js": ["reactjs", "react"],
+  reactjs: ["react.js", "react"],
+  "ui/ux": [
+    "uiux",
+    "ui ux",
+    "ui design",
+    "ux design",
+    "ui designer",
+    "ux designer",
+    "product designer",
+  ],
+  uiux: ["ui/ux", "ui ux", "ui design", "ux design", "product designer"],
+  ux: ["ui/ux", "uiux", "user experience"],
+  qa: ["quality assurance", "sdet", "software testing", "test engineer"],
+  devops: ["dev ops", "sre", "site reliability", "platform engineer"],
+  produk: ["product"],
+  product: ["produk"],
+  proyek: ["project"],
+  project: ["proyek"],
+  bisnis: ["business"],
+  business: ["bisnis"],
+  pengembangan: ["development"],
+  development: ["pengembangan"],
+  logistik: ["logistics"],
+  logistics: ["logistik"],
+  pengadaan: ["procurement", "purchasing"],
+  procurement: ["pengadaan", "purchasing"],
+  gudang: ["warehouse"],
+  warehouse: ["gudang"],
+  sosial: ["social"],
+  social: ["sosial"],
+  pelanggan: ["customer"],
+  customer: ["pelanggan"],
+  hukum: ["legal"],
+  legal: ["hukum"],
+};
+
+function getBilingualRoleSynonyms(termLower: string): readonly string[] {
+  return Object.hasOwn(BILINGUAL_ROLE_SYNONYMS, termLower)
+    ? (BILINGUAL_ROLE_SYNONYMS[termLower] ?? [])
+    : [];
+}
+
+const COMPUTED_MATCH_TITLE_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "ui/ux": ["ui/ux", "ui ux", "uiux", "ui design", "ux design", "ui designer", "ux designer"],
+  hr: ["hr", "hrd", "hrga", "human resource", "human resources", "recruiter", "recruitment"],
+  "data analysis": [
+    "data analysis",
+    "data analytics",
+    "data analyst",
+    "data analis",
+    "analisis data",
+  ],
+  accounting: ["accounting", "accountant", "akuntansi", "akuntan"],
+  taxation: ["taxation", "tax", "pajak", "perpajakan"],
+  "content writing": ["content writing", "content writer", "penulis konten", "copywriter"],
+  "business development": ["business development", "bizdev", "pengembangan bisnis"],
+  sales: ["sales", "penjualan", "account executive"],
+  golang: ["golang", "go/golang", "golang/go", "go backend", "go developer", "go engineer"],
+  "node.js": ["node.js", "nodejs", "node js"],
+  "next.js": ["next.js", "nextjs", "next js"],
+  "vue.js": ["vue.js", "vuejs", "vue"],
+};
 
 export function computeMatchedTerms(
   jobTitle: string,
@@ -630,6 +843,14 @@ export function computeMatchedTerms(
 
     if (containsBoundaryTerm(titleLower, lower)) {
       pushMatched(skill);
+      continue;
+    }
+
+    const titleAliases = Object.hasOwn(COMPUTED_MATCH_TITLE_ALIASES, lower)
+      ? COMPUTED_MATCH_TITLE_ALIASES[lower]
+      : undefined;
+    if (titleAliases?.some((alias) => containsBoundaryTerm(titleLower, alias))) {
+      pushMatched(skill);
     }
   }
 
@@ -644,6 +865,11 @@ export function computeMatchedTerms(
       continue;
     }
     if (containsBoundaryTerm(titleLower, lower)) {
+      pushMatched(term);
+      continue;
+    }
+    const synonyms = getBilingualRoleSynonyms(lower);
+    if (synonyms.some((synonym) => containsBoundaryTerm(titleLower, synonym.toLowerCase()))) {
       pushMatched(term);
     }
   }
@@ -1220,8 +1446,18 @@ function buildCityFilterSql(city: string, cityCol: SQL, locationRawCol: SQL): SQ
   const lower = trimmed.toLowerCase();
   const cityPattern = `%${escapeLikePattern(trimmed)}%`;
 
-  if (Object.hasOwn(JAKARTA_SUB_CITY_ALIASES, lower)) {
-    return sql`(${cityCol} ILIKE ${cityPattern} ESCAPE '\\' OR ${locationRawCol} ILIKE ${cityPattern} ESCAPE '\\' OR ${cityCol} = 'Jakarta')`;
+  const subCityAliases = Object.hasOwn(JAKARTA_SUB_CITY_ALIASES, lower)
+    ? JAKARTA_SUB_CITY_ALIASES[lower]
+    : undefined;
+  if (subCityAliases && subCityAliases.length > 0) {
+    const aliasChecks = subCityAliases.flatMap((alias) => {
+      const aliasPattern = `%${escapeLikePattern(alias)}%`;
+      return [
+        sql`${cityCol} ILIKE ${aliasPattern} ESCAPE '\\'`,
+        sql`${locationRawCol} ILIKE ${aliasPattern} ESCAPE '\\'`,
+      ];
+    });
+    return sql`(${sql.join(aliasChecks, sql` OR `)} OR ${cityCol} = 'Jakarta')`;
   }
 
   if (lower === "jabodetabek") {
@@ -1258,12 +1494,12 @@ function buildCityMatchBoostSql(
     const exactExpr = sql`(${sql.join(matchChecks, sql` OR `)})`;
     if (isRelaxed) {
       return {
-        boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.26::float8 WHEN ${cityCol} = 'Jakarta' THEN 0.14::float8 ELSE 0::float8 END`,
+        boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.08::float8 WHEN ${cityCol} = 'Jakarta' THEN 0.04::float8 ELSE 0::float8 END`,
         exactMatchOrderExpr: sql`CASE WHEN ${exactExpr} THEN 2 WHEN ${cityCol} = 'Jakarta' THEN 1 ELSE 0 END`,
       };
     }
     return {
-      boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.12::float8 ELSE 0::float8 END`,
+      boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.05::float8 ELSE 0::float8 END`,
       exactMatchOrderExpr: sql`CASE WHEN ${exactExpr} THEN 1 ELSE 0 END`,
     };
   }
@@ -1273,12 +1509,12 @@ function buildCityMatchBoostSql(
     const explicitExpr = sql`(${locationRawCol} ILIKE ${jabodetabekPattern} ESCAPE '\\' OR ${cityCol} ILIKE ${jabodetabekPattern} ESCAPE '\\')`;
     if (isRelaxed) {
       return {
-        boostScoreSql: sql<number>`CASE WHEN ${explicitExpr} THEN 0.26::float8 WHEN ${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') THEN 0.20::float8 ELSE 0::float8 END`,
+        boostScoreSql: sql<number>`CASE WHEN ${explicitExpr} THEN 0.08::float8 WHEN ${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') THEN 0.05::float8 ELSE 0::float8 END`,
         exactMatchOrderExpr: sql`CASE WHEN ${explicitExpr} THEN 2 WHEN ${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') THEN 1 ELSE 0 END`,
       };
     }
     return {
-      boostScoreSql: sql<number>`CASE WHEN ${explicitExpr} THEN 0.10::float8 WHEN ${cityCol} = 'Jakarta' THEN 0.04::float8 ELSE 0::float8 END`,
+      boostScoreSql: sql<number>`CASE WHEN ${explicitExpr} THEN 0.05::float8 WHEN ${cityCol} = 'Jakarta' THEN 0.02::float8 ELSE 0::float8 END`,
       exactMatchOrderExpr: sql`CASE WHEN ${explicitExpr} THEN 2 WHEN ${cityCol} = 'Jakarta' THEN 1 ELSE 0 END`,
     };
   }
@@ -1287,7 +1523,7 @@ function buildCityMatchBoostSql(
     const cityPattern = `%${escapeLikePattern(trimmed)}%`;
     const exactExpr = sql`(${cityCol} ILIKE ${cityPattern} ESCAPE '\\' OR ${locationRawCol} ILIKE ${cityPattern} ESCAPE '\\')`;
     return {
-      boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.26::float8 ELSE 0::float8 END`,
+      boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.07::float8 ELSE 0::float8 END`,
       exactMatchOrderExpr: sql`CASE WHEN ${exactExpr} THEN 1 ELSE 0 END`,
     };
   }
@@ -1296,22 +1532,34 @@ function buildCityMatchBoostSql(
 }
 
 const CANONICAL_REVERSE_SKILL_ALIASES: Readonly<Record<string, readonly string[]>> = {
-  golang: ["go", "go fiber", "gofiber"],
-  postgresql: ["postgres", "psql", "pgsql"],
+  golang: ["go", "go fiber", "gofiber", "go/golang", "golang/go", "go-gin", "gin-gonic"],
+  postgresql: ["postgres", "psql", "pgsql", "pgadmin", "pgvector"],
   javascript: ["js", "ecmascript", "es6"],
   typescript: ["ts"],
   kubernetes: ["k8s"],
-  "next.js": ["nextjs", "next js"],
-  "node.js": ["nodejs", "node js"],
+  "next.js": ["nextjs", "next js", "next"],
+  "node.js": ["nodejs", "node js", "node"],
   react: ["reactjs", "react.js"],
-  "vue.js": ["vue", "vuejs", "nuxt", "nuxt.js"],
+  "vue.js": ["vue", "vuejs", "nuxt", "nuxt.js", "nuxtjs"],
   "express.js": ["express", "expressjs", "express js"],
+  "spring boot": ["springboot", "spring framework"],
   "tailwind css": ["tailwind", "tailwindcss"],
   "power bi": ["powerbi"],
   "c#": ["csharp"],
   ".net": ["dotnet", "asp.net"],
   "rest api": ["restful api", "restful"],
-  "qa testing": ["qa", "quality assurance"],
+  "qa testing": ["qa", "quality assurance", "software testing", "qa automation"],
+  python: ["python3"],
+  php: ["php8"],
+  docker: ["dockerfile", "containerization"],
+  flutter: ["dart"],
+  "ui/ux": ["ui ux", "uiux", "ui design", "ux design"],
+  hr: ["hrd", "hrga", "human resources", "human resource", "people ops", "talent acquisition"],
+  "social media": ["media sosial", "sosial media", "instagram", "tiktok"],
+  "data analysis": ["data analytics", "analisis data"],
+  "content writing": ["penulis konten"],
+  "business development": ["bizdev", "busdev"],
+  sales: ["penjualan", "b2b sales"],
 };
 
 function buildPerSkillCandidateSets(requestedSkills: readonly string[]): string[][] {
@@ -1341,6 +1589,186 @@ function buildPerSkillCandidateSets(requestedSkills: readonly string[]): string[
     .filter((set) => set.length > 0);
 }
 
+const SKILL_TEXT_REGEX_PATTERNS: Readonly<Record<string, readonly string[]>> = {
+  golang: [
+    "golang",
+    "go/golang",
+    "golang/go",
+    "bahasa\\s+go",
+    "go\\s+language",
+    "go\\s+developer",
+    "go\\s+engineer",
+    "go\\s+backend",
+    "go\\s+fiber",
+    "gofiber",
+  ],
+  postgresql: ["postgresql", "postgres", "psql", "pgadmin", "pgvector", "pgsql"],
+  r: [
+    "r\\s+programming",
+    "r\\s+language",
+    "r\\s+studio",
+    "rstudio",
+    "r/python",
+    "python/r",
+    "sql\\s*&\\s*r",
+    "r\\s*&\\s*sql",
+  ],
+  hr: [
+    "hr",
+    "hrd",
+    "hrga",
+    "human\\s+resources?",
+    "people\\s+ops",
+    "talent\\s+acquisition",
+    "recruiter",
+    "recruitment",
+  ],
+  "ui/ux": [
+    "ui\\s*/?\\s*ux",
+    "uiux",
+    "ui\\s+design(?:er|ing)?",
+    "ux\\s+design(?:er|ing)?",
+    "user\\s+experience\\s+design(?:er|ing)?",
+  ],
+  "data analysis": [
+    "data\\s+analys(?:is|t)",
+    "data\\s+analis",
+    "analisis\\s+data",
+    "data\\s+analytics",
+  ],
+  accounting: ["accounting", "accountant", "akuntansi", "akuntan"],
+  "content writing": ["content\\s+writ(?:ing|er)", "copywrit(?:ing|er)", "penulis\\s+konten"],
+  "business development": ["business\\s+development", "bizdev", "pengembangan\\s+bisnis"],
+  sales: ["sales", "penjualan", "account\\s+executive"],
+  sql: ["sql", "t-sql", "pl/sql", "sql\\s+server", "sqlite"],
+  accurate: ["accurate\\s+online", "accurate\\s+accounting"],
+};
+
+function escapePosixRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildSkillTextRegexPattern(skill: string): string | null {
+  const baseLower = skill.trim().toLowerCase();
+  if (!baseLower) {
+    return null;
+  }
+
+  const curated = Object.hasOwn(SKILL_TEXT_REGEX_PATTERNS, baseLower)
+    ? SKILL_TEXT_REGEX_PATTERNS[baseLower]
+    : undefined;
+  if (curated && curated.length > 0) {
+    return `(?:^|[^[:alnum:]_+#])(?:${curated.join("|")})(?:$|[^[:alnum:]_+#])`;
+  }
+
+  const parts = new Set<string>();
+  parts.add(escapePosixRegexLiteral(baseLower).replace(/\s+/g, "\\s+"));
+
+  const reverseAliases = Object.hasOwn(CANONICAL_REVERSE_SKILL_ALIASES, baseLower)
+    ? CANONICAL_REVERSE_SKILL_ALIASES[baseLower]
+    : undefined;
+  if (reverseAliases) {
+    for (const alias of reverseAliases) {
+      const aliasLower = alias.trim().toLowerCase();
+      if (aliasLower.length >= 3 || aliasLower === "c#" || aliasLower === "qa") {
+        parts.add(escapePosixRegexLiteral(aliasLower).replace(/\s+/g, "\\s+"));
+      }
+    }
+  }
+
+  const joined = Array.from(parts).join("|");
+  if (!joined) {
+    return null;
+  }
+  return `(?:^|[^[:alnum:]_+#])(?:${joined})(?:$|[^[:alnum:]_+#])`;
+}
+
+function buildCalibratedVectorSimilaritySql(vecSimExpr: SQL): SQL<number> {
+  return sql<number>`CASE
+    WHEN ${vecSimExpr} <= 0.40::float8 THEN (${vecSimExpr} / 0.40::float8) * 0.25::float8
+    WHEN ${vecSimExpr} <= 0.65::float8 THEN 0.25::float8 + ((${vecSimExpr} - 0.40::float8) / 0.25::float8) * 0.45::float8
+    WHEN ${vecSimExpr} <= 0.80::float8 THEN 0.70::float8 + ((${vecSimExpr} - 0.65::float8) / 0.15::float8) * 0.20::float8
+    WHEN ${vecSimExpr} <= 0.90::float8 THEN 0.90::float8 + ((${vecSimExpr} - 0.80::float8) / 0.10::float8) * 0.08::float8
+    ELSE 0.98::float8 + ((LEAST(1::float8, ${vecSimExpr}) - 0.90::float8) / 0.10::float8) * 0.02::float8
+  END`;
+}
+
+function buildRelaxedPreferenceBoostSql(
+  activeFilters: HybridSearchFilters,
+  preferredFilters: HybridSearchFilters,
+  cols: {
+    clusterCol: SQL;
+    workModeCol: SQL;
+    employmentTypeCol: SQL;
+    experienceLevelCol: SQL;
+    salaryMinCol: SQL;
+    salaryMaxCol: SQL;
+    salaryCurrencyCol: SQL;
+  },
+): SQL<number> {
+  const boostTerms: SQL<number>[] = [];
+
+  if (!activeFilters.cluster && preferredFilters.cluster) {
+    boostTerms.push(
+      sql<number>`CASE WHEN ${cols.clusterCol} = ${preferredFilters.cluster} THEN 0.08::float8 ELSE 0::float8 END`,
+    );
+  }
+  if (!activeFilters.workMode && preferredFilters.workMode) {
+    if (preferredFilters.workMode === "remote") {
+      boostTerms.push(
+        sql<number>`CASE WHEN ${cols.workModeCol} = 'remote' THEN 0.08::float8 WHEN ${cols.workModeCol} = 'hybrid' THEN 0.03::float8 ELSE 0::float8 END`,
+      );
+    } else {
+      boostTerms.push(
+        sql<number>`CASE WHEN ${cols.workModeCol} = ${preferredFilters.workMode} THEN 0.08::float8 ELSE 0::float8 END`,
+      );
+    }
+  }
+  if (!activeFilters.employmentType && preferredFilters.employmentType) {
+    boostTerms.push(
+      sql<number>`CASE WHEN ${cols.employmentTypeCol} = ${preferredFilters.employmentType} THEN 0.10::float8 ELSE 0::float8 END`,
+    );
+  }
+  if (!activeFilters.experienceLevel && preferredFilters.experienceLevel) {
+    boostTerms.push(
+      sql<number>`CASE WHEN ${cols.experienceLevelCol} = ${preferredFilters.experienceLevel} THEN 0.06::float8 ELSE 0::float8 END`,
+    );
+  }
+  if (
+    !(typeof activeFilters.salaryMin === "number" && activeFilters.salaryMin > 0) &&
+    typeof preferredFilters.salaryMin === "number" &&
+    preferredFilters.salaryMin > 0
+  ) {
+    const minSal = Math.trunc(preferredFilters.salaryMin);
+    boostTerms.push(
+      sql<number>`CASE WHEN ${cols.salaryCurrencyCol} = 'IDR' AND (${cols.salaryMaxCol} >= ${minSal} OR ${cols.salaryMinCol} >= ${minSal}) THEN 0.06::float8 ELSE 0::float8 END`,
+    );
+  }
+
+  if (boostTerms.length === 0) {
+    return sql<number>`0::float8`;
+  }
+  if (boostTerms.length === 1) {
+    return boostTerms[0] ?? sql<number>`0::float8`;
+  }
+  return sql<number>`(${sql.join(boostTerms, sql` + `)})`;
+}
+
+function buildActiveSalaryBoostSql(
+  filters: HybridSearchFilters,
+  cols: {
+    salaryMinCol: SQL;
+    salaryMaxCol: SQL;
+    salaryCurrencyCol: SQL;
+  },
+): SQL<number> {
+  if (typeof filters.salaryMin === "number" && filters.salaryMin > 0) {
+    const minSal = Math.trunc(filters.salaryMin);
+    return sql<number>`CASE WHEN ${cols.salaryCurrencyCol} = 'IDR' AND (${cols.salaryMaxCol} >= ${minSal} OR ${cols.salaryMinCol} >= ${minSal}) THEN 0.05::float8 ELSE 0::float8 END`;
+  }
+  return sql<number>`0::float8`;
+}
+
 function buildVectorFilterClauses(filters: HybridSearchFilters): SQL[] {
   const clauses: SQL[] = [
     sql`j.status = 'active'`,
@@ -1354,18 +1782,33 @@ function buildVectorFilterClauses(filters: HybridSearchFilters): SQL[] {
   if (filters.workMode) {
     clauses.push(sql`j.work_mode = ${filters.workMode}`);
   }
-  if (filters.employmentType) {
-    clauses.push(sql`j.employment_type = ${filters.employmentType}`);
-  }
-  if (filters.experienceLevel) {
-    clauses.push(sql`j.experience_level = ${filters.experienceLevel}`);
+  if (filters.employmentType && filters.experienceLevel) {
+    if (filters.employmentType === "internship" && filters.experienceLevel === "fresh_grad") {
+      clauses.push(sql`j.employment_type = 'internship'`);
+      clauses.push(sql`j.experience_level IN ('intern', 'fresh_grad')`);
+    } else if (filters.employmentType !== "internship" && filters.experienceLevel === "intern") {
+      clauses.push(sql`j.employment_type = ${filters.employmentType}`);
+      clauses.push(sql`j.experience_level IN ('intern', 'fresh_grad')`);
+    } else {
+      clauses.push(sql`j.employment_type = ${filters.employmentType}`);
+      clauses.push(sql`j.experience_level = ${filters.experienceLevel}`);
+    }
+  } else {
+    if (filters.employmentType) {
+      clauses.push(sql`j.employment_type = ${filters.employmentType}`);
+    }
+    if (filters.experienceLevel) {
+      clauses.push(sql`j.experience_level = ${filters.experienceLevel}`);
+    }
   }
   if (filters.city && filters.city.trim().length > 0) {
     clauses.push(buildCityFilterSql(filters.city, sql`j.city`, sql`j.location_raw`));
   }
   if (typeof filters.salaryMin === "number" && filters.salaryMin > 0) {
     const salaryMinVal = Math.trunc(filters.salaryMin);
-    clauses.push(sql`(j.salary_max >= ${salaryMinVal} OR j.salary_min >= ${salaryMinVal})`);
+    clauses.push(
+      sql`((j.salary_min IS NULL AND j.salary_max IS NULL) OR (j.salary_currency = 'IDR' AND (j.salary_max >= ${salaryMinVal} OR j.salary_min >= ${salaryMinVal})))`,
+    );
   }
 
   return clauses;
@@ -1377,24 +1820,136 @@ function buildVectorSkillScoreSql(requestedSkills: readonly string[]): SQL {
     return sql`0::float8`;
   }
 
-  const perSkillScoreExprs = perSkillSets.map((candidates) => {
-    const candidateArraySql = buildSqlTextArray(candidates);
-    return sql`CASE
-      WHEN EXISTS (
-        SELECT 1
-        FROM unnest(COALESCE(vc."requiredSkills", '{}'::text[])) AS job_skill(val)
-        WHERE lower(job_skill.val) = ANY(${candidateArraySql})
-      ) THEN 1::float8
-      WHEN EXISTS (
-        SELECT 1
-        FROM unnest(COALESCE(vc."preferredSkills", '{}'::text[])) AS job_skill(val)
-        WHERE lower(job_skill.val) = ANY(${candidateArraySql})
-      ) THEN 0.6::float8
-      ELSE 0::float8
-    END`;
-  });
+  const perSkillScoreExprs = requestedSkills
+    .map((skill, idx) => {
+      const candidates = perSkillSets[idx];
+      if (!candidates || candidates.length === 0) {
+        return null;
+      }
+      const candidateArraySql = buildSqlTextArray(candidates);
+      const textPattern = buildSkillTextRegexPattern(skill);
+      const titleMatchClause = textPattern
+        ? sql`WHEN vc."title" ~* ${textPattern} THEN 1::float8`
+        : sql``;
+      const summaryMatchClause = textPattern
+        ? sql`WHEN COALESCE(vc."summaryShort", '') ~* ${textPattern} THEN 0.50::float8`
+        : sql``;
 
-  return sql`((${sql.join(perSkillScoreExprs, sql` + `)}) / ${perSkillSets.length}::float8)`;
+      return sql`CASE
+        ${titleMatchClause}
+        WHEN coalesce(array_length(vc."requiredSkills", 1), 0) <= 6
+          AND EXISTS (
+            SELECT 1
+            FROM unnest(COALESCE(vc."requiredSkills", '{}'::text[])) AS job_skill(val)
+            WHERE lower(job_skill.val) = ANY(${candidateArraySql})
+          ) THEN 0.90::float8
+        WHEN coalesce(array_length(vc."requiredSkills", 1), 0) <= 10
+          AND EXISTS (
+            SELECT 1
+            FROM unnest(COALESCE(vc."requiredSkills", '{}'::text[])) AS job_skill(val)
+            WHERE lower(job_skill.val) = ANY(${candidateArraySql})
+          ) THEN 0.62::float8
+        WHEN EXISTS (
+          SELECT 1
+          FROM unnest(COALESCE(vc."requiredSkills", '{}'::text[])) AS job_skill(val)
+          WHERE lower(job_skill.val) = ANY(${candidateArraySql})
+        ) THEN 0.35::float8
+        WHEN EXISTS (
+          SELECT 1
+          FROM unnest(COALESCE(vc."preferredSkills", '{}'::text[])) AS job_skill(val)
+          WHERE lower(job_skill.val) = ANY(${candidateArraySql})
+        ) THEN 0.60::float8
+        ${summaryMatchClause}
+        ELSE 0::float8
+      END`;
+    })
+    .filter((expr): expr is SQL => expr !== null);
+
+  if (perSkillScoreExprs.length === 0) {
+    return sql`0::float8`;
+  }
+
+  return sql`((${sql.join(perSkillScoreExprs, sql` + `)}) / ${perSkillScoreExprs.length}::float8)`;
+}
+
+function getKeywordTermVariants(term: string): string[] {
+  const trimmed = term.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const lower = trimmed.toLowerCase();
+  const synonyms = getBilingualRoleSynonyms(lower);
+  if (synonyms.length === 0) {
+    return [trimmed];
+  }
+  const seen = new Set<string>([lower]);
+  const variants = [trimmed];
+  for (const synonym of synonyms) {
+    const synLower = synonym.toLowerCase();
+    if (!seen.has(synLower)) {
+      seen.add(synLower);
+      variants.push(synonym);
+    }
+  }
+  return variants;
+}
+
+function buildKeywordVariantMatchSql(targetExpr: SQL, variant: string): SQL {
+  const trimmed = variant.trim();
+  if (!trimmed) {
+    return sql`FALSE`;
+  }
+  const lower = trimmed.toLowerCase();
+  const escaped = escapePosixRegexLiteral(lower).replace(/\s+/g, "\\s+");
+  const optionalPlural = lower.length >= 4 && /^[a-z]+$/.test(lower) ? "s?" : "";
+  const boundaryPattern = `(?:^|[^[:alnum:]_+#])${escaped}${optionalPlural}(?:$|[^[:alnum:]_+#])`;
+  return sql`${targetExpr} ~* ${boundaryPattern}`;
+}
+
+function buildSingleKeywordScoreSql(
+  titleCompanyExpr: SQL,
+  keywordText: string,
+  terms: readonly string[],
+  multiTermWeight = 0.85,
+  phraseWeight = 0.95,
+): SQL<number> {
+  if (terms.length > 1) {
+    const keywordPattern = `%${escapeLikePattern(keywordText)}%`;
+    const termScores = terms.map((term) => {
+      const variants = getKeywordTermVariants(term);
+      const variantChecks = variants.map((variant) =>
+        buildKeywordVariantMatchSql(titleCompanyExpr, variant),
+      );
+      const matchPredicate =
+        variantChecks.length > 1
+          ? sql`(${sql.join(variantChecks, sql` OR `)})`
+          : (variantChecks[0] ?? sql`FALSE`);
+      return sql`CASE WHEN ${matchPredicate} THEN 1::float8 ELSE 0::float8 END`;
+    });
+    const termRatioSql = sql`((${sql.join(termScores, sql` + `)}) / ${terms.length}::float8) * ${multiTermWeight}::float8`;
+    return sql<number>`LEAST(
+      1::float8,
+      GREATEST(
+        COALESCE(similarity(${titleCompanyExpr}, ${keywordText}), 0)::float8,
+        CASE WHEN ${titleCompanyExpr} ILIKE ${keywordPattern} ESCAPE '\\' THEN ${phraseWeight}::float8 ELSE 0::float8 END,
+        ${termRatioSql}
+      )
+    )`;
+  }
+
+  const singleTerm = terms[0] ?? keywordText;
+  const singleVariants = getKeywordTermVariants(singleTerm);
+  const singleChecks = [
+    buildKeywordVariantMatchSql(titleCompanyExpr, keywordText),
+    ...singleVariants.map((variant) => buildKeywordVariantMatchSql(titleCompanyExpr, variant)),
+  ];
+  return sql<number>`LEAST(
+    1::float8,
+    GREATEST(
+      COALESCE(similarity(${titleCompanyExpr}, ${keywordText}), 0)::float8,
+      CASE WHEN (${sql.join(singleChecks, sql` OR `)}) THEN ${phraseWeight}::float8 ELSE 0::float8 END
+    )
+  )`;
 }
 
 function buildVectorKeywordScoreSql(termsCtx: SearchTermsContext): SQL {
@@ -1403,32 +1958,27 @@ function buildVectorKeywordScoreSql(termsCtx: SearchTermsContext): SQL {
     return sql`0::float8`;
   }
 
-  const keywordPattern = `%${escapeLikePattern(keywordText)}%`;
   const titleCompanyExpr = sql`(vc."title" || ' ' || vc."companyName")`;
+  const fullScoreSql = buildSingleKeywordScoreSql(
+    titleCompanyExpr,
+    keywordText,
+    termsCtx.effectiveTextTerms,
+    0.85,
+    0.95,
+  );
 
-  if (termsCtx.effectiveTextTerms.length > 1) {
-    const termScores = termsCtx.effectiveTextTerms.map((term) => {
-      const termPattern = `%${escapeLikePattern(term)}%`;
-      return sql`CASE WHEN ${titleCompanyExpr} ILIKE ${termPattern} ESCAPE '\\' THEN 1::float8 ELSE 0::float8 END`;
-    });
-    const termRatioSql = sql`((${sql.join(termScores, sql` + `)}) / ${termsCtx.effectiveTextTerms.length}::float8) * 0.65::float8`;
-    return sql`LEAST(
-      1::float8,
-      GREATEST(
-        COALESCE(similarity(${titleCompanyExpr}, ${keywordText}), 0)::float8,
-        CASE WHEN ${titleCompanyExpr} ILIKE ${keywordPattern} ESCAPE '\\' THEN 0.7::float8 ELSE 0::float8 END,
-        ${termRatioSql}
-      )
-    )`;
+  if (termsCtx.roleOnlyKeywordText.length > 0 && termsCtx.roleOnlyTextTerms.length > 0) {
+    const roleOnlyScoreSql = buildSingleKeywordScoreSql(
+      titleCompanyExpr,
+      termsCtx.roleOnlyKeywordText,
+      termsCtx.roleOnlyTextTerms,
+      0.85,
+      0.95,
+    );
+    return sql`GREATEST(${fullScoreSql}, ${roleOnlyScoreSql})`;
   }
 
-  return sql`LEAST(
-    1::float8,
-    GREATEST(
-      COALESCE(similarity(${titleCompanyExpr}, ${keywordText}), 0)::float8,
-      CASE WHEN ${titleCompanyExpr} ILIKE ${keywordPattern} ESCAPE '\\' THEN 0.7::float8 ELSE 0::float8 END
-    )
-  )`;
+  return fullScoreSql;
 }
 
 async function runVectorSearchPass(
@@ -1440,7 +1990,7 @@ async function runVectorSearchPass(
   unlockedCvId: string | null,
   unlockedCvUserId: string | null,
   applyIterativeScan: boolean,
-  preferredCity?: string | null,
+  preferredFilters: HybridSearchFilters = {},
 ): Promise<{ items: HybridSearchItemDto[]; totalCandidates: number }> {
   const candidatePoolLimit = Math.max(
     (offset + limit) * HNSW_CANDIDATE_MULTIPLIER,
@@ -1451,19 +2001,51 @@ async function runVectorSearchPass(
   const skillScoreSql = buildVectorSkillScoreSql(termsCtx.requestedSkills);
   const keywordScoreSql = buildVectorKeywordScoreSql(termsCtx);
   const hasSkillsFilter = termsCtx.lowerSkills.length > 0;
+  const hasTechnicalSkill = termsCtx.lowerSkills.some(
+    (skill) => !Object.hasOwn(ROLE_LIKE_SKILL_LOWERS, skill),
+  );
+  const hasKeyword = termsCtx.keywordQueryText.length > 0;
+  const preferredCity = preferredFilters.city ?? null;
   const boostCity = filters.city ?? preferredCity ?? null;
   const isRelaxedCityBoost = !filters.city && Boolean(preferredCity?.trim());
   const scoredCityBoost = buildCityMatchBoostSql(boostCity, sql`s."city"`, sql`s."locationRaw"`, {
     isRelaxed: isRelaxedCityBoost,
   });
 
-  const baseWeightedScoreSql = hasSkillsFilter
-    ? sql`(0.65 * s."vectorSimilarity" + 0.25 * s."skillScore" + 0.10 * s."keywordScore")`
-    : sql`(0.80 * s."vectorSimilarity" + 0.20 * s."keywordScore")`;
+  const calibratedVecSql = buildCalibratedVectorSimilaritySql(sql`s."vectorSimilarity"`);
+  const baseCoreScoreSql = hasKeyword
+    ? sql`(0.82 * ${calibratedVecSql} + 0.18 * s."keywordScore")`
+    : calibratedVecSql;
+
+  const skillAdjustSql = hasSkillsFilter
+    ? hasTechnicalSkill
+      ? sql`CASE WHEN s."skillScore" > 0 THEN (0.11::float8 * s."skillScore") ELSE 0::float8 END`
+      : sql`CASE WHEN s."skillScore" > 0 THEN (0.08::float8 * s."skillScore") ELSE 0::float8 END`
+    : sql`0::float8`;
+
+  const activeSalaryBoostSql = buildActiveSalaryBoostSql(filters, {
+    salaryMinCol: sql`s."salaryMin"`,
+    salaryMaxCol: sql`s."salaryMax"`,
+    salaryCurrencyCol: sql`s."salaryCurrency"`,
+  });
+
+  const relaxedPrefBoostSql = buildRelaxedPreferenceBoostSql(filters, preferredFilters, {
+    clusterCol: sql`s."categoryCluster"`,
+    workModeCol: sql`s."workMode"`,
+    employmentTypeCol: sql`s."employmentType"`,
+    experienceLevelCol: sql`s."experienceLevel"`,
+    salaryMinCol: sql`s."salaryMin"`,
+    salaryMaxCol: sql`s."salaryMax"`,
+    salaryCurrencyCol: sql`s."salaryCurrency"`,
+  });
+
+  const combinedCoreSql = hasSkillsFilter
+    ? sql`(${baseCoreScoreSql} + ${skillAdjustSql} + ${activeSalaryBoostSql} + ${relaxedPrefBoostSql})`
+    : sql`(${baseCoreScoreSql} + ${activeSalaryBoostSql} + ${relaxedPrefBoostSql})`;
 
   const weightedScoreSql = scoredCityBoost.exactMatchOrderExpr
-    ? sql`(${baseWeightedScoreSql} + ${scoredCityBoost.boostScoreSql})`
-    : baseWeightedScoreSql;
+    ? sql`(${combinedCoreSql} + ${scoredCityBoost.boostScoreSql})`
+    : combinedCoreSql;
 
   const scoredOrderBySql = scoredCityBoost.exactMatchOrderExpr
     ? sql`"relevanceScore" DESC, ${scoredCityBoost.exactMatchOrderExpr} DESC, s."isFeatured" DESC, s."lastSeenAt" DESC, s."id" DESC`
@@ -1706,24 +2288,56 @@ function buildDeterministicSkillScoreSql(requestedSkills: readonly string[]): SQ
     return sql<number>`0::float8`;
   }
 
-  const perSkillScoreExprs = perSkillSets.map((candidates) => {
-    const candidateArraySql = buildSqlTextArray(candidates);
-    return sql`CASE
-      WHEN EXISTS (
-        SELECT 1
-        FROM unnest(COALESCE(${jobs.requiredSkills}, '{}'::text[])) AS job_skill(val)
-        WHERE lower(job_skill.val) = ANY(${candidateArraySql})
-      ) THEN 1::float8
-      WHEN EXISTS (
-        SELECT 1
-        FROM unnest(COALESCE(${jobs.preferredSkills}, '{}'::text[])) AS job_skill(val)
-        WHERE lower(job_skill.val) = ANY(${candidateArraySql})
-      ) THEN 0.6::float8
-      ELSE 0::float8
-    END`;
-  });
+  const perSkillScoreExprs = requestedSkills
+    .map((skill, idx) => {
+      const candidates = perSkillSets[idx];
+      if (!candidates || candidates.length === 0) {
+        return null;
+      }
+      const candidateArraySql = buildSqlTextArray(candidates);
+      const textPattern = buildSkillTextRegexPattern(skill);
+      const titleMatchClause = textPattern
+        ? sql`WHEN ${jobs.title} ~* ${textPattern} THEN 1::float8`
+        : sql``;
+      const summaryMatchClause = textPattern
+        ? sql`WHEN COALESCE(${jobs.summaryShort}, '') ~* ${textPattern} THEN 0.50::float8`
+        : sql``;
 
-  return sql<number>`((${sql.join(perSkillScoreExprs, sql` + `)}) / ${perSkillSets.length}::float8)`;
+      return sql`CASE
+        ${titleMatchClause}
+        WHEN coalesce(array_length(${jobs.requiredSkills}, 1), 0) <= 6
+          AND EXISTS (
+            SELECT 1
+            FROM unnest(COALESCE(${jobs.requiredSkills}, '{}'::text[])) AS job_skill(val)
+            WHERE lower(job_skill.val) = ANY(${candidateArraySql})
+          ) THEN 0.90::float8
+        WHEN coalesce(array_length(${jobs.requiredSkills}, 1), 0) <= 10
+          AND EXISTS (
+            SELECT 1
+            FROM unnest(COALESCE(${jobs.requiredSkills}, '{}'::text[])) AS job_skill(val)
+            WHERE lower(job_skill.val) = ANY(${candidateArraySql})
+          ) THEN 0.62::float8
+        WHEN EXISTS (
+          SELECT 1
+          FROM unnest(COALESCE(${jobs.requiredSkills}, '{}'::text[])) AS job_skill(val)
+          WHERE lower(job_skill.val) = ANY(${candidateArraySql})
+        ) THEN 0.35::float8
+        WHEN EXISTS (
+          SELECT 1
+          FROM unnest(COALESCE(${jobs.preferredSkills}, '{}'::text[])) AS job_skill(val)
+          WHERE lower(job_skill.val) = ANY(${candidateArraySql})
+        ) THEN 0.60::float8
+        ${summaryMatchClause}
+        ELSE 0::float8
+      END`;
+    })
+    .filter((expr): expr is SQL => expr !== null);
+
+  if (perSkillScoreExprs.length === 0) {
+    return sql<number>`0::float8`;
+  }
+
+  return sql<number>`((${sql.join(perSkillScoreExprs, sql` + `)}) / ${perSkillScoreExprs.length}::float8)`;
 }
 
 function buildDeterministicKeywordScoreSql(termsCtx: SearchTermsContext): SQL<number> {
@@ -1732,32 +2346,27 @@ function buildDeterministicKeywordScoreSql(termsCtx: SearchTermsContext): SQL<nu
     return sql<number>`0::float8`;
   }
 
-  const keywordPattern = `%${escapeLikePattern(keywordText)}%`;
   const titleCompanyExpr = sql`(${jobs.title} || ' ' || ${jobs.companyName})`;
+  const fullScoreSql = buildSingleKeywordScoreSql(
+    titleCompanyExpr,
+    keywordText,
+    termsCtx.effectiveTextTerms,
+    0.85,
+    0.95,
+  );
 
-  if (termsCtx.effectiveTextTerms.length > 1) {
-    const termScores = termsCtx.effectiveTextTerms.map((term) => {
-      const termPattern = `%${escapeLikePattern(term)}%`;
-      return sql`CASE WHEN ${titleCompanyExpr} ILIKE ${termPattern} ESCAPE '\\' THEN 1::float8 ELSE 0::float8 END`;
-    });
-    const termRatioSql = sql`((${sql.join(termScores, sql` + `)}) / ${termsCtx.effectiveTextTerms.length}::float8) * 0.75::float8`;
-    return sql<number>`LEAST(
-      1::float8,
-      GREATEST(
-        COALESCE(similarity(${titleCompanyExpr}, ${keywordText}), 0)::float8,
-        CASE WHEN ${titleCompanyExpr} ILIKE ${keywordPattern} ESCAPE '\\' THEN 0.85::float8 ELSE 0::float8 END,
-        ${termRatioSql}
-      )
-    )`;
+  if (termsCtx.roleOnlyKeywordText.length > 0 && termsCtx.roleOnlyTextTerms.length > 0) {
+    const roleOnlyScoreSql = buildSingleKeywordScoreSql(
+      titleCompanyExpr,
+      termsCtx.roleOnlyKeywordText,
+      termsCtx.roleOnlyTextTerms,
+      0.85,
+      0.95,
+    );
+    return sql<number>`GREATEST(${fullScoreSql}, ${roleOnlyScoreSql})`;
   }
 
-  return sql<number>`LEAST(
-    1::float8,
-    GREATEST(
-      COALESCE(similarity(${titleCompanyExpr}, ${keywordText}), 0)::float8,
-      CASE WHEN ${titleCompanyExpr} ILIKE ${keywordPattern} ESCAPE '\\' THEN 0.85::float8 ELSE 0::float8 END
-    )
-  )`;
+  return fullScoreSql;
 }
 
 function buildDeterministicRelevanceScoreSql(
@@ -1766,28 +2375,34 @@ function buildDeterministicRelevanceScoreSql(
   keywordScoreSql: SQL<number>,
   cityBoostSql: SQL<number>,
   hasCityBoost: boolean,
+  activeSalaryBoostSql: SQL<number>,
+  relaxedPrefBoostSql: SQL<number>,
 ): SQL<number> {
   const hasSkills = termsCtx.lowerSkills.length > 0;
+  const hasTechnicalSkill = termsCtx.lowerSkills.some(
+    (skill) => !Object.hasOwn(ROLE_LIKE_SKILL_LOWERS, skill),
+  );
   const hasKeyword = termsCtx.keywordQueryText.length > 0;
 
   let baseRatioSql: SQL<number>;
   if (hasSkills && hasKeyword) {
-    baseRatioSql = sql<number>`(0.55 * ${skillScoreSql} + 0.45 * ${keywordScoreSql})`;
+    const skillAdjustSql = hasTechnicalSkill
+      ? sql<number>`CASE WHEN ${skillScoreSql} > 0 THEN (0.11::float8 * ${skillScoreSql}) ELSE 0::float8 END`
+      : sql<number>`CASE WHEN ${skillScoreSql} > 0 THEN (0.08::float8 * ${skillScoreSql}) ELSE 0::float8 END`;
+    baseRatioSql = sql<number>`(${keywordScoreSql} + ${skillAdjustSql})`;
   } else if (hasSkills) {
     baseRatioSql = skillScoreSql;
   } else if (hasKeyword) {
     baseRatioSql = keywordScoreSql;
-  } else if (!hasCityBoost) {
-    return sql<number>`CASE WHEN ${jobs.isFeatured} THEN 85 ELSE 75 END`;
   } else {
     baseRatioSql = sql<number>`(CASE WHEN ${jobs.isFeatured} THEN 0.85::float8 ELSE 0.75::float8 END)`;
   }
 
-  if (hasCityBoost) {
-    return sql<number>`ROUND(LEAST(100, GREATEST(1, (${baseRatioSql} + ${cityBoostSql}) * 100)))::int`;
-  }
+  const combinedSql = hasCityBoost
+    ? sql<number>`(${baseRatioSql} + ${activeSalaryBoostSql} + ${relaxedPrefBoostSql} + ${cityBoostSql})`
+    : sql<number>`(${baseRatioSql} + ${activeSalaryBoostSql} + ${relaxedPrefBoostSql})`;
 
-  return sql<number>`ROUND(LEAST(100, GREATEST(1, ${baseRatioSql} * 100)))::int`;
+  return sql<number>`ROUND(LEAST(100, GREATEST(1, ${combinedSql} * 100)))::int`;
 }
 
 function buildDeterministicWhereConditions(
@@ -1802,11 +2417,24 @@ function buildDeterministicWhereConditions(
   if (filters.workMode) {
     conditions.push(eq(jobs.workMode, filters.workMode));
   }
-  if (filters.employmentType) {
-    conditions.push(eq(jobs.employmentType, filters.employmentType));
-  }
-  if (filters.experienceLevel) {
-    conditions.push(eq(jobs.experienceLevel, filters.experienceLevel));
+  if (filters.employmentType && filters.experienceLevel) {
+    if (filters.employmentType === "internship" && filters.experienceLevel === "fresh_grad") {
+      conditions.push(eq(jobs.employmentType, "internship"));
+      conditions.push(inArray(jobs.experienceLevel, ["intern", "fresh_grad"]));
+    } else if (filters.employmentType !== "internship" && filters.experienceLevel === "intern") {
+      conditions.push(eq(jobs.employmentType, filters.employmentType));
+      conditions.push(inArray(jobs.experienceLevel, ["intern", "fresh_grad"]));
+    } else {
+      conditions.push(eq(jobs.employmentType, filters.employmentType));
+      conditions.push(eq(jobs.experienceLevel, filters.experienceLevel));
+    }
+  } else {
+    if (filters.employmentType) {
+      conditions.push(eq(jobs.employmentType, filters.employmentType));
+    }
+    if (filters.experienceLevel) {
+      conditions.push(eq(jobs.experienceLevel, filters.experienceLevel));
+    }
   }
   if (filters.city && filters.city.trim().length > 0) {
     conditions.push(buildCityFilterSql(filters.city, sql`${jobs.city}`, sql`${jobs.locationRaw}`));
@@ -1814,7 +2442,7 @@ function buildDeterministicWhereConditions(
   if (typeof filters.salaryMin === "number" && filters.salaryMin > 0) {
     const salaryMinVal = Math.trunc(filters.salaryMin);
     conditions.push(
-      sql`(${jobs.salaryMax} >= ${salaryMinVal} OR ${jobs.salaryMin} >= ${salaryMinVal})`,
+      sql`((${jobs.salaryMin} IS NULL AND ${jobs.salaryMax} IS NULL) OR (${jobs.salaryCurrency} = 'IDR' AND (${jobs.salaryMax} >= ${salaryMinVal} OR ${jobs.salaryMin} >= ${salaryMinVal})))`,
     );
   }
 
@@ -1829,9 +2457,13 @@ function buildDeterministicWhereConditions(
     );
 
     for (const term of termsCtx.effectiveTextTerms) {
-      const termPattern = `%${escapeLikePattern(term)}%`;
-      textOrSkillPredicates.push(sql`${titleCompanyExpr} ILIKE ${termPattern} ESCAPE '\\'`);
-      textOrSkillPredicates.push(sql`${jobs.summaryShort} ILIKE ${termPattern} ESCAPE '\\'`);
+      for (const variant of getKeywordTermVariants(term)) {
+        textOrSkillPredicates.push(buildKeywordVariantMatchSql(titleCompanyExpr, variant));
+        if (variant.length >= 4) {
+          const termPattern = `%${escapeLikePattern(variant)}%`;
+          textOrSkillPredicates.push(sql`${jobs.summaryShort} ILIKE ${termPattern} ESCAPE '\\'`);
+        }
+      }
     }
   }
 
@@ -1868,23 +2500,40 @@ async function runDeterministicSearchPass(
   offset: number,
   unlockedCvId: string | null,
   unlockedCvUserId: string | null,
-  preferredCity?: string | null,
+  preferredFilters: HybridSearchFilters = {},
 ): Promise<{ items: HybridSearchItemDto[]; totalCandidates: number }> {
   const conditions = buildDeterministicWhereConditions(filters, termsCtx);
   const skillScoreSql = buildDeterministicSkillScoreSql(termsCtx.requestedSkills);
   const keywordScoreSql = buildDeterministicKeywordScoreSql(termsCtx);
+  const preferredCity = preferredFilters.city ?? null;
   const boostCity = filters.city ?? preferredCity ?? null;
   const isRelaxedCityBoost = !filters.city && Boolean(preferredCity?.trim());
   const cityBoost = buildCityMatchBoostSql(boostCity, sql`${jobs.city}`, sql`${jobs.locationRaw}`, {
     isRelaxed: isRelaxedCityBoost,
   });
   const hasCityBoost = cityBoost.exactMatchOrderExpr !== null;
+  const activeSalaryBoostSql = buildActiveSalaryBoostSql(filters, {
+    salaryMinCol: sql`${jobs.salaryMin}`,
+    salaryMaxCol: sql`${jobs.salaryMax}`,
+    salaryCurrencyCol: sql`${jobs.salaryCurrency}`,
+  });
+  const relaxedPrefBoostSql = buildRelaxedPreferenceBoostSql(filters, preferredFilters, {
+    clusterCol: sql`${jobs.categoryCluster}`,
+    workModeCol: sql`${jobs.workMode}`,
+    employmentTypeCol: sql`${jobs.employmentType}`,
+    experienceLevelCol: sql`${jobs.experienceLevel}`,
+    salaryMinCol: sql`${jobs.salaryMin}`,
+    salaryMaxCol: sql`${jobs.salaryMax}`,
+    salaryCurrencyCol: sql`${jobs.salaryCurrency}`,
+  });
   const relevanceScoreSql = buildDeterministicRelevanceScoreSql(
     termsCtx,
     skillScoreSql,
     keywordScoreSql,
     cityBoost.boostScoreSql,
     hasCityBoost,
+    activeSalaryBoostSql,
+    relaxedPrefBoostSql,
   );
   const totalCandidatesSql = sql<number>`count(*) OVER ()::int`;
   const orderByClauses = cityBoost.exactMatchOrderExpr
@@ -1972,6 +2621,128 @@ async function runDeterministicSearchPass(
   return { items, totalCandidates };
 }
 
+function isStrongTopicMatch(item: HybridSearchItemDto, termsCtx: SearchTermsContext): boolean {
+  const hasSkills = termsCtx.requestedSkills.length > 0;
+  const roleTerms =
+    termsCtx.roleOnlyTextTerms.length > 0
+      ? termsCtx.roleOnlyTextTerms
+      : termsCtx.effectiveTextTerms;
+
+  if (!hasSkills && roleTerms.length === 0) {
+    return true;
+  }
+
+  if (hasSkills) {
+    const matchedLower = new Set(item.matchedTerms.map((term) => term.toLowerCase()));
+    const titleSummaryLower = `${item.title} ${item.summaryShort ?? ""}`.toLowerCase();
+    for (const skill of termsCtx.requestedSkills) {
+      const skillLower = skill.toLowerCase();
+      if (matchedLower.has(skillLower)) {
+        return true;
+      }
+      const candidates = buildSkillSearchCandidates(skill);
+      for (const candidate of candidates) {
+        if (matchedLower.has(candidate.toLowerCase())) {
+          return true;
+        }
+      }
+      const titleAliases = Object.hasOwn(COMPUTED_MATCH_TITLE_ALIASES, skillLower)
+        ? COMPUTED_MATCH_TITLE_ALIASES[skillLower]
+        : undefined;
+      if (
+        containsBoundaryTerm(titleSummaryLower, skillLower) ||
+        titleAliases?.some((alias) => containsBoundaryTerm(titleSummaryLower, alias))
+      ) {
+        return true;
+      }
+    }
+  }
+
+  const minKeywordThreshold = roleTerms.length <= 1 ? 0.35 : 0.45;
+  if (item.keywordScore >= minKeywordThreshold) {
+    return true;
+  }
+
+  if (roleTerms.length === 1 && roleTerms[0]) {
+    const onlyRoleLower = roleTerms[0].toLowerCase();
+    const titleLower = item.title.toLowerCase();
+    if (
+      item.matchedTerms.some((term) => term.toLowerCase() === onlyRoleLower) ||
+      containsBoundaryTerm(titleLower, onlyRoleLower) ||
+      getBilingualRoleSynonyms(onlyRoleLower).some((syn) =>
+        containsBoundaryTerm(titleLower, syn.toLowerCase()),
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function countStrongTopicMatches(
+  items: readonly HybridSearchItemDto[],
+  termsCtx: SearchTermsContext,
+): number {
+  let count = 0;
+  for (const item of items) {
+    if (isStrongTopicMatch(item, termsCtx)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function pruneIrrelevantSearchTail(
+  pass: { items: HybridSearchItemDto[]; totalCandidates: number },
+  termsCtx: SearchTermsContext,
+  offset: number,
+): { items: HybridSearchItemDto[]; totalCandidates: number } {
+  const hasTopicSignal =
+    termsCtx.requestedSkills.length > 0 || termsCtx.effectiveTextTerms.length > 0;
+  if (!hasTopicSignal || pass.items.length === 0) {
+    return pass;
+  }
+
+  const hasSkills = termsCtx.requestedSkills.length > 0;
+  const hasKeywordSignal = termsCtx.keywordQueryText.length > 0;
+  const strongTopicItems = pass.items.filter((item) => isStrongTopicMatch(item, termsCtx));
+  const minStrongNeeded = strongTopicItems.length >= 2 ? 2 : MIN_RESULTS_BEFORE_RELAXATION;
+  const substantialTopicItems = pass.items.filter(
+    (item) =>
+      isStrongTopicMatch(item, termsCtx) ||
+      item.relevanceScore >= 70 ||
+      (!hasSkills && item.keywordScore >= 0.4 && item.relevanceScore >= 64),
+  );
+
+  if (offset === 0 && substantialTopicItems.length < minStrongNeeded) {
+    return pass;
+  }
+
+  const kept = pass.items.filter((item) => {
+    if (isStrongTopicMatch(item, termsCtx)) {
+      return item.relevanceScore >= 63 || item.keywordScore >= 0.2 || !hasKeywordSignal;
+    }
+    if (!hasSkills && item.keywordScore >= 0.4 && item.relevanceScore >= 62) {
+      return true;
+    }
+    return item.relevanceScore >= 69 && (item.keywordScore >= 0.15 || !hasKeywordSignal);
+  });
+
+  if (offset === 0 && kept.length < minStrongNeeded) {
+    return pass;
+  }
+
+  if (kept.length === pass.items.length) {
+    return pass;
+  }
+
+  return {
+    items: kept,
+    totalCandidates: offset === 0 ? kept.length : offset + kept.length,
+  };
+}
+
 export async function hybridSearchJobs(input: HybridSearchInput): Promise<HybridSearchResult> {
   const offset = clampSearchOffset(input.offset);
   const limit = clampSearchLimit(input.limit, offset);
@@ -2013,7 +2784,7 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
           unlockedCvId,
           unlockedCvUserId,
           applyIterativeScan,
-          normalizedFilters.city,
+          normalizedFilters,
         );
       }
       return runDeterministicSearchPass(
@@ -2023,7 +2794,7 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
         offset,
         unlockedCvId,
         unlockedCvUserId,
-        normalizedFilters.city,
+        normalizedFilters,
       );
     };
 
@@ -2034,9 +2805,25 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
         ? initialPass.totalCandidates
         : initialCount;
 
-    if (effectiveInitialTotal >= MIN_RESULTS_BEFORE_RELAXATION) {
+    const hasTopicSignal =
+      termsCtx.requestedSkills.length > 0 || termsCtx.effectiveTextTerms.length > 0;
+    const initialTopicMatches = countStrongTopicMatches(initialPass.items, termsCtx);
+    const initialTopScore = initialPass.items[0]?.relevanceScore ?? 0;
+
+    const isBelowCountFloor = effectiveInitialTotal < MIN_RESULTS_BEFORE_RELAXATION;
+    const isQualityStarvedNarrowPass =
+      offset === 0 &&
+      !isBelowCountFloor &&
+      relaxationPlan.length > 0 &&
+      hasTopicSignal &&
+      (initialTopicMatches === 0 ||
+        (initialTopicMatches < MIN_RESULTS_BEFORE_RELAXATION && initialTopScore < 75) ||
+        (effectiveInitialTotal < MAX_RESULTS_BEFORE_QUALITY_RELAXATION &&
+          initialTopicMatches < MIN_RESULTS_BEFORE_RELAXATION));
+
+    if (!isBelowCountFloor && !isQualityStarvedNarrowPass) {
       return {
-        bestPass: initialPass,
+        bestPass: pruneIrrelevantSearchTail(initialPass, termsCtx, offset),
         initialCount: effectiveInitialTotal,
         relaxedFilters: [],
         usedVectorSearch: useVector,
@@ -2045,21 +2832,40 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
     }
 
     let bestPass = initialPass;
+    let bestTopicMatches = initialTopicMatches;
     let bestRelaxedFilters: RelaxedFilterKey[] = [];
 
     for (const step of relaxationPlan) {
       const candidatePass = await runSinglePass(step.filters);
-      if (candidatePass.items.length > bestPass.items.length) {
-        bestPass = candidatePass;
-        bestRelaxedFilters = step.relaxedFilters;
-      }
-      if (bestPass.items.length >= MIN_RESULTS_BEFORE_RELAXATION) {
-        break;
+      const candidateTopicMatches = countStrongTopicMatches(candidatePass.items, termsCtx);
+
+      if (isBelowCountFloor) {
+        if (
+          candidatePass.items.length > bestPass.items.length ||
+          (candidatePass.items.length === bestPass.items.length &&
+            candidateTopicMatches > bestTopicMatches)
+        ) {
+          bestPass = candidatePass;
+          bestTopicMatches = candidateTopicMatches;
+          bestRelaxedFilters = step.relaxedFilters;
+        }
+        if (bestPass.items.length >= MIN_RESULTS_BEFORE_RELAXATION) {
+          break;
+        }
+      } else {
+        if (candidateTopicMatches > bestTopicMatches) {
+          bestPass = candidatePass;
+          bestTopicMatches = candidateTopicMatches;
+          bestRelaxedFilters = step.relaxedFilters;
+        }
+        if (bestTopicMatches >= MIN_RESULTS_BEFORE_RELAXATION) {
+          break;
+        }
       }
     }
 
     return {
-      bestPass,
+      bestPass: pruneIrrelevantSearchTail(bestPass, termsCtx, offset),
       initialCount,
       relaxedFilters: bestRelaxedFilters,
       usedVectorSearch: useVector,
