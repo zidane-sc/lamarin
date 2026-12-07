@@ -1055,6 +1055,7 @@ export function CatalogExplorer({
         onAiRemoveChip={aiSearch.handleRemoveChip}
         onAiReset={aiSearch.handleResetWorkspace}
         detectedChips={aiSearch.detectedChips}
+        relaxedFilters={aiSearch.searchResult?.relaxed ? aiSearch.searchResult.relaxedFilters : []}
         aiQuota={aiSearch.quota}
         isAiLoading={aiSearch.isLoading}
         aiValidationError={aiSearch.validationError}

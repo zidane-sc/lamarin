@@ -66,6 +66,7 @@ export interface SearchCapsuleProps {
   onAiRemoveChip?: (chip: DetectedFilterChip) => void;
   onAiReset?: () => void;
   detectedChips?: readonly DetectedFilterChip[];
+  relaxedFilters?: readonly RelaxedFilterKey[];
   aiQuota?: AiQuotaStatus | null;
   isAiLoading?: boolean;
   aiValidationError?: string | null;
@@ -91,6 +92,7 @@ export function SearchCapsule({
   onAiRemoveChip,
   onAiReset,
   detectedChips = [],
+  relaxedFilters = [],
   aiQuota = null,
   isAiLoading = false,
   aiValidationError = null,
@@ -370,23 +372,48 @@ export function SearchCapsule({
           <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[#F1F5F9] pt-3.5">
             <span className="text-xs font-semibold text-[#334155]">Filter terdeteksi:</span>
 
-            {detectedChips.map((chip) => (
-              <span
-                key={`${chip.key}:${chip.value}`}
-                className="inline-flex items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] py-0 pl-3 pr-0.5 text-xs font-semibold text-[#0F766E] sm:py-0.5 sm:pr-1.5"
-              >
-                <span>{chip.label}</span>
-                <button
-                  type="button"
-                  disabled={isAiLoading}
-                  onClick={() => onAiRemoveChip?.(chip)}
-                  aria-label={`Hapus filter ${chip.label}`}
-                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-[#0F766E] transition-colors hover:bg-[#CCFBF1] hover:text-[#115E59] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#0F766E] disabled:cursor-not-allowed disabled:opacity-50 sm:h-5 sm:w-5 sm:min-h-0 sm:min-w-0"
+            {detectedChips.map((chip) => {
+              const isRelaxedChip =
+                chip.key !== "skill" && relaxedFilters.includes(chip.key as RelaxedFilterKey);
+
+              return (
+                <span
+                  key={`${chip.key}:${chip.value}`}
+                  title={
+                    isRelaxedChip
+                      ? "Filter ini dilonggarkan otomatis agar hasil relevan tetap muncul"
+                      : undefined
+                  }
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border py-0 pl-3 pr-0.5 text-xs font-semibold sm:py-0.5 sm:pr-1.5",
+                    isRelaxedChip
+                      ? "border-dashed border-[#F59E0B] bg-[#FFFBEB] text-[#B45309]"
+                      : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E]",
+                  )}
                 >
-                  <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" aria-hidden="true" />
-                </button>
-              </span>
-            ))}
+                  <span className={isRelaxedChip ? "line-through decoration-[#B45309]/70" : ""}>
+                    {chip.label}
+                  </span>
+                  {isRelaxedChip ? (
+                    <span className="text-[10px] font-medium opacity-90">(dilonggarkan)</span>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={isAiLoading}
+                    onClick={() => onAiRemoveChip?.(chip)}
+                    aria-label={`Hapus filter ${chip.label}`}
+                    className={cn(
+                      "inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 disabled:cursor-not-allowed disabled:opacity-50 sm:h-5 sm:w-5 sm:min-h-0 sm:min-w-0",
+                      isRelaxedChip
+                        ? "text-[#B45309] hover:bg-[#FEF3C7] hover:text-[#92400E] focus-visible:outline-[#B45309]"
+                        : "text-[#0F766E] hover:bg-[#CCFBF1] hover:text-[#115E59] focus-visible:outline-[#0F766E]",
+                    )}
+                  >
+                    <X className="h-3.5 w-3.5 sm:h-3 sm:w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              );
+            })}
 
             {onAiReset ? (
               <button

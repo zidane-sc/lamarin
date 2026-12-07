@@ -583,6 +583,59 @@ describe("parseNaturalLanguageQuery", () => {
     expect(qaJakarta.cluster).toBe("software-it");
     expect(qaJakarta.skills).toEqual(["QA Testing"]);
   });
+
+  it("extracts expanded Indonesian/English workMode and employmentType synonyms and multi-option disjunctions without polluting roleTerms", () => {
+    const tetap = parseNaturalLanguageQuery("Backend developer karyawan tetap");
+    expect(tetap.employmentType).toBe("full_time");
+    expect(tetap.employmentTypes).toEqual(["full_time"]);
+    expect(tetap.roleTerms).toEqual(["backend", "developer"]);
+
+    const manaSaja = parseNaturalLanguageQuery("Backend developer kerja dari mana saja");
+    expect(manaSaja.workMode).toBe("remote");
+    expect(manaSaja.workModes).toEqual(["remote"]);
+    expect(manaSaja.roleTerms).toEqual(["backend", "developer"]);
+
+    const wfa = parseNaturalLanguageQuery("Content writer wfa");
+    expect(wfa.workMode).toBe("remote");
+    expect(wfa.roleTerms).toEqual(["content", "writer"]);
+
+    const fleksibel = parseNaturalLanguageQuery("Frontend developer kerja fleksibel");
+    expect(fleksibel.workMode).toBe("hybrid");
+    expect(fleksibel.roleTerms).toEqual(["frontend", "developer"]);
+
+    const ngantor = parseNaturalLanguageQuery("Product manager ngantor Jakarta");
+    expect(ngantor.workMode).toBe("onsite");
+    expect(ngantor.city).toBe("Jakarta");
+    expect(ngantor.roleTerms).toEqual(["product", "manager"]);
+
+    const remoteOrHybrid = parseNaturalLanguageQuery("Software engineer remote atau hybrid");
+    expect(remoteOrHybrid.workMode).toBeNull();
+    expect(remoteOrHybrid.workModes).toEqual(["remote", "hybrid"]);
+    expect(remoteOrHybrid.roleTerms).toEqual(["software", "engineer"]);
+    expect(remoteOrHybrid.detectedChips.filter((c) => c.key === "workMode")).toEqual([
+      { key: "workMode", value: "remote", label: "Remote" },
+      { key: "workMode", value: "hybrid", label: "Hybrid" },
+    ]);
+
+    const wfoSlashWfh = parseNaturalLanguageQuery("Backend developer wfo/wfh");
+    expect(wfoSlashWfh.workMode).toBe("hybrid");
+    expect(wfoSlashWfh.workModes).toEqual(["hybrid"]);
+
+    const freelanceOrPartTime = parseNaturalLanguageQuery(
+      "Desainer grafis freelance atau part time",
+    );
+    expect(freelanceOrPartTime.employmentType).toBeNull();
+    expect(freelanceOrPartTime.employmentTypes).toEqual(["freelance", "part_time"]);
+    expect(freelanceOrPartTime.detectedChips.filter((c) => c.key === "employmentType")).toEqual([
+      { key: "employmentType", value: "freelance", label: "Freelance" },
+      { key: "employmentType", value: "part_time", label: "Part-time" },
+    ]);
+
+    // "magang full time" means full-time internship (no disjunction), must stay strictly internship
+    const magangFullTime = parseNaturalLanguageQuery("Magang full time UI/UX");
+    expect(magangFullTime.employmentType).toBe("internship");
+    expect(magangFullTime.employmentTypes).toEqual(["internship"]);
+  });
 });
 
 describe("normalizeQueryCacheKey & QueryEmbeddingCache", () => {

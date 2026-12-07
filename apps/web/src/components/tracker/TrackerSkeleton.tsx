@@ -12,39 +12,39 @@ export function TrackerSkeleton() {
     >
       {/* Header Band Skeleton */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-4 sm:flex-row sm:items-end sm:px-6 sm:py-5 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[1640px] flex-col justify-between gap-3 px-4 py-3.5 sm:flex-row sm:items-end sm:gap-4 sm:px-5 sm:py-4 lg:px-6">
           <div className="max-w-2xl space-y-2.5">
             <SkeletonBox className="h-8 w-64 rounded-lg" />
             <SkeletonBox className="h-4 w-80 max-w-full rounded-md" />
           </div>
-          <div className="flex flex-col gap-2.5 sm:flex-row">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-2.5">
             <SkeletonBox className="h-11 w-full rounded-lg sm:w-32" />
-            <SkeletonBox className="h-11 w-full rounded-lg sm:w-44" />
+            <SkeletonBox className="h-11 w-full rounded-lg sm:w-40" />
           </div>
         </div>
       </section>
 
       {/* Main Content Skeleton */}
-      <section className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 sm:px-6 lg:px-8">
+      <section className="mx-auto w-full max-w-[1640px] space-y-3 px-4 py-4 sm:space-y-3.5 sm:px-5 lg:px-6">
         {/* 4 KPI Cards */}
-        <div className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
           {SKELETON_KPIS.map((key) => (
             <div
               key={key}
-              className="rounded-[12px] border border-[#E5E7EB] bg-white p-3.5 shadow-card"
+              className="rounded-[12px] border border-[#E5E7EB] bg-white p-3 shadow-card"
             >
               <div className="flex items-center justify-between gap-2">
                 <SkeletonBox className="h-3.5 w-24" />
                 <SkeletonBox className="h-7 w-7 rounded-lg" />
               </div>
-              <SkeletonBox className="mt-1.5 h-8 w-12" />
-              <SkeletonBox className="mt-1.5 h-3 w-32" />
+              <SkeletonBox className="mt-1.5 h-7 w-12" />
+              <SkeletonBox className="mt-1 h-3 w-28" />
             </div>
           ))}
         </div>
 
         {/* Pipeline Strip */}
-        <div className="rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 shadow-card">
+        <div className="rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2.5 shadow-card sm:px-4">
           <div className="flex items-center justify-between gap-2">
             <SkeletonBox className="h-3.5 w-36" />
             <SkeletonBox className="h-3 w-28" />
@@ -53,7 +53,7 @@ export function TrackerSkeleton() {
         </div>
 
         {/* Toolbar */}
-        <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-3.5 sm:p-4">
+        <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-3 sm:p-3.5">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <SkeletonBox className="h-10 w-full rounded-lg lg:max-w-sm" />
             <SkeletonBox className="h-10 w-full rounded-lg lg:w-[460px]" />
@@ -67,7 +67,7 @@ export function TrackerSkeleton() {
         </div>
 
         {/* 5-Column Kanban Skeleton */}
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 md:items-stretch xl:grid-cols-5 xl:gap-2.5 min-[1380px]:gap-3.5">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 md:items-stretch xl:grid-cols-5 xl:gap-2.5 wide:gap-3.5">
           {SKELETON_COLUMNS.map((col) => (
             <div
               key={col}

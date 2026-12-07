@@ -23,7 +23,9 @@ export interface ParsedNlFilters {
   skills: string[];
   cluster: CategoryCluster | null;
   workMode: WorkMode | null;
+  workModes?: WorkMode[];
   employmentType: EmploymentType | null;
+  employmentTypes?: EmploymentType[];
   experienceLevel: ExperienceLevel | null;
   city: string | null;
   salaryMin: number | null;
@@ -720,54 +722,123 @@ function extractCity(text: string): string | null {
   return null;
 }
 
-const HYBRID_WORK_MODE_REGEX = /\b(?:hybrid|hibrida|wfo\s*[&/]\s*wfh|wfh\s*[&/]\s*wfo)\b/i;
+const HYBRID_WORK_MODE_REGEX =
+  /\b(?:hybrid|hibrida|semi[- ]?remote|kerja\s+fleksibel|flexible\s+work(?:ing)?|wfo\s*[-,&/+]\s*wfh|wfh\s*[-,&/+]\s*wfo)\b/i;
 const NOT_REMOTE_WORK_MODE_REGEX =
   /\b(?:(?:bukan|non|not|no|tidak|tdk|nggak|gak|enggak|tanpa)\s*[- ]?\s*(?:remote|wfh|wfa|work\s+from\s+home|work\s+from\s+anywhere|kerja\s+dari\s+rumah))\b/i;
 const REMOTE_WORK_MODE_REGEX =
-  /\b(?:remote|wfh|wfa|work\s+from\s+home|work\s+from\s+anywhere|kerja\s+dari\s+rumah|jarak\s+jauh)\b/i;
+  /\b(?:remote|remotely|wfh|wfa|work\s+from\s+home|work\s+from\s+anywhere|work\s+remotely|kerja\s+dari\s+rumah|(?:kerja\s+)?(?:dari|di)\s+mana\s+(?:saja|aja)|bebas\s+lokasi|jarak\s+jauh)\b/i;
 const ONSITE_WORK_MODE_REGEX =
-  /\b(?:onsite|on[- ]?site|on\s+site|wfo|work\s+from\s+office|in[- ]?office|di\s+kantor)\b/i;
+  /\b(?:onsite|on[- ]?site|on\s+site|wfo(?:\s+penuh)?|(?:full|penuh)\s+wfo|work\s+from\s+office|in[- ]?office|di\s+kantor|ngantor|tatap\s+muka|kerja\s+offline)\b/i;
 
-function extractWorkMode(text: string): WorkMode | null {
-  if (HYBRID_WORK_MODE_REGEX.test(text)) {
-    return "hybrid";
+function extractWorkModes(text: string): WorkMode[] {
+  const found: Array<{ mode: WorkMode; index: number }> = [];
+
+  const negMatch = NOT_REMOTE_WORK_MODE_REGEX.exec(text);
+  const withoutNegRemote = text.replace(new RegExp(NOT_REMOTE_WORK_MODE_REGEX.source, "gi"), " ");
+  if (negMatch) {
+    found.push({ mode: "onsite", index: negMatch.index });
   }
-  if (NOT_REMOTE_WORK_MODE_REGEX.test(text)) {
-    return "onsite";
+
+  const hybridMatch = HYBRID_WORK_MODE_REGEX.exec(withoutNegRemote);
+  const withoutHybrid = withoutNegRemote.replace(
+    new RegExp(HYBRID_WORK_MODE_REGEX.source, "gi"),
+    " ",
+  );
+  if (hybridMatch) {
+    found.push({ mode: "hybrid", index: hybridMatch.index });
   }
-  if (REMOTE_WORK_MODE_REGEX.test(text)) {
-    return "remote";
+
+  const remoteMatch = REMOTE_WORK_MODE_REGEX.exec(withoutHybrid);
+  if (remoteMatch) {
+    found.push({ mode: "remote", index: remoteMatch.index });
   }
-  if (ONSITE_WORK_MODE_REGEX.test(text)) {
-    return "onsite";
+
+  const onsiteMatch = ONSITE_WORK_MODE_REGEX.exec(withoutHybrid);
+  if (onsiteMatch) {
+    found.push({ mode: "onsite", index: onsiteMatch.index });
   }
-  return null;
+
+  found.sort((a, b) => a.index - b.index);
+  const deduped: WorkMode[] = [];
+  for (const item of found) {
+    if (!deduped.includes(item.mode)) {
+      deduped.push(item.mode);
+    }
+  }
+  return deduped;
 }
 
 const INTERNSHIP_EMP_REGEX =
-  /\b(?:magang|internship|intern|pkl|kerja\s+prakt[ei]k|prakt[ei]k\s+kerja|msib|kampus\s+merdeka)\b/i;
-const PART_TIME_EMP_REGEX = /\b(?:part[- ]?time|parttime|paruh\s+waktu)\b/i;
-const FREELANCE_EMP_REGEX = /\b(?:freelance|freelancer|pekerja\s+lepas|project[- ]?based)\b/i;
+  /\b(?:magang|internship|intern|pkl|kerja\s+prakt[ei]k|prakt[ei]k\s+kerja|pemagangan|msib|kampus\s+merdeka|co[- ]?op)\b/i;
+const PART_TIME_EMP_REGEX = /\b(?:part[- ]?time|parttime|partime|part[- ]?timer|paruh\s+waktu)\b/i;
+const FREELANCE_EMP_REGEX =
+  /\b(?:freelance|freelancer|pekerja\s+lepas|project[- ]?based|proyekan|per\s+pro[jy]ek|per\s+project)\b/i;
 const CONTRACT_EMP_REGEX = /\b(?:kontrak|contract|pkwt|fixed[- ]?term|outsourcing)\b/i;
-const FULL_TIME_EMP_REGEX = /\b(?:full[- ]?time|fulltime|penuh\s+waktu|purna\s+waktu)\b/i;
+const FULL_TIME_EMP_REGEX =
+  /\b(?:full[- ]?time|fulltime|full[- ]?timer?|penuh\s+waktu|purna\s+waktu|karyawan\s+tetap|pegawai\s+tetap|pekerja\s+tetap|pkwtt|permanent)\b/i;
 
-function extractEmploymentType(text: string): EmploymentType | null {
-  if (INTERNSHIP_EMP_REGEX.test(text)) {
-    return "internship";
+const EMPLOYMENT_DISJUNCTION_BETWEEN_REGEX = /^\s*(?:atau|or|maupun|\/|,)\s*$/i;
+
+function extractEmploymentTypes(text: string): EmploymentType[] {
+  const candidates: Array<{ type: EmploymentType; priority: number; pattern: RegExp }> = [
+    { type: "internship", priority: 0, pattern: INTERNSHIP_EMP_REGEX },
+    { type: "part_time", priority: 1, pattern: PART_TIME_EMP_REGEX },
+    { type: "freelance", priority: 2, pattern: FREELANCE_EMP_REGEX },
+    { type: "contract", priority: 3, pattern: CONTRACT_EMP_REGEX },
+    { type: "full_time", priority: 4, pattern: FULL_TIME_EMP_REGEX },
+  ];
+
+  const matched: Array<{
+    type: EmploymentType;
+    priority: number;
+    start: number;
+    end: number;
+  }> = [];
+
+  for (const candidate of candidates) {
+    const execResult = candidate.pattern.exec(text);
+    if (execResult && execResult.index !== undefined) {
+      matched.push({
+        type: candidate.type,
+        priority: candidate.priority,
+        start: execResult.index,
+        end: execResult.index + execResult[0].length,
+      });
+    }
   }
-  if (PART_TIME_EMP_REGEX.test(text)) {
-    return "part_time";
+
+  if (matched.length === 0) {
+    return [];
   }
-  if (FREELANCE_EMP_REGEX.test(text)) {
-    return "freelance";
+  if (matched.length === 1 && matched[0]) {
+    return [matched[0].type];
   }
-  if (CONTRACT_EMP_REGEX.test(text)) {
-    return "contract";
+
+  const byPosition = [...matched].sort((a, b) => a.start - b.start);
+  const firstByPosition = byPosition[0];
+  if (!firstByPosition) {
+    return [];
   }
-  if (FULL_TIME_EMP_REGEX.test(text)) {
-    return "full_time";
+  const disjoined = [firstByPosition];
+  for (let i = 1; i < byPosition.length; i += 1) {
+    const prev = byPosition[i - 1];
+    const curr = byPosition[i];
+    if (!prev || !curr) {
+      continue;
+    }
+    const between = text.slice(prev.end, curr.start);
+    if (EMPLOYMENT_DISJUNCTION_BETWEEN_REGEX.test(between)) {
+      disjoined.push(curr);
+    }
   }
-  return null;
+
+  if (disjoined.length > 1) {
+    return disjoined.map((item) => item.type);
+  }
+
+  matched.sort((a, b) => a.priority - b.priority);
+  return matched[0] ? [matched[0].type] : [];
 }
 
 const FRESH_GRAD_LEVEL_REGEX =
@@ -1192,15 +1263,15 @@ const ROLE_STRIP_PATTERNS: readonly RegExp[] = [
   new RegExp(SALARY_FORMATTED_MILLIONS_REGEX.source, "g"),
   // Work modes
   new RegExp(NOT_REMOTE_WORK_MODE_REGEX.source, "gi"),
-  /\b(?:hybrid|hibrida|wfo\s*[&/]\s*wfh|wfh\s*[&/]\s*wfo)\b/gi,
-  /\b(?:remote|wfh|wfa|work\s+from\s+home|work\s+from\s+anywhere|kerja\s+dari\s+rumah|jarak\s+jauh)\b/gi,
-  /\b(?:onsite|on[- ]?site|on\s+site|wfo|work\s+from\s+office|in[- ]?office|di\s+kantor)\b/gi,
+  new RegExp(HYBRID_WORK_MODE_REGEX.source, "gi"),
+  new RegExp(REMOTE_WORK_MODE_REGEX.source, "gi"),
+  new RegExp(ONSITE_WORK_MODE_REGEX.source, "gi"),
   // Employment types
-  /\b(?:magang|internship|intern|pkl|kerja\s+prakt[ei]k|prakt[ei]k\s+kerja|msib|kampus\s+merdeka)\b/gi,
-  /\b(?:part[- ]?time|parttime|paruh\s+waktu)\b/gi,
-  /\b(?:freelance|freelancer|pekerja\s+lepas|project[- ]?based)\b/gi,
-  /\b(?:kontrak|contract|pkwt|fixed[- ]?term|outsourcing)\b/gi,
-  /\b(?:full[- ]?time|fulltime|penuh\s+waktu|purna\s+waktu)\b/gi,
+  new RegExp(INTERNSHIP_EMP_REGEX.source, "gi"),
+  new RegExp(PART_TIME_EMP_REGEX.source, "gi"),
+  new RegExp(FREELANCE_EMP_REGEX.source, "gi"),
+  new RegExp(CONTRACT_EMP_REGEX.source, "gi"),
+  new RegExp(FULL_TIME_EMP_REGEX.source, "gi"),
   // Experience level modifiers
   /\b(?:fresh\s*grad(?:uate)?|freshgrad|lulusan\s+baru|baru\s+lulus|entry[- ]?level|pemula|tanpa\s+pengalaman|no\s+experience)\b/gi,
   /\b(?:mahasiswa|student|semester(?:\s*(?:\d+|akhir|tua))?|kuliah|tingkat\s+akhir)\b/gi,
@@ -1304,8 +1375,8 @@ function formatSalaryMinChipLabel(salaryMin: number): string {
 
 function buildDetectedChips(filters: {
   cluster: CategoryCluster | null;
-  employmentType: EmploymentType | null;
-  workMode: WorkMode | null;
+  employmentTypes: readonly EmploymentType[];
+  workModes: readonly WorkMode[];
   city: string | null;
   experienceLevel: ExperienceLevel | null;
   skills: readonly string[];
@@ -1321,19 +1392,19 @@ function buildDetectedChips(filters: {
     });
   }
 
-  if (filters.employmentType) {
+  for (const employmentType of filters.employmentTypes) {
     chips.push({
       key: "employmentType",
-      value: filters.employmentType,
-      label: EMPLOYMENT_TYPE_CHIP_LABELS[filters.employmentType],
+      value: employmentType,
+      label: EMPLOYMENT_TYPE_CHIP_LABELS[employmentType],
     });
   }
 
-  if (filters.workMode) {
+  for (const workMode of filters.workModes) {
     chips.push({
       key: "workMode",
-      value: filters.workMode,
-      label: WORK_MODE_CHIP_LABELS[filters.workMode],
+      value: workMode,
+      label: WORK_MODE_CHIP_LABELS[workMode],
     });
   }
 
@@ -1389,7 +1460,9 @@ export function parseNaturalLanguageQuery(query: string): ParsedNlFilters {
       skills: [],
       cluster: null,
       workMode: null,
+      workModes: [],
       employmentType: null,
+      employmentTypes: [],
       experienceLevel: null,
       city: null,
       salaryMin: null,
@@ -1397,8 +1470,10 @@ export function parseNaturalLanguageQuery(query: string): ParsedNlFilters {
     };
   }
 
-  const workMode = extractWorkMode(workingText);
-  const employmentType = extractEmploymentType(workingText);
+  const workModes = extractWorkModes(workingText);
+  const workMode = workModes.length === 1 ? (workModes[0] ?? null) : null;
+  const employmentTypes = extractEmploymentTypes(workingText);
+  const employmentType = employmentTypes.length === 1 ? (employmentTypes[0] ?? null) : null;
   const experienceLevel = extractExperienceLevel(workingText);
   const city = extractCity(workingText);
   const salaryMin = extractSalaryMin(workingText);
@@ -1407,8 +1482,8 @@ export function parseNaturalLanguageQuery(query: string): ParsedNlFilters {
   const roleTerms = extractRoleTerms(workingText, skills);
   const detectedChips = buildDetectedChips({
     cluster,
-    employmentType,
-    workMode,
+    employmentTypes,
+    workModes,
     city,
     experienceLevel,
     skills,
@@ -1422,7 +1497,9 @@ export function parseNaturalLanguageQuery(query: string): ParsedNlFilters {
     skills,
     cluster,
     workMode,
+    workModes,
     employmentType,
+    employmentTypes,
     experienceLevel,
     city,
     salaryMin,

@@ -23,7 +23,14 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
 import { getPortalDisplayLabel, WORK_MODE_LABELS, WORK_MODES } from "@/lib/catalog/format";
@@ -128,7 +135,6 @@ export function TrackerWorkspace({
   const [pendingStatusIds, setPendingStatusIds] = useState<Record<string, boolean>>({});
   const [pendingDeleteIds, setPendingDeleteIds] = useState<Record<string, boolean>>({});
 
-  const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>(() => {
     const initial: Record<string, string> = {};
     for (const item of initialItems) {
@@ -150,7 +156,9 @@ export function TrackerWorkspace({
   const [drawerState, setDrawerState] = useState<{
     applicationId: string;
     tab: TrackerDrawerTab;
+    focusNotesRequestKey?: number;
   } | null>(null);
+  const focusNotesSeqRef = useRef<number>(0);
 
   const itemsRef = useRef<TrackerApplicationItem[]>(items);
   itemsRef.current = items;
@@ -177,6 +185,29 @@ export function TrackerWorkspace({
   const draggingIdRef = useRef<string | null>(null);
   const dragDepthRef = useRef<Record<string, number>>({});
   const kanbanBoardScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusGripIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const focusId = pendingFocusGripIdRef.current;
+    if (!focusId) {
+      return;
+    }
+    const movedItem = items.find((entry) => entry.id === focusId);
+    if (!movedItem) {
+      return;
+    }
+    pendingFocusGripIdRef.current = null;
+    window.requestAnimationFrame(() => {
+      const cardEl = document.querySelector<HTMLElement>(
+        `[data-tracker-card-id="${movedItem.id}"]`,
+      );
+      const gripEl = cardEl?.querySelector<HTMLElement>("[data-drag-handle='true']");
+      if (gripEl) {
+        gripEl.focus({ preventScroll: true });
+        cardEl?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+  }, [items]);
 
   useEffect(() => {
     try {
@@ -388,8 +419,44 @@ export function TrackerWorkspace({
     (workModeFilter !== "all" ? 1 : 0) +
     (coverLetterFilter !== "all" ? 1 : 0);
 
-  const hasActiveFilters =
-    searchQuery.trim().length > 0 || statusFilter !== "all" || activeSecondaryFilterCount > 0;
+  const hasSearchOrSecondaryFilters =
+    searchQuery.trim().length > 0 || activeSecondaryFilterCount > 0;
+
+  const hasActiveFilters = hasSearchOrSecondaryFilters || statusFilter !== "all";
+
+  const stageTabCounts = useMemo<TrackerStatusCounts>(() => {
+    if (!hasSearchOrSecondaryFilters) {
+      return statusCounts;
+    }
+    const preStatusItems = filterAndSortTrackerItems(items, {
+      searchQuery,
+      statusFilter: "all",
+      portalFilter,
+      workModeFilter,
+      coverLetterFilter,
+      sortBy,
+      noteDrafts,
+    });
+    return deriveStatusCountsFromItems(preStatusItems);
+  }, [
+    coverLetterFilter,
+    hasSearchOrSecondaryFilters,
+    items,
+    noteDrafts,
+    portalFilter,
+    searchQuery,
+    sortBy,
+    statusCounts,
+    workModeFilter,
+  ]);
+
+  const stageTabTotal = hasSearchOrSecondaryFilters
+    ? stageTabCounts.saved +
+      stageTabCounts.applied +
+      stageTabCounts.interview +
+      stageTabCounts.offer +
+      stageTabCounts.rejected
+    : pipelineMetrics.totalAll;
 
   const visibleColumns = useMemo(() => {
     if (statusFilter === "all") {
@@ -462,6 +529,19 @@ export function TrackerWorkspace({
     };
   }, [activeDrawerItem, drawerOrderedItems, items]);
 
+  function handleOpenDrawer(
+    targetItem: TrackerApplicationItem,
+    tab: TrackerDrawerTab = "notes",
+    options?: { focusNotes?: boolean },
+  ) {
+    const focusNotesRequestKey = options?.focusNotes ? ++focusNotesSeqRef.current : undefined;
+    setDrawerState({
+      applicationId: targetItem.id,
+      tab,
+      focusNotesRequestKey,
+    });
+  }
+
   function handleDrawerNavigate(direction: "prev" | "next") {
     const targetId = direction === "prev" ? drawerNavigation.prevId : drawerNavigation.nextId;
     if (!targetId) {
@@ -474,11 +554,19 @@ export function TrackerWorkspace({
   async function handleStatusChange(
     applicationId: string,
     nextStatus: ApplicationStatus,
-    options: { showFeedback?: boolean; highlightCard?: boolean } = {},
+    options: { showFeedback?: boolean; highlightCard?: boolean; viaGripKeyboard?: boolean } = {},
   ) {
     const targetItem = itemsRef.current.find((entry) => entry.id === applicationId);
     if (!targetItem || targetItem.status === nextStatus) {
       return;
+    }
+
+    if (options.viaGripKeyboard) {
+      pendingFocusGripIdRef.current = applicationId;
+      if (statusFilter !== "all" && statusFilter !== nextStatus) {
+        setStatusFilter("all");
+      }
+      setMobileActiveStage(nextStatus);
     }
 
     const previousItem = targetItem;
@@ -834,13 +922,6 @@ export function TrackerWorkspace({
     handleNotesChange(applicationId, bounded);
   }
 
-  function toggleNotesExpanded(applicationId: string) {
-    setExpandedNotes((prev) => ({
-      ...prev,
-      [applicationId]: !prev[applicationId],
-    }));
-  }
-
   function handleViewModeChange(nextMode: TrackerViewMode) {
     if (nextMode !== viewMode) {
       flushPendingNotes();
@@ -909,6 +990,8 @@ export function TrackerWorkspace({
   function handleDragStartCard(event: DragEvent<HTMLElement>, item: TrackerApplicationItem) {
     draggingIdRef.current = item.id;
     dragDepthRef.current = {};
+    window.clearTimeout(justMovedTimerRef.current);
+    setJustMovedId(null);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", item.id);
     event.dataTransfer.setData("application/x-lamarin-tracker-id", item.id);
@@ -935,11 +1018,18 @@ export function TrackerWorkspace({
     }
     event.preventDefault();
     const key = `${scope}:${status}`;
+    for (const existingKey of Object.keys(dragDepthRef.current)) {
+      if (existingKey !== key) {
+        dragDepthRef.current[existingKey] = 0;
+      }
+    }
     dragDepthRef.current[key] = (dragDepthRef.current[key] ?? 0) + 1;
 
     const draggedItem = itemsRef.current.find((entry) => entry.id === draggingIdRef.current);
     if (draggedItem && draggedItem.status !== status) {
       setDragOverTarget({ scope, status });
+    } else {
+      setDragOverTarget(null);
     }
   }
 
@@ -980,6 +1070,8 @@ export function TrackerWorkspace({
       setDragOverTarget((prev) =>
         prev && prev.scope === scope && prev.status === status ? prev : { scope, status },
       );
+    } else {
+      setDragOverTarget((prev) => (prev ? null : prev));
     }
   }
 
@@ -988,10 +1080,19 @@ export function TrackerWorkspace({
     scope: "column" | "pill",
     status: ApplicationStatus,
   ) {
-    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) {
+    const key = `${scope}:${status}`;
+    if (event.relatedTarget instanceof Node) {
+      if (event.currentTarget.contains(event.relatedTarget)) {
+        dragDepthRef.current[key] = Math.max(1, (dragDepthRef.current[key] ?? 1) - 1);
+        return;
+      }
+      dragDepthRef.current[key] = 0;
+      setDragOverTarget((prev) =>
+        prev && prev.scope === scope && prev.status === status ? null : prev,
+      );
       return;
     }
-    const key = `${scope}:${status}`;
+
     const nextCount = Math.max(0, (dragDepthRef.current[key] ?? 1) - 1);
     dragDepthRef.current[key] = nextCount;
     if (nextCount === 0) {
@@ -1128,9 +1229,9 @@ export function TrackerWorkspace({
 
       {/* Header Band */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-4 sm:flex-row sm:items-end sm:px-6 sm:py-5 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[1640px] flex-col justify-between gap-3 px-4 py-3.5 sm:flex-row sm:items-end sm:gap-4 sm:px-5 sm:py-4 lg:px-6">
           <div className="max-w-2xl">
-            <h1 className="text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#111827] sm:text-[28px]">
               Pelacak Lamaran Kerja
             </h1>
             <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
@@ -1139,7 +1240,12 @@ export function TrackerWorkspace({
             </p>
           </div>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div
+            className={cn(
+              "gap-2 sm:flex sm:items-center sm:gap-2.5",
+              items.length > 0 ? "grid grid-cols-2" : "flex flex-col",
+            )}
+          >
             {items.length > 0 ? (
               <Button
                 type="button"
@@ -1170,14 +1276,14 @@ export function TrackerWorkspace({
                 className: "min-h-[44px] w-full shrink-0 sm:w-auto",
               })}
             >
-              <span>Cari Lowongan Baru</span>
+              <span>Cari Lowongan</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 sm:px-6 lg:px-8">
+      <section className="mx-auto w-full max-w-[1640px] space-y-3 px-4 py-4 sm:space-y-3.5 sm:px-5 lg:px-6">
         {/* Error Toast */}
         {toastError ? (
           <div
@@ -1201,13 +1307,13 @@ export function TrackerWorkspace({
         ) : null}
 
         {/* Interactive 4 KPI Summary Cards */}
-        <div className="grid grid-cols-2 gap-3 sm:gap-3.5 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
           <button
             type="button"
             aria-pressed={statusFilter === "all"}
             onClick={() => handleStatusFilterChange("all")}
             className={cn(
-              "group cursor-pointer rounded-[12px] border bg-white p-3.5 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+              "group cursor-pointer rounded-[12px] border bg-white p-3 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
               statusFilter !== "all"
                 ? "border-[#E5E7EB] hover:border-[#0F766E]/50"
                 : "border-[#CBD5E1] hover:border-[#0F766E]/60",
@@ -1219,11 +1325,17 @@ export function TrackerWorkspace({
                 <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
             </div>
-            <p className="mt-1 text-2xl font-extrabold text-[#111827] sm:text-[28px]">
+            <p className="mt-1 text-2xl font-extrabold text-[#111827] sm:text-[26px]">
               <span className="tnum-strict">{pipelineMetrics.totalAll}</span>
             </p>
-            <p className="mt-1 text-[11px] text-[#64748B]">
-              <span className="tnum-strict">{statusCounts.saved}</span> menunggu dikirim
+            <p className="mt-0.5 text-[11px] text-[#64748B]">
+              {statusCounts.saved === 0 && pipelineMetrics.totalAll > 0 ? (
+                "Semua sudah diproses"
+              ) : (
+                <>
+                  <span className="tnum-strict">{statusCounts.saved}</span> menunggu dikirim
+                </>
+              )}
             </p>
           </button>
 
@@ -1232,7 +1344,7 @@ export function TrackerWorkspace({
             aria-pressed={statusFilter === "applied"}
             onClick={() => handleStatusFilterChange(statusFilter === "applied" ? "all" : "applied")}
             className={cn(
-              "group cursor-pointer rounded-[12px] border bg-white p-3.5 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+              "group cursor-pointer rounded-[12px] border bg-white p-3 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
               statusFilter === "applied"
                 ? "border-[#0F766E] bg-[#F0FDFA]/40 ring-2 ring-[#0F766E]/20"
                 : "border-[#E5E7EB] hover:border-[#99F6E4]",
@@ -1244,10 +1356,10 @@ export function TrackerWorkspace({
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
             </div>
-            <p className="mt-1 text-2xl font-extrabold text-[#0F766E] sm:text-[28px]">
+            <p className="mt-1 text-2xl font-extrabold text-[#0F766E] sm:text-[26px]">
               <span className="tnum-strict">{statusCounts.applied}</span>
             </p>
-            <p className="mt-1 text-[11px] text-[#5B6779]">Lamaran terkirim ke rekruter</p>
+            <p className="mt-0.5 text-[11px] text-[#5B6779]">Terkirim ke rekruter</p>
           </button>
 
           <button
@@ -1257,7 +1369,7 @@ export function TrackerWorkspace({
               handleStatusFilterChange(statusFilter === "interview" ? "all" : "interview")
             }
             className={cn(
-              "group cursor-pointer rounded-[12px] border bg-white p-3.5 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D97706]",
+              "group cursor-pointer rounded-[12px] border bg-white p-3 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D97706]",
               statusFilter === "interview"
                 ? "border-[#D97706] bg-[#FFFBEB]/45 ring-2 ring-[#D97706]/20"
                 : "border-[#E5E7EB] hover:border-[#FDE68A]",
@@ -1269,10 +1381,10 @@ export function TrackerWorkspace({
                 <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
             </div>
-            <p className="mt-1 text-2xl font-extrabold text-[#B45309] sm:text-[28px]">
+            <p className="mt-1 text-2xl font-extrabold text-[#B45309] sm:text-[26px]">
               <span className="tnum-strict">{statusCounts.interview}</span>
             </p>
-            <p className="mt-1 text-[11px] text-[#5B6779]">
+            <p className="mt-0.5 text-[11px] text-[#5B6779]">
               {pipelineMetrics.interviewRatePercent !== null ? (
                 <>
                   Rasio lolos:{" "}
@@ -1291,7 +1403,7 @@ export function TrackerWorkspace({
             aria-pressed={statusFilter === "offer"}
             onClick={() => handleStatusFilterChange(statusFilter === "offer" ? "all" : "offer")}
             className={cn(
-              "group cursor-pointer rounded-[12px] border bg-white p-3.5 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D]",
+              "group cursor-pointer rounded-[12px] border bg-white p-3 text-left shadow-card transition-all hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D]",
               statusFilter === "offer"
                 ? "border-[#15803D] bg-[#F0FDF4]/50 ring-2 ring-[#15803D]/20"
                 : "border-[#E5E7EB] hover:border-[#86EFAC]",
@@ -1303,10 +1415,10 @@ export function TrackerWorkspace({
                 <Award className="h-3.5 w-3.5" aria-hidden="true" />
               </span>
             </div>
-            <p className="mt-1 text-2xl font-extrabold text-[#15803D] sm:text-[28px]">
+            <p className="mt-1 text-2xl font-extrabold text-[#15803D] sm:text-[26px]">
               <span className="tnum-strict">{statusCounts.offer}</span>
             </p>
-            <p className="mt-1 text-[11px] text-[#5B6779]">Offering diterima</p>
+            <p className="mt-0.5 text-[11px] text-[#5B6779]">Offering diterima</p>
           </button>
         </div>
 
@@ -1338,7 +1450,7 @@ export function TrackerWorkspace({
         ) : (
           <>
             {/* Interactive Pipeline Distribution Bar */}
-            <div className="rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 shadow-card">
+            <div className="rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2.5 shadow-card sm:px-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#111827]">Alur Pipeline Lamaran</span>
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#5B6779]">
@@ -1348,6 +1460,14 @@ export function TrackerWorkspace({
                     </strong>{" "}
                     sedang aktif diproses
                   </span>
+                  {statusCounts.offer > 0 ? (
+                    <span>
+                      <strong className="tnum-strict font-bold text-[#15803D]">
+                        {statusCounts.offer}
+                      </strong>{" "}
+                      penawaran
+                    </span>
+                  ) : null}
                   {statusCounts.rejected > 0 ? (
                     <span>
                       <strong className="tnum-strict font-bold text-[#BE123C]">
@@ -1359,20 +1479,21 @@ export function TrackerWorkspace({
                 </div>
               </div>
 
-              <div className="mt-2 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-[#F1F5F9]">
+              <div
+                role="img"
+                aria-label={`Distribusi alur lamaran: ${pipelineMetrics.segments
+                  .map((seg) => `${seg.label} ${seg.count}`)
+                  .join(", ")}`}
+                className="mt-2 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-[#F1F5F9]"
+              >
                 {pipelineMetrics.segments.map((seg) =>
                   seg.count > 0 ? (
-                    <button
+                    <div
                       key={seg.status}
-                      type="button"
                       style={{ flexGrow: seg.count }}
-                      onClick={() =>
-                        handleStatusFilterChange(statusFilter === seg.status ? "all" : seg.status)
-                      }
-                      aria-label={`Filter tahap ${seg.label}: ${seg.count} lamaran (${seg.percent}%)`}
-                      title={`${seg.label}: ${seg.count} lamaran (${seg.percent}%) — klik untuk filter`}
+                      title={`${seg.label}: ${seg.count} lamaran (${seg.percent}%)`}
                       className={cn(
-                        "h-full min-w-[6px] cursor-pointer transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                        "h-full min-w-[6px] transition-opacity",
                         seg.barColorClass,
                         statusFilter !== "all" && statusFilter !== seg.status && "opacity-35",
                       )}
@@ -1383,10 +1504,10 @@ export function TrackerWorkspace({
             </div>
 
             {/* Toolbar: Search + Filters + View Switcher + Drop-Enabled Status Pills */}
-            <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-3.5 sm:p-4">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="rounded-[12px] border border-[#E5E7EB] bg-white p-3 sm:p-3.5">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between xl:flex-nowrap">
                 {/* Search input */}
-                <div className="relative min-w-0 flex-1 lg:min-w-[250px] xl:max-w-sm">
+                <div className="relative order-1 w-full min-w-0 sm:min-w-[220px] sm:flex-1 xl:min-w-[200px] xl:max-w-[300px]">
                   <Search
                     className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#64748B]"
                     aria-hidden="true"
@@ -1395,7 +1516,7 @@ export function TrackerWorkspace({
                     type="search"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="Cari posisi, perusahaan, atau catatan..."
+                    placeholder="Cari posisi atau perusahaan..."
                     aria-label="Cari posisi, perusahaan, kota, atau catatan di pelacak"
                     className="min-h-[44px] w-full rounded-lg border border-[#D1D5DB] bg-[#F9FAFB] pr-12 pl-9 text-sm text-[#111827] placeholder:text-[#94A3B8] transition-colors focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px] sm:pr-9"
                   />
@@ -1411,142 +1532,139 @@ export function TrackerWorkspace({
                   ) : null}
                 </div>
 
-                {/* Filters + View Switcher */}
-                <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
-                  {/* Mobile compact row: Filter toggle + Sort select */}
-                  <div className="flex items-center gap-2 sm:hidden">
-                    <button
-                      type="button"
-                      aria-expanded={showMobileFilters}
-                      onClick={() => setShowMobileFilters((prev) => !prev)}
-                      className={cn(
-                        "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
-                        showMobileFilters || activeSecondaryFilterCount > 0
-                          ? "border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]"
-                          : "border-[#D1D5DB] bg-white text-[#334155]",
-                      )}
-                    >
-                      <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Filter</span>
-                      {activeSecondaryFilterCount > 0 ? (
-                        <span className="tnum-strict inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#0F766E] px-1 text-[10px] font-bold text-white">
-                          {activeSecondaryFilterCount}
-                        </span>
-                      ) : null}
-                    </button>
-
-                    <select
-                      value={sortBy}
-                      onChange={(event) => setSortBy(event.target.value as TrackerSortOption)}
-                      aria-label="Urutkan daftar lamaran (seluler)"
-                      className="min-h-[44px] min-w-0 flex-1 cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
-                    >
-                      {TRACKER_SORT_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          Urutkan: {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Secondary filters (toggleable on mobile, always inline on >=sm) */}
-                  <div
+                {/* Mobile compact row: Filter toggle + Sort select */}
+                <div className="order-2 flex items-center gap-2 sm:hidden">
+                  <button
+                    type="button"
+                    aria-expanded={showMobileFilters}
+                    onClick={() => setShowMobileFilters((prev) => !prev)}
                     className={cn(
-                      "gap-2 sm:flex sm:flex-wrap sm:items-center",
-                      showMobileFilters ? "grid grid-cols-2" : "hidden",
+                      "inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+                      showMobileFilters || activeSecondaryFilterCount > 0
+                        ? "border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]"
+                        : "border-[#D1D5DB] bg-white text-[#334155]",
                     )}
                   >
-                    <select
-                      value={portalFilter}
-                      onChange={(event) => setPortalFilter(event.target.value)}
-                      aria-label="Filter portal lowongan"
-                      className="min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
-                    >
-                      <option value="all">Semua Portal</option>
-                      {availablePortals.map((portal) => (
-                        <option key={portal} value={portal}>
-                          {getPortalDisplayLabel(portal)}
-                        </option>
-                      ))}
-                    </select>
+                    <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Filter</span>
+                    {activeSecondaryFilterCount > 0 ? (
+                      <span className="tnum-strict inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#0F766E] px-1 text-[10px] font-bold text-white">
+                        {activeSecondaryFilterCount}
+                      </span>
+                    ) : null}
+                  </button>
 
-                    <select
-                      value={workModeFilter}
-                      onChange={(event) =>
-                        setWorkModeFilter(event.target.value as TrackerWorkModeFilter)
-                      }
-                      aria-label="Filter sistem kerja"
-                      className="min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
-                    >
-                      <option value="all">Semua Sistem</option>
-                      {WORK_MODES.map((wm) => (
-                        <option key={wm} value={wm}>
-                          {WORK_MODE_LABELS[wm]}
-                        </option>
-                      ))}
-                    </select>
-
-                    <select
-                      value={coverLetterFilter}
-                      onChange={(event) =>
-                        setCoverLetterFilter(event.target.value as TrackerCoverLetterFilter)
-                      }
-                      aria-label="Filter status draf surat lamaran"
-                      className="col-span-2 min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:col-span-1 sm:min-h-[38px]"
-                    >
-                      <option value="all">Semua Surat</option>
-                      <option value="with_draft">Ada Draf Surat</option>
-                      <option value="without_draft">Belum Ada Draf</option>
-                    </select>
-
-                    <select
-                      value={sortBy}
-                      onChange={(event) => setSortBy(event.target.value as TrackerSortOption)}
-                      aria-label="Urutkan daftar lamaran"
-                      className="hidden min-h-[38px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:block"
-                    >
-                      {TRACKER_SORT_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          Urutkan: {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* View Switcher */}
-                  <fieldset className="inline-flex w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-1 sm:w-auto">
-                    <legend className="sr-only">Pilih tampilan pelacak</legend>
-                    <button
-                      type="button"
-                      aria-pressed={viewMode === "kanban"}
-                      onClick={() => handleViewModeChange("kanban")}
-                      className={cn(
-                        "inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[34px] sm:flex-initial",
-                        viewMode === "kanban"
-                          ? "bg-white text-[#0F766E] shadow-xs"
-                          : "text-[#5B6779] hover:text-[#111827]",
-                      )}
-                    >
-                      <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Kanban</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-pressed={viewMode === "list"}
-                      onClick={() => handleViewModeChange("list")}
-                      className={cn(
-                        "inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[34px] sm:flex-initial",
-                        viewMode === "list"
-                          ? "bg-white text-[#0F766E] shadow-xs"
-                          : "text-[#5B6779] hover:text-[#111827]",
-                      )}
-                    >
-                      <List className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Daftar</span>
-                    </button>
-                  </fieldset>
+                  <select
+                    value={sortBy}
+                    onChange={(event) => setSortBy(event.target.value as TrackerSortOption)}
+                    aria-label="Urutkan daftar lamaran (seluler)"
+                    className="min-h-[44px] min-w-0 flex-1 cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
+                  >
+                    {TRACKER_SORT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        Urutkan: {opt.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
+
+                {/* Secondary filters (toggleable on mobile, row 2 on sm-lg, inline on xl+) */}
+                <div
+                  className={cn(
+                    "order-3 gap-2 sm:flex sm:w-full sm:flex-wrap sm:items-center xl:order-2 xl:w-auto xl:flex-nowrap",
+                    showMobileFilters ? "grid grid-cols-2" : "hidden",
+                  )}
+                >
+                  <select
+                    value={portalFilter}
+                    onChange={(event) => setPortalFilter(event.target.value)}
+                    aria-label="Filter portal lowongan"
+                    className="min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
+                  >
+                    <option value="all">Semua Portal</option>
+                    {availablePortals.map((portal) => (
+                      <option key={portal} value={portal}>
+                        {getPortalDisplayLabel(portal)}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={workModeFilter}
+                    onChange={(event) =>
+                      setWorkModeFilter(event.target.value as TrackerWorkModeFilter)
+                    }
+                    aria-label="Filter sistem kerja"
+                    className="min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:min-h-[38px]"
+                  >
+                    <option value="all">Semua Sistem</option>
+                    {WORK_MODES.map((wm) => (
+                      <option key={wm} value={wm}>
+                        {WORK_MODE_LABELS[wm]}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={coverLetterFilter}
+                    onChange={(event) =>
+                      setCoverLetterFilter(event.target.value as TrackerCoverLetterFilter)
+                    }
+                    aria-label="Filter status draf surat lamaran"
+                    className="col-span-2 min-h-[44px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:col-span-1 sm:min-h-[38px]"
+                  >
+                    <option value="all">Semua Surat</option>
+                    <option value="with_draft">Ada Draf Surat</option>
+                    <option value="without_draft">Belum Ada Draf</option>
+                  </select>
+
+                  <select
+                    value={sortBy}
+                    onChange={(event) => setSortBy(event.target.value as TrackerSortOption)}
+                    aria-label="Urutkan daftar lamaran"
+                    className="hidden min-h-[38px] cursor-pointer rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:block"
+                  >
+                    {TRACKER_SORT_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        Urutkan: {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* View Switcher */}
+                <fieldset className="order-4 inline-flex w-full rounded-lg border border-[#E5E7EB] bg-[#F8FAFC] p-1 sm:order-2 sm:w-auto sm:shrink-0 xl:order-3">
+                  <legend className="sr-only">Pilih tampilan pelacak</legend>
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "kanban"}
+                    onClick={() => handleViewModeChange("kanban")}
+                    className={cn(
+                      "inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[34px] sm:flex-initial",
+                      viewMode === "kanban"
+                        ? "bg-white text-[#0F766E] shadow-xs"
+                        : "text-[#5B6779] hover:text-[#111827]",
+                    )}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Kanban</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "list"}
+                    onClick={() => handleViewModeChange("list")}
+                    className={cn(
+                      "inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors sm:min-h-[34px] sm:flex-initial",
+                      viewMode === "list"
+                        ? "bg-white text-[#0F766E] shadow-xs"
+                        : "text-[#5B6779] hover:text-[#111827]",
+                    )}
+                  >
+                    <List className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Daftar</span>
+                  </button>
+                </fieldset>
               </div>
 
               {/* Status Filter Pills (hidden on mobile Kanban where stage tabs already sit directly above cards) */}
@@ -1556,7 +1674,7 @@ export function TrackerWorkspace({
                   viewMode === "kanban" ? "hidden md:flex" : "flex",
                 )}
               >
-                <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:overflow-visible sm:pb-0">
                   <button
                     type="button"
                     aria-pressed={statusFilter === "all"}
@@ -1577,7 +1695,7 @@ export function TrackerWorkspace({
                           : "bg-[#F1F5F9] text-[#475569]",
                       )}
                     >
-                      {pipelineMetrics.totalAll}
+                      {stageTabTotal}
                     </span>
                   </button>
 
@@ -1618,7 +1736,7 @@ export function TrackerWorkspace({
                         />
                         <span>{col.shortLabel}</span>
                         <span className="tnum-strict rounded-full bg-[#F1F5F9] px-1.5 py-0.2 text-[11px] text-[#475569]">
-                          {statusCounts[col.status]}
+                          {stageTabCounts[col.status]}
                         </span>
                       </button>
                     );
@@ -1646,7 +1764,7 @@ export function TrackerWorkspace({
                       <button
                         type="button"
                         onClick={() => setSearchQuery("")}
-                        className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-2.5 text-[11px] font-semibold text-[#0F766E] hover:bg-[#CCFBF1]"
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-3 text-[11px] font-semibold text-[#0F766E] hover:bg-[#CCFBF1] sm:min-h-[28px] sm:px-2.5"
                       >
                         <span>&ldquo;{searchQuery.trim()}&rdquo;</span>
                         <X className="h-3 w-3" aria-hidden="true" />
@@ -1657,7 +1775,7 @@ export function TrackerWorkspace({
                       <button
                         type="button"
                         onClick={() => setPortalFilter("all")}
-                        className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9] sm:min-h-[28px] sm:px-2.5"
                       >
                         <span>Portal: {getPortalDisplayLabel(portalFilter)}</span>
                         <X className="h-3 w-3" aria-hidden="true" />
@@ -1668,7 +1786,7 @@ export function TrackerWorkspace({
                       <button
                         type="button"
                         onClick={() => setWorkModeFilter("all")}
-                        className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9] sm:min-h-[28px] sm:px-2.5"
                       >
                         <span>Sistem: {WORK_MODE_LABELS[workModeFilter]}</span>
                         <X className="h-3 w-3" aria-hidden="true" />
@@ -1679,7 +1797,7 @@ export function TrackerWorkspace({
                       <button
                         type="button"
                         onClick={() => setCoverLetterFilter("all")}
-                        className="inline-flex min-h-[28px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 text-[11px] font-semibold text-[#334155] hover:bg-[#F1F5F9] sm:min-h-[28px] sm:px-2.5"
                       >
                         <span>
                           {coverLetterFilter === "with_draft" ? "Ada Draf Surat" : "Belum Ada Draf"}
@@ -1692,7 +1810,7 @@ export function TrackerWorkspace({
                   <button
                     type="button"
                     onClick={handleResetAllFilters}
-                    className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA] sm:min-h-[32px] sm:px-2"
                   >
                     <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Reset Filter</span>
@@ -1720,47 +1838,118 @@ export function TrackerWorkspace({
                 </Button>
               </div>
             ) : viewMode === "kanban" ? (
-              <div className="space-y-3">
-                {/* Mobile (<768px) Single Active-Stage Tab Selector when statusFilter === "all" */}
-                {statusFilter === "all" ? (
+              <div className="space-y-2.5">
+                {/* Mobile (<768px) Active-Stage Tab Selector (always accessible, even after KPI filter) */}
+                <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden">
+                  {statusFilter !== "all" ? (
+                    <button
+                      type="button"
+                      onClick={() => handleStatusFilterChange("all")}
+                      className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-[#CBD5E1] bg-white px-3 text-xs font-semibold whitespace-nowrap text-[#334155] hover:bg-[#F8FAFC]"
+                    >
+                      <span>Semua</span>
+                      <span className="tnum-strict rounded-full bg-[#F1F5F9] px-1.5 py-0.2 text-[11px] text-[#475569]">
+                        {stageTabTotal}
+                      </span>
+                    </button>
+                  ) : null}
+
                   <div
                     role="tablist"
                     aria-label="Pilih tahap lamaran di tampilan seluler"
-                    className="flex min-w-0 items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden"
+                    className="flex shrink-0 items-center gap-2"
                   >
-                    {TRACKER_COLUMNS.map((col) => {
-                      const isTabActive = mobileActiveStage === col.status;
-                      const stageCount = itemsByStatus[col.status].length;
+                    {TRACKER_COLUMNS.map((col, colIndex) => {
+                      const isTabActive =
+                        statusFilter === "all"
+                          ? mobileActiveStage === col.status
+                          : statusFilter === col.status;
+                      const stageCount = stageTabCounts[col.status];
+                      const isTabDropOver =
+                        dragOverTarget?.scope === "pill" &&
+                        dragOverTarget.status === col.status &&
+                        draggedItem?.status !== col.status;
+                      const isTabEligible =
+                        Boolean(draggingId) && draggedItem?.status !== col.status;
+
+                      function handleMobileTabKeyDown(
+                        event: ReactKeyboardEvent<HTMLButtonElement>,
+                      ) {
+                        let nextIndex: number | null = null;
+                        if (event.key === "ArrowRight") {
+                          nextIndex = (colIndex + 1) % TRACKER_COLUMNS.length;
+                        } else if (event.key === "ArrowLeft") {
+                          nextIndex =
+                            (colIndex - 1 + TRACKER_COLUMNS.length) % TRACKER_COLUMNS.length;
+                        } else if (event.key === "Home") {
+                          nextIndex = 0;
+                        } else if (event.key === "End") {
+                          nextIndex = TRACKER_COLUMNS.length - 1;
+                        }
+                        if (nextIndex === null) {
+                          return;
+                        }
+                        event.preventDefault();
+                        const nextCol = TRACKER_COLUMNS[nextIndex];
+                        if (!nextCol) {
+                          return;
+                        }
+                        const tablist = event.currentTarget.parentElement;
+                        if (statusFilter !== "all") {
+                          handleStatusFilterChange(nextCol.status);
+                        } else {
+                          handleMobileStageChange(nextCol.status);
+                        }
+                        window.requestAnimationFrame(() => {
+                          const targetTab = tablist?.querySelector<HTMLButtonElement>(
+                            `button[role="tab"][data-mobile-stage-tab="${nextCol.status}"]`,
+                          );
+                          targetTab?.focus();
+                        });
+                      }
+
                       return (
                         <button
                           key={col.status}
                           type="button"
                           role="tab"
+                          data-mobile-stage-tab={col.status}
                           aria-selected={isTabActive}
-                          onClick={() => handleMobileStageChange(col.status)}
+                          onKeyDown={handleMobileTabKeyDown}
+                          onClick={() => {
+                            if (statusFilter !== "all") {
+                              handleStatusFilterChange(col.status);
+                            } else {
+                              handleMobileStageChange(col.status);
+                            }
+                          }}
                           onDragEnter={(event) => handleStageDragEnter(event, "pill", col.status)}
                           onDragOver={(event) => handleStageDragOver(event, "pill", col.status)}
                           onDragLeave={(event) => handleStageDragLeave(event, "pill", col.status)}
                           onDrop={(event) => handleStageDrop(event, col.status)}
                           className={cn(
                             "inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors",
-                            isTabActive
-                              ? "border-[#0F766E] bg-[#0F766E] text-white"
-                              : "border-[#E5E7EB] bg-white text-[#334155] hover:bg-[#F8FAFC]",
+                            isTabDropOver
+                              ? "border-[#0F766E] bg-[#CCFBF1] text-[#042F2E] ring-2 ring-[#0F766E]/35"
+                              : isTabEligible
+                                ? "border-dashed border-[#0F766E]/55 bg-[#F0FDFA]/50 text-[#0F766E]"
+                                : isTabActive
+                                  ? "border-[#0F766E] bg-[#0F766E] text-white"
+                                  : "border-[#E5E7EB] bg-white text-[#334155] hover:bg-[#F8FAFC]",
                           )}
                         >
                           <span
                             aria-hidden="true"
                             className={cn(
                               "h-2 w-2 shrink-0 rounded-full",
-                              isTabActive ? "bg-white" : col.dotClass,
+                              isTabActive && !isTabDropOver ? "bg-white" : col.dotClass,
                             )}
                           />
                           <span>{col.shortLabel}</span>
                           <span
                             className={cn(
                               "tnum-strict rounded-full px-1.5 py-0.2 text-[11px]",
-                              isTabActive
+                              isTabActive && !isTabDropOver
                                 ? "bg-white/20 text-white"
                                 : "bg-[#F1F5F9] text-[#475569]",
                             )}
@@ -1771,7 +1960,7 @@ export function TrackerWorkspace({
                       );
                     })}
                   </div>
-                ) : null}
+                </div>
 
                 {/* Subtle Drag & Drop Hint Strip on Desktop */}
                 {visibleColumns.length > 1 ? (
@@ -1824,9 +2013,9 @@ export function TrackerWorkspace({
                     <button
                       type="button"
                       onClick={() => handleStatusFilterChange("all")}
-                      className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-[#99F6E4] bg-[#F0FDFA] px-2.5 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]"
+                      className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-lg border border-[#99F6E4] bg-[#F0FDFA] px-3 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] sm:min-h-[32px] sm:px-2.5"
                     >
-                      <span>Tampilkan Semua 5 Kolom</span>
+                      <span>Lihat Semua Tahap</span>
                     </button>
                   </div>
                 ) : null}
@@ -1835,7 +2024,7 @@ export function TrackerWorkspace({
                 <div
                   ref={kanbanBoardScrollRef}
                   className={cn(
-                    "tracker-kanban-scroll gap-3.5 xl:gap-2.5 min-[1380px]:gap-3.5",
+                    "tracker-kanban-scroll gap-3.5 xl:gap-2.5 wide:gap-3.5",
                     draggingId && "cursor-grabbing",
                     visibleColumns.length === 1
                       ? "grid grid-cols-1"
@@ -1884,7 +2073,7 @@ export function TrackerWorkspace({
                           aria-hidden="true"
                         />
 
-                        <div className="flex flex-1 flex-col p-2.5 xl:p-2 min-[1380px]:p-2.5">
+                        <div className="flex flex-1 flex-col p-2.5 xl:p-2 wide:p-2.5">
                           {/* Flat Column Header (no nested box) */}
                           <div className="mb-3 flex items-start justify-between gap-2 px-0.5">
                             <div className="min-w-0">
@@ -1965,28 +2154,21 @@ export function TrackerWorkspace({
                                     item={item}
                                     mode="kanban"
                                     noteText={noteDrafts[item.id] ?? item.notes ?? ""}
-                                    isNotesOpen={Boolean(expandedNotes[item.id])}
-                                    noteSaveState={noteSaveStates[item.id] ?? "idle"}
                                     isStatusPending={Boolean(pendingStatusIds[item.id])}
                                     isDeletePending={Boolean(pendingDeleteIds[item.id])}
                                     isDragging={draggingId === item.id}
                                     isJustMoved={justMovedId === item.id}
                                     onDragStartCard={handleDragStartCard}
                                     onDragEndCard={handleDragEndCard}
-                                    onStatusChange={(id, next) =>
+                                    onStatusChange={(id, next, opts) =>
                                       void handleStatusChange(id, next, {
                                         showFeedback: true,
                                         highlightCard: true,
+                                        viaGripKeyboard: opts?.viaGripKeyboard,
                                       })
                                     }
                                     onDeleteConfirm={(id) => void handleDeleteApplication(id)}
-                                    onToggleNotes={toggleNotesExpanded}
-                                    onNotesChange={handleNotesChange}
-                                    onNotesBlur={handleNotesBlur}
-                                    onInsertNoteTemplate={handleInsertNoteTemplate}
-                                    onOpenDrawer={(targetItem, tab = "notes") =>
-                                      setDrawerState({ applicationId: targetItem.id, tab })
-                                    }
+                                    onOpenDrawer={handleOpenDrawer}
                                   />
                                 ))}
                               </div>
@@ -2038,8 +2220,6 @@ export function TrackerWorkspace({
                     item={item}
                     mode="list"
                     noteText={noteDrafts[item.id] ?? item.notes ?? ""}
-                    isNotesOpen={Boolean(expandedNotes[item.id])}
-                    noteSaveState={noteSaveStates[item.id] ?? "idle"}
                     isStatusPending={Boolean(pendingStatusIds[item.id])}
                     isDeletePending={Boolean(pendingDeleteIds[item.id])}
                     isJustMoved={justMovedId === item.id}
@@ -2050,13 +2230,7 @@ export function TrackerWorkspace({
                       })
                     }
                     onDeleteConfirm={(id) => void handleDeleteApplication(id)}
-                    onToggleNotes={toggleNotesExpanded}
-                    onNotesChange={handleNotesChange}
-                    onNotesBlur={handleNotesBlur}
-                    onInsertNoteTemplate={handleInsertNoteTemplate}
-                    onOpenDrawer={(targetItem, tab = "notes") =>
-                      setDrawerState({ applicationId: targetItem.id, tab })
-                    }
+                    onOpenDrawer={handleOpenDrawer}
                   />
                 ))}
               </div>
@@ -2095,7 +2269,7 @@ export function TrackerWorkspace({
       {moveFeedback ? (
         <div
           role="status"
-          className="fixed right-4 bottom-4 left-4 z-30 flex items-center justify-between gap-3 rounded-xl border border-[#134E4A] bg-[#042F2E] px-4 py-3 text-xs text-white shadow-proof sm:left-auto sm:max-w-md"
+          className="fixed right-4 bottom-4 left-4 z-30 flex flex-col gap-2.5 rounded-xl border border-[#134E4A] bg-[#042F2E] px-4 py-3 text-xs text-white shadow-proof sm:left-auto sm:max-w-md sm:flex-row sm:items-center sm:justify-between sm:gap-3"
         >
           <div className="min-w-0">
             <p className="truncate font-bold text-white">{moveFeedback.jobTitle}</p>
@@ -2107,7 +2281,7 @@ export function TrackerWorkspace({
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center justify-end gap-1.5">
             {viewMode === "kanban" &&
             statusFilter === "all" &&
             mobileActiveStage !== moveFeedback.toStatus ? (
@@ -2179,8 +2353,11 @@ export function TrackerWorkspace({
       <TrackerDetailDrawer
         item={activeDrawerItem}
         activeTab={drawerState?.tab ?? "notes"}
+        focusNotesRequestKey={drawerState?.focusNotesRequestKey}
         onTabChange={(nextTab) =>
-          setDrawerState((prev) => (prev ? { ...prev, tab: nextTab } : null))
+          setDrawerState((prev) =>
+            prev ? { applicationId: prev.applicationId, tab: nextTab } : null,
+          )
         }
         onClose={() => {
           flushPendingNotes();

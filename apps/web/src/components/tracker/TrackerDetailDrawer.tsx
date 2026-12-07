@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
@@ -82,6 +82,7 @@ export interface TrackerDetailDrawerProps {
   onInsertNoteTemplate: (applicationId: string, snippet: string) => void;
   onDeleteConfirm: (applicationId: string) => void;
   onCoverLetterReady: (jobId: string) => void;
+  focusNotesRequestKey?: number;
 }
 
 function parseJobEnrichment(payload: unknown): DrawerJobEnrichment | null {
@@ -170,14 +171,22 @@ export function TrackerDetailDrawer({
   onInsertNoteTemplate,
   onDeleteConfirm,
   onCoverLetterReady,
+  focusNotesRequestKey,
 }: TrackerDetailDrawerProps) {
   const [enrichment, setEnrichment] = useState<DrawerJobEnrichment | null>(null);
   const [isLoadingJob, setIsLoadingJob] = useState<boolean>(false);
   const [jobLoadError, setJobLoadError] = useState<string | null>(null);
   const [confirmingDeleteForId, setConfirmingDeleteForId] = useState<string | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const drawerNotesTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const focusNotesRequestKeyRef = useRef(focusNotesRequestKey);
+  focusNotesRequestKeyRef.current = focusNotesRequestKey;
+  const lastAppliedFocusNotesKeyRef = useRef<number>(0);
 
   const itemId = item?.id ?? null;
   const jobId = item?.jobId ?? null;
@@ -195,7 +204,9 @@ export function TrackerDetailDrawer({
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    closeButtonRef.current?.focus({ preventScroll: true });
+    if (!(focusNotesRequestKeyRef.current && activeTabRef.current === "notes")) {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -204,6 +215,34 @@ export function TrackerDetailDrawer({
           return;
         }
         onCloseRef.current();
+        return;
+      }
+
+      if (event.key === "Tab") {
+        const container = drawerRef.current;
+        if (!container) {
+          return;
+        }
+        const focusables = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey) {
+          if (document.activeElement === first || !container.contains(document.activeElement)) {
+            event.preventDefault();
+            last?.focus();
+          }
+        } else if (document.activeElement === last || !container.contains(document.activeElement)) {
+          event.preventDefault();
+          first?.focus();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -213,6 +252,31 @@ export function TrackerDetailDrawer({
       previousFocused?.focus({ preventScroll: true });
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== "notes" || !focusNotesRequestKey) {
+      return;
+    }
+    if (lastAppliedFocusNotesKeyRef.current === focusNotesRequestKey) {
+      return;
+    }
+    lastAppliedFocusNotesKeyRef.current = focusNotesRequestKey;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const textarea = drawerNotesTextareaRef.current;
+      if (!textarea) {
+        return;
+      }
+      textarea.focus({ preventScroll: true });
+      const len = textarea.value.length;
+      textarea.setSelectionRange(len, len);
+      textarea.scrollIntoView({ block: "nearest" });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [isOpen, activeTab, focusNotesRequestKey]);
 
   useEffect(() => {
     if (!jobId) {
@@ -307,6 +371,7 @@ export function TrackerDetailDrawer({
       />
 
       <aside
+        ref={drawerRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="tracker-drawer-title"
@@ -324,7 +389,15 @@ export function TrackerDetailDrawer({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Chip variant={colMeta.chipVariant}>{colMeta.label}</Chip>
                   {item.matchOverallScore !== null ? (
-                    <Chip variant={item.matchOverallScore >= 70 ? "match" : "amber"}>
+                    <Chip
+                      variant={
+                        item.matchOverallScore >= 70
+                          ? "match"
+                          : item.matchOverallScore >= 50
+                            ? "amber"
+                            : "neutral"
+                      }
+                    >
                       <span className="tnum-strict">{Math.round(item.matchOverallScore)}%</span>
                       <span>Cocok</span>
                     </Chip>
@@ -454,8 +527,25 @@ export function TrackerDetailDrawer({
             <button
               type="button"
               role="tab"
+              data-drawer-tab="notes"
               aria-selected={activeTab === "notes"}
               onClick={() => onTabChange("notes")}
+              onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
+                if (
+                  event.key === "ArrowRight" ||
+                  event.key === "ArrowLeft" ||
+                  event.key === "End"
+                ) {
+                  event.preventDefault();
+                  const tablist = event.currentTarget.parentElement;
+                  onTabChange("cover-letter");
+                  window.requestAnimationFrame(() => {
+                    tablist
+                      ?.querySelector<HTMLButtonElement>('button[data-drawer-tab="cover-letter"]')
+                      ?.focus();
+                  });
+                }
+              }}
               className={cn(
                 "inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors sm:min-h-[36px]",
                 activeTab === "notes"
@@ -470,8 +560,25 @@ export function TrackerDetailDrawer({
             <button
               type="button"
               role="tab"
+              data-drawer-tab="cover-letter"
               aria-selected={activeTab === "cover-letter"}
               onClick={() => onTabChange("cover-letter")}
+              onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
+                if (
+                  event.key === "ArrowLeft" ||
+                  event.key === "ArrowRight" ||
+                  event.key === "Home"
+                ) {
+                  event.preventDefault();
+                  const tablist = event.currentTarget.parentElement;
+                  onTabChange("notes");
+                  window.requestAnimationFrame(() => {
+                    tablist
+                      ?.querySelector<HTMLButtonElement>('button[data-drawer-tab="notes"]')
+                      ?.focus();
+                  });
+                }
+              }}
               className={cn(
                 "inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors sm:min-h-[36px]",
                 activeTab === "cover-letter"
@@ -637,6 +744,7 @@ export function TrackerDetailDrawer({
                 </div>
 
                 <textarea
+                  ref={drawerNotesTextareaRef}
                   id={`drawer-notes-${item.id}`}
                   rows={6}
                   maxLength={2000}
@@ -653,8 +761,18 @@ export function TrackerDetailDrawer({
                       <button
                         key={tpl.id}
                         type="button"
-                        onClick={() => onInsertNoteTemplate(item.id, tpl.snippet)}
-                        className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] sm:min-h-[28px]"
+                        onClick={() => {
+                          onInsertNoteTemplate(item.id, tpl.snippet);
+                          window.requestAnimationFrame(() => {
+                            const textarea = drawerNotesTextareaRef.current;
+                            if (textarea) {
+                              textarea.focus({ preventScroll: true });
+                              const len = textarea.value.length;
+                              textarea.setSelectionRange(len, len);
+                            }
+                          });
+                        }}
+                        className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-2.5 text-[11px] font-semibold text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] sm:min-h-[28px]"
                       >
                         <Sparkles className="h-3 w-3 text-[#0F766E]" aria-hidden="true" />
                         <span>+ {tpl.label}</span>

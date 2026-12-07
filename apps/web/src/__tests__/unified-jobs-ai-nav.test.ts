@@ -226,6 +226,29 @@ describe("Unified navbar & Lowongan + AI Search integration", () => {
     expect(verifiedAiHtml).toContain("Filter terdeteksi:");
     expect(verifiedAiHtml).toContain("Contoh pencarian:");
     expect(verifiedAiHtml).toContain("Temukan Loker");
+
+    const relaxedChipHtml = renderToStaticMarkup(
+      createElement(SearchCapsule, {
+        activeTab: "ai",
+        onTabChange: vi.fn(),
+        catalogValue: "",
+        onCatalogSearchChange: vi.fn(),
+        aiValue: "frontend hybrid bandung",
+        onAiValueChange: vi.fn(),
+        onAiSubmit: vi.fn(),
+        aiQuota: SAMPLE_QUOTA,
+        detectedChips: [
+          { key: "workMode", value: "hybrid", label: "Hybrid" },
+          { key: "city", value: "Bandung", label: "Bandung" },
+        ],
+        relaxedFilters: ["city"],
+        isAuthenticated: true,
+        isVerifiedUser: true,
+      }),
+    );
+
+    expect(relaxedChipHtml).toContain("(dilonggarkan)");
+    expect(relaxedChipHtml).toContain("line-through");
   });
 
   it("renders AI results with active bookmark support inside the unified Lowongan workspace", () => {

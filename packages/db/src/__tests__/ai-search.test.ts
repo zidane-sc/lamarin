@@ -244,70 +244,46 @@ describe("ai-search repository", () => {
   });
 
   describe("buildRelaxationPlan & buildRelaxationMessage", () => {
-    it("coalesces active filters into four priority tiers and preserves skills", () => {
-      const plan = buildRelaxationPlan({
+    it("uses non-remote priority order (preserving city until after salaryMin, experienceLevel, cluster, and workMode) and pure-remote order with local fallback", () => {
+      // 1) Non-remote (e.g. workMode: null or hybrid): city stays protected until Tier 5
+      const nonRemotePlan = buildRelaxationPlan({
         cluster: "software-it",
         employmentType: "full_time",
         experienceLevel: "junior",
-        workMode: "remote",
-        city: "Jakarta",
+        workMode: "hybrid",
+        city: "Bandung",
         salaryMin: 10_000_000,
         skills: ["Golang", "PostgreSQL"],
       });
 
-      expect(plan).toHaveLength(4);
-      // Tier 1: relax salaryMin + city
-      expect(plan[0]?.relaxedFilters).toEqual(["salaryMin", "city"]);
-      expect(plan[0]?.filters.salaryMin).toBeNull();
-      expect(plan[0]?.filters.city).toBeNull();
-      expect(plan[0]?.filters.workMode).toBe("remote");
-      expect(plan[0]?.filters.experienceLevel).toBe("junior");
-      expect(plan[0]?.filters.employmentType).toBe("full_time");
-      expect(plan[0]?.filters.cluster).toBe("software-it");
-      expect(plan[0]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
-
-      // Tier 2: relax workMode + experienceLevel while preserving employmentType & cluster
-      expect(plan[1]?.relaxedFilters).toEqual(["salaryMin", "city", "workMode", "experienceLevel"]);
-      expect(plan[1]?.filters.workMode).toBeNull();
-      expect(plan[1]?.filters.experienceLevel).toBeNull();
-      expect(plan[1]?.filters.employmentType).toBe("full_time");
-      expect(plan[1]?.filters.cluster).toBe("software-it");
-      expect(plan[1]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
-
-      // Tier 3: relax employmentType while preserving cluster
-      expect(plan[2]?.relaxedFilters).toEqual([
-        "salaryMin",
-        "city",
-        "workMode",
-        "experienceLevel",
-        "employmentType",
+      expect(nonRemotePlan.map((step) => step.relaxedFilters)).toEqual([
+        ["salaryMin"],
+        ["salaryMin", "experienceLevel"],
+        ["salaryMin", "experienceLevel", "cluster"],
+        ["salaryMin", "experienceLevel", "cluster", "workMode"],
+        ["salaryMin", "experienceLevel", "cluster", "workMode", "city"],
+        ["salaryMin", "experienceLevel", "cluster", "workMode", "city", "employmentType"],
       ]);
-      expect(plan[2]?.filters.employmentType).toBeNull();
-      expect(plan[2]?.filters.cluster).toBe("software-it");
-      expect(plan[2]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
+      expect(nonRemotePlan[0]?.filters.city).toBe("Bandung");
+      expect(nonRemotePlan[1]?.filters.city).toBe("Bandung");
+      expect(nonRemotePlan[2]?.filters.city).toBe("Bandung");
+      expect(nonRemotePlan[3]?.filters.city).toBe("Bandung");
+      expect(nonRemotePlan[3]?.filters.workMode).toBeNull();
+      expect(nonRemotePlan[4]?.filters.city).toBeNull();
+      expect(nonRemotePlan[4]?.filters.employmentType).toBe("full_time");
+      expect(nonRemotePlan[5]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
 
-      // Tier 4: relax cluster while still preserving skills
-      expect(plan[3]?.relaxedFilters).toEqual([
-        "salaryMin",
-        "city",
-        "workMode",
-        "experienceLevel",
-        "employmentType",
-        "cluster",
-      ]);
-      expect(plan[3]?.filters.cluster).toBeNull();
-      expect(plan[3]?.filters.skills).toEqual(["Golang", "PostgreSQL"]);
-
-      const coreOnlyPlan = buildRelaxationPlan({
+      // 2) Pure-remote without city: relaxes salaryMin -> experienceLevel -> cluster -> workMode -> employmentType
+      const remoteNoCityPlan = buildRelaxationPlan({
         workMode: "remote",
         cluster: "software-it",
       });
-      expect(coreOnlyPlan).toEqual([
+      expect(remoteNoCityPlan).toEqual([
         {
-          relaxedFilters: ["workMode"],
+          relaxedFilters: ["cluster"],
           filters: {
-            cluster: "software-it",
-            workMode: null,
+            cluster: null,
+            workMode: "remote",
             employmentType: null,
             experienceLevel: null,
             city: null,
@@ -316,7 +292,7 @@ describe("ai-search repository", () => {
           },
         },
         {
-          relaxedFilters: ["workMode", "cluster"],
+          relaxedFilters: ["cluster", "workMode"],
           filters: {
             cluster: null,
             workMode: null,
@@ -328,6 +304,28 @@ describe("ai-search repository", () => {
           },
         },
       ]);
+
+      // 3) Pure-remote WITH city: widens city nationwide first while preserving remote,
+      // then restores city if workMode itself must drop (counterfactual local fallback).
+      const remoteWithCityPlan = buildRelaxationPlan({
+        cluster: "data-analytics",
+        workMode: "remote",
+        city: "Surabaya",
+        salaryMin: 10_000_000,
+      });
+      expect(remoteWithCityPlan.map((step) => step.relaxedFilters)).toEqual([
+        ["salaryMin"],
+        ["salaryMin", "city"],
+        ["salaryMin", "city", "cluster"],
+        ["salaryMin", "workMode"],
+        ["salaryMin", "workMode", "cluster"],
+        ["salaryMin", "workMode", "cluster", "city"],
+      ]);
+      expect(remoteWithCityPlan[1]?.filters.workMode).toBe("remote");
+      expect(remoteWithCityPlan[1]?.filters.city).toBeNull();
+      expect(remoteWithCityPlan[3]?.filters.workMode).toBeNull();
+      expect(remoteWithCityPlan[3]?.filters.city).toBe("Surabaya");
+      expect(remoteWithCityPlan[3]?.filters.cluster).toBe("data-analytics");
     });
 
     it("skips inactive filters and returns empty plan when only skills are active", () => {
@@ -338,25 +336,25 @@ describe("ai-search repository", () => {
       });
       expect(plan).toEqual([]);
 
-      const partialPlan = buildRelaxationPlan({
+      const partialNonRemotePlan = buildRelaxationPlan({
         city: "Bandung",
         workMode: "hybrid",
       });
-      expect(partialPlan).toEqual([
+      expect(partialNonRemotePlan).toEqual([
         {
-          relaxedFilters: ["city"],
+          relaxedFilters: ["workMode"],
           filters: {
             cluster: null,
-            workMode: "hybrid",
+            workMode: null,
             employmentType: null,
             experienceLevel: null,
-            city: null,
+            city: "Bandung",
             skills: [],
             salaryMin: null,
           },
         },
         {
-          relaxedFilters: ["city", "workMode"],
+          relaxedFilters: ["workMode", "city"],
           filters: {
             cluster: null,
             workMode: null,
@@ -1122,8 +1120,8 @@ describe("ai-search repository", () => {
 
       const strictSql = mockState.txExecutedQueries[3]?.sql ?? "";
       const relaxedSql = mockState.txExecutedQueries[7]?.sql ?? "";
-      expect(strictSql).toContain("j.city ILIKE");
-      expect(relaxedSql).not.toContain("j.city ILIKE");
+      expect(strictSql).toContain("j.city ~*");
+      expect(relaxedSql).not.toContain("j.city ~*");
       expect(relaxedSql).toContain("j.work_mode =");
 
       expect(result.usedVectorSearch).toBe(true);
@@ -1140,8 +1138,16 @@ describe("ai-search repository", () => {
     it("falls back to deterministic mode only when all vector passes (including relaxed) return 0 rows", async () => {
       const vec = makeUnitVector();
 
-      // 1) All 3 vector passes (strict + Tier 1 + Tier 2) return 0 rows
+      // 1) All 5 vector passes (strict + 4 remote-with-city steps) return 0 rows
       mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        [],
         undefined,
         undefined,
         undefined,
@@ -1156,8 +1162,14 @@ describe("ai-search repository", () => {
         [],
       ];
 
-      // 2) Deterministic fallback: strict returns 1 row (< 3), Tier 1 (salaryMin + city) returns 4 rows (>= 3)
+      // 2) Deterministic fallback: strict returns 1 row (< 3), Step 1 (salaryMin) returns 1 row (< 3), Step 2 (salaryMin + city) returns 4 rows (>= 3)
       mockState.selectQueue.push(
+        [
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            totalCandidates: 1,
+          }),
+        ],
         [
           makeRawJobRow({
             id: "11111111-1111-4111-8111-111111111111",
@@ -1186,8 +1198,8 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      expect(mockState.txCount).toBe(3);
-      expect(mockState.selectCalls).toHaveLength(2);
+      expect(mockState.txCount).toBe(5);
+      expect(mockState.selectCalls).toHaveLength(3);
 
       expect(result.usedVectorSearch).toBe(false);
       expect(result.iterativeScanApplied).toBe(false);
@@ -1200,13 +1212,13 @@ describe("ai-search repository", () => {
       expect(result.totalCandidates).toBe(4);
     });
 
-    it("stops 4-tier cascade at Tier 2 when results >= 3 while preserving employmentType and cluster", async () => {
+    it("stops non-remote cascade before dropping city while preserving city, employmentType, and cluster", async () => {
       mockState.selectQueue.push(
         // Strict: 0 rows
         [],
-        // Tier 1 (salaryMin + city relaxed): 1 row (< 3)
+        // Tier 1 (salaryMin relaxed, city preserved): 1 row (< 3)
         [makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 1 })],
-        // Tier 2 (workMode + experienceLevel relaxed, employmentType & cluster preserved): 3 rows!
+        // Tier 2 (salaryMin + experienceLevel relaxed, city + employmentType + cluster preserved): 3 rows!
         [
           makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
           makeRawJobRow({ id: "22222222-2222-4222-8222-222222222222", totalCandidates: 3 }),
@@ -1215,13 +1227,12 @@ describe("ai-search repository", () => {
       );
 
       const result = await hybridSearchJobs({
-        query: "magang backend golang remote fresh grad jakarta gaji 10jt",
+        query: "magang backend golang fresh grad jakarta gaji 10jt",
         normalizedQuery: "backend golang",
         roleTerms: ["backend"],
         filters: {
           cluster: "software-it",
           employmentType: "internship",
-          workMode: "remote",
           experienceLevel: "fresh_grad",
           city: "Jakarta",
           salaryMin: 10_000_000,
@@ -1232,7 +1243,7 @@ describe("ai-search repository", () => {
 
       expect(mockState.selectCalls).toHaveLength(3);
       expect(result.relaxed).toBe(true);
-      expect(result.relaxedFilters).toEqual(["salaryMin", "city", "workMode", "experienceLevel"]);
+      expect(result.relaxedFilters).toEqual(["salaryMin", "experienceLevel"]);
 
       const tier2Where = mockState.selectCalls[2]?.whereExpr;
       expect(tier2Where).toBeDefined();
@@ -1240,6 +1251,7 @@ describe("ai-search repository", () => {
         const compiled = dialect.sqlToQuery(tier2Where);
         expect(compiled.sql).toContain("category_cluster");
         expect(compiled.sql).toContain("employment_type");
+        expect(compiled.sql).toContain("city");
         expect(compiled.params).toContain("software-it");
         expect(compiled.params).toContain("internship");
       }
@@ -1424,8 +1436,8 @@ describe("ai-search repository", () => {
       expect(result.relaxedFilters).toEqual(["city"]);
 
       const relaxedVectorQuery = mockState.txExecutedQueries[7];
-      expect(relaxedVectorQuery?.sql).toContain("0.07::float8");
-      expect(relaxedVectorQuery?.params).toContain("%Bandung%");
+      expect(relaxedVectorQuery?.sql).toContain("0.03::float8");
+      expect(relaxedVectorQuery?.params).toContain("(?:^|[^[:alnum:]])Bandung(?:$|[^[:alnum:]])");
     });
 
     it("supports offset pagination on vector & deterministic paths without triggering false relaxation", async () => {
@@ -1742,8 +1754,11 @@ describe("ai-search repository", () => {
 
       expect(mockState.txCount).toBe(2);
       expect(res.relaxed).toBe(true);
-      expect(res.relaxedFilters).toEqual(["salaryMin", "city"]);
+      expect(res.relaxedFilters).toEqual(["salaryMin"]);
       expect(res.items[0]?.title).toBe("Backend Developer Python");
+      const relaxedSalarySql = mockState.txExecutedQueries[7]?.sql ?? "";
+      expect(relaxedSalarySql).toContain("-0.10::float8");
+      expect(relaxedSalarySql).toContain("LEAST(0.88::float8");
     });
 
     it("does not falsely relax city when relaxed pass yields no extra topic matches and prunes off-topic tail on partial-role queries", async () => {
@@ -1827,6 +1842,486 @@ describe("ai-search repository", () => {
         "Content Creator",
       ]);
       expect(res.totalCandidates).toBe(3);
+    });
+
+    it("supports multi-value workModes/employmentTypes, caps relaxed mismatches below 88%, preserves explicit workMode/employmentType when >=2 exact matches exist, and protects non-remote city", async () => {
+      const vec = makeUnitVector();
+
+      // 1) Multi-value workModes emits work_mode = ANY(...) in vector SQL
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            title: "Software Engineer",
+            workMode: "remote",
+            relevanceScore: 86,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "22222222-2222-4222-8222-222222222222",
+            title: "Software Engineer",
+            workMode: "hybrid",
+            relevanceScore: 85,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "33333333-3333-4333-8333-333333333333",
+            title: "Software Developer",
+            workMode: "remote",
+            relevanceScore: 82,
+            totalCandidates: 3,
+          }),
+        ],
+      ];
+
+      const multiModeRes = await hybridSearchJobs({
+        query: "software engineer remote atau hybrid",
+        normalizedQuery: "software engineer",
+        roleTerms: ["software", "engineer"],
+        filters: {
+          cluster: "software-it",
+          workModes: ["remote", "hybrid"],
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      const multiModeSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      expect(multiModeSql).toContain("j.work_mode = ANY(");
+      expect(multiModeRes.relaxed).toBe(false);
+      expect(multiModeRes.items).toHaveLength(3);
+
+      // 2) Pure-remote query with city ("Backend developer remote Bandung"):
+      // relaxes city first while keeping workMode='remote', checks Step 2 (cluster) when <3 rows,
+      // then stops BEFORE dropping workMode='remote' (2 exact matches >= 2) and caps non-Bandung scores <= 88%!
+      mockState.txCount = 0;
+      mockState.txExecutedQueries = [];
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [],
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "44444444-4444-4444-8444-444444444444",
+            title: "Backend Developer (TypeScript / Node.js)",
+            city: "Tangerang",
+            locationRaw: "Tangerang",
+            workMode: "remote",
+            keywordScore: 0.95,
+            relevanceScore: 77,
+            totalCandidates: 14,
+          }),
+          makeRawJobRow({
+            id: "55555555-5555-4555-8555-555555555555",
+            title: "Backend Engineer Python",
+            city: "Yogyakarta",
+            locationRaw: "Yogyakarta",
+            workMode: "remote",
+            keywordScore: 0.85,
+            relevanceScore: 69,
+            totalCandidates: 14,
+          }),
+        ],
+        undefined,
+        undefined,
+        undefined,
+        [],
+      ];
+
+      const remoteBandungRes = await hybridSearchJobs({
+        query: "Backend developer remote Bandung",
+        normalizedQuery: "backend developer",
+        roleTerms: ["backend", "developer"],
+        filters: {
+          cluster: "software-it",
+          workMode: "remote",
+          city: "Bandung",
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(3);
+      expect(remoteBandungRes.relaxed).toBe(true);
+      expect(remoteBandungRes.relaxedFilters).toEqual(["city"]);
+      const relaxedCitySql = mockState.txExecutedQueries[7]?.sql ?? "";
+      expect(relaxedCitySql).toContain("LEAST(0.88::float8");
+
+      // 3) Sparse remote query with 2 exact topic matches checks cluster (still remote)
+      // and stops BEFORE dropping workMode='remote'
+      mockState.txCount = 0;
+      mockState.txExecutedQueries = [];
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "66666666-6666-4666-8666-666666666666",
+            title: "Data Analyst Remote",
+            workMode: "remote",
+            keywordScore: 0.95,
+            relevanceScore: 85,
+            totalCandidates: 2,
+          }),
+          makeRawJobRow({
+            id: "77777777-7777-4777-8777-777777777777",
+            title: "Junior Data Analyst",
+            workMode: "remote",
+            keywordScore: 0.75,
+            relevanceScore: 80,
+            totalCandidates: 2,
+          }),
+        ],
+        undefined,
+        undefined,
+        undefined,
+        [],
+      ];
+
+      const sparseRemoteRes = await hybridSearchJobs({
+        query: "data analyst remote",
+        normalizedQuery: "data analyst",
+        roleTerms: ["data", "analyst"],
+        filters: {
+          cluster: "data-analytics",
+          workMode: "remote",
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(2);
+      expect(sparseRemoteRes.relaxed).toBe(false);
+      expect(sparseRemoteRes.items).toHaveLength(2);
+    });
+
+    it("protects non-remote city after experienceLevel relaxation, uses boundary regex for Bali/Malang, skips off-topic floor passes, and tightens redundant earlier relaxations", async () => {
+      const vec = makeUnitVector();
+
+      // 1) "Backend developer junior di Bandung":
+      // Strict has 3 partial matches (Fullstack / Junior .NET), Tier 1 (experienceLevel relaxed) finds
+      // Backend Developer (Python) in Bandung at 79% -> stops BEFORE relaxing cluster or city!
+      mockState.txCount = 0;
+      mockState.txExecutedQueries = [];
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            title: "Fullstack Developer",
+            city: "Bandung",
+            experienceLevel: "junior",
+            keywordScore: 0.425,
+            relevanceScore: 76,
+            totalCandidates: 5,
+          }),
+          makeRawJobRow({
+            id: "22222222-2222-4222-8222-222222222222",
+            title: "Junior .NET Developer",
+            city: "Bandung",
+            experienceLevel: "junior",
+            keywordScore: 0.425,
+            relevanceScore: 76,
+            totalCandidates: 5,
+          }),
+          makeRawJobRow({
+            id: "33333333-3333-4333-8333-333333333333",
+            title: "Web Developer Full Stack",
+            city: "Bandung",
+            experienceLevel: "junior",
+            keywordScore: 0.425,
+            relevanceScore: 75,
+            totalCandidates: 5,
+          }),
+        ],
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "44444444-4444-4444-8444-444444444444",
+            title: "Backend Developer (Python)",
+            city: "Bandung",
+            experienceLevel: "mid",
+            keywordScore: 0.95,
+            relevanceScore: 79,
+            totalCandidates: 6,
+          }),
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            title: "Fullstack Developer",
+            city: "Bandung",
+            experienceLevel: "junior",
+            keywordScore: 0.425,
+            relevanceScore: 76,
+            totalCandidates: 6,
+          }),
+          makeRawJobRow({
+            id: "22222222-2222-4222-8222-222222222222",
+            title: "Junior .NET Developer",
+            city: "Bandung",
+            experienceLevel: "junior",
+            keywordScore: 0.425,
+            relevanceScore: 76,
+            totalCandidates: 6,
+          }),
+        ],
+        // Tier 2 (experienceLevel + cluster relaxed): same 1 topic match -> must NOT advance to city!
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "44444444-4444-4444-8444-444444444444",
+            title: "Backend Developer (Python)",
+            city: "Bandung",
+            experienceLevel: "mid",
+            keywordScore: 0.95,
+            relevanceScore: 79,
+            totalCandidates: 6,
+          }),
+          makeRawJobRow({
+            id: "11111111-1111-4111-8111-111111111111",
+            title: "Fullstack Developer",
+            city: "Bandung",
+            experienceLevel: "junior",
+            keywordScore: 0.425,
+            relevanceScore: 76,
+            totalCandidates: 6,
+          }),
+          makeRawJobRow({
+            id: "22222222-2222-4222-8222-222222222222",
+            title: "Junior .NET Developer",
+            city: "Bandung",
+            experienceLevel: "junior",
+            keywordScore: 0.425,
+            relevanceScore: 76,
+            totalCandidates: 6,
+          }),
+        ],
+      ];
+
+      const bandungJuniorRes = await hybridSearchJobs({
+        query: "Backend developer junior di Bandung",
+        normalizedQuery: "backend developer",
+        roleTerms: ["backend", "developer"],
+        filters: {
+          cluster: "software-it",
+          experienceLevel: "junior",
+          city: "Bandung",
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(3);
+      expect(bandungJuniorRes.relaxed).toBe(true);
+      expect(bandungJuniorRes.relaxedFilters).toEqual(["experienceLevel"]);
+      expect(bandungJuniorRes.items[0]?.city).toBe("Bandung");
+
+      // 2) Word-boundary city regex for "Bali" excludes Balikpapan/Purbalingga while including Bali area aliases
+      mockState.txCount = 0;
+      mockState.txExecutedQueries = [];
+      mockState.txExecuteResponses = [
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "55555555-5555-4555-8555-555555555555",
+            title: "Digital Marketing Manager",
+            city: "Bali",
+            categoryCluster: "digital-marketing",
+            relevanceScore: 82,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "66666666-6666-4666-8666-666666666666",
+            title: "Digital Marketing Specialist",
+            city: "Gianyar",
+            categoryCluster: "digital-marketing",
+            relevanceScore: 81,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "77777777-7777-4777-8777-777777777777",
+            title: "Tim Digital Marketing",
+            city: "Bali",
+            categoryCluster: "digital-marketing",
+            relevanceScore: 80,
+            totalCandidates: 3,
+          }),
+        ],
+      ];
+
+      await hybridSearchJobs({
+        query: "Digital marketing Bali",
+        normalizedQuery: "digital marketing",
+        roleTerms: ["digital", "marketing"],
+        filters: {
+          cluster: "digital-marketing",
+          city: "Bali",
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      const baliSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const baliParams = mockState.txExecutedQueries[3]?.params ?? [];
+      expect(baliSql).toContain("j.city ~*");
+      expect(baliSql).not.toContain("j.city ILIKE");
+      expect(
+        baliParams.some((p) => typeof p === "string" && p.includes("Bali|Denpasar|Badung|Gianyar")),
+      ).toBe(true);
+
+      // 3) Off-topic floor pass (0 topic matches, < 72% top score) does not block finding real Data Analyst in next tier,
+      // and minimal-relaxation tighten restores redundant "cluster" when all 3 matches belong to data-analytics!
+      mockState.txCount = 0;
+      mockState.txExecutedQueries = [];
+      mockState.txExecuteResponses = [
+        // Strict (hybrid + Semarang + data-analytics): 0 rows
+        undefined,
+        undefined,
+        undefined,
+        [],
+        // Tier 1 (cluster relaxed -> hybrid + Semarang): 3 off-topic Sales rows (0 topic matches, score 55%)
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "88888888-8888-4888-8888-888888888888",
+            title: "Sales Executive Semarang",
+            city: "Semarang",
+            workMode: "hybrid",
+            categoryCluster: "product-ops",
+            keywordScore: 0,
+            relevanceScore: 55,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "99999999-9999-4999-8999-999999999999",
+            title: "Sales Marketing",
+            city: "Semarang",
+            workMode: "hybrid",
+            categoryCluster: "digital-marketing",
+            keywordScore: 0,
+            relevanceScore: 54,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            title: "Business Development",
+            city: "Semarang",
+            workMode: "hybrid",
+            categoryCluster: "product-ops",
+            keywordScore: 0,
+            relevanceScore: 52,
+            totalCandidates: 3,
+          }),
+        ],
+        // Tier 2 (cluster + workMode relaxed -> Semarang onsite): finds Data Analyst in data-analytics!
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+            title: "Data Analyst",
+            city: "Semarang",
+            workMode: "onsite",
+            categoryCluster: "data-analytics",
+            keywordScore: 0.95,
+            relevanceScore: 73,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+            title: "Estimator Interior",
+            city: "Semarang",
+            workMode: "onsite",
+            categoryCluster: "data-analytics",
+            keywordScore: 0.05,
+            relevanceScore: 51,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            title: "Staff Sistem Informasi",
+            city: "Semarang",
+            workMode: "onsite",
+            categoryCluster: "data-analytics",
+            keywordScore: 0.05,
+            relevanceScore: 47,
+            totalCandidates: 3,
+          }),
+        ],
+        // Tighten confirmation pass with cluster='data-analytics' restored: returns same 3 items!
+        undefined,
+        undefined,
+        undefined,
+        [
+          makeRawJobRow({
+            id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+            title: "Data Analyst",
+            city: "Semarang",
+            workMode: "onsite",
+            categoryCluster: "data-analytics",
+            keywordScore: 0.95,
+            relevanceScore: 73,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+            title: "Estimator Interior",
+            city: "Semarang",
+            workMode: "onsite",
+            categoryCluster: "data-analytics",
+            keywordScore: 0.05,
+            relevanceScore: 51,
+            totalCandidates: 3,
+          }),
+          makeRawJobRow({
+            id: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            title: "Staff Sistem Informasi",
+            city: "Semarang",
+            workMode: "onsite",
+            categoryCluster: "data-analytics",
+            keywordScore: 0.05,
+            relevanceScore: 47,
+            totalCandidates: 3,
+          }),
+        ],
+      ];
+
+      const semarangHybridRes = await hybridSearchJobs({
+        query: "Data analyst hybrid Semarang",
+        normalizedQuery: "data analyst",
+        roleTerms: ["data", "analyst"],
+        filters: {
+          cluster: "data-analytics",
+          workMode: "hybrid",
+          city: "Semarang",
+        },
+        queryEmbedding: vec,
+        supportsIterativeScan: true,
+      });
+
+      expect(mockState.txCount).toBe(4);
+      expect(semarangHybridRes.relaxed).toBe(true);
+      expect(semarangHybridRes.relaxedFilters).toEqual(["workMode"]);
+      expect(semarangHybridRes.items[0]?.title).toBe("Data Analyst");
+      expect(semarangHybridRes.items[0]?.city).toBe("Semarang");
     });
   });
 });

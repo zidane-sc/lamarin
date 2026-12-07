@@ -97,7 +97,9 @@ export interface RecordAiUsageLogInput {
 export interface HybridSearchFilters {
   cluster?: CategoryCluster | null;
   workMode?: WorkMode | null;
+  workModes?: WorkMode[] | null;
   employmentType?: EmploymentType | null;
+  employmentTypes?: EmploymentType[] | null;
   experienceLevel?: ExperienceLevel | null;
   city?: string | null;
   skills?: string[];
@@ -156,11 +158,22 @@ export class InvalidSearchVectorError extends Error {
   }
 }
 
-const RELAXATION_TIERS: ReadonlyArray<readonly RelaxedFilterKey[]> = [
-  ["salaryMin", "city"],
-  ["workMode", "experienceLevel"],
-  ["employmentType"],
+const NON_REMOTE_RELAXATION_TIERS: ReadonlyArray<readonly RelaxedFilterKey[]> = [
+  ["salaryMin"],
+  ["experienceLevel"],
   ["cluster"],
+  ["workMode"],
+  ["city"],
+  ["employmentType"],
+];
+
+const PURE_REMOTE_RELAXATION_TIERS: ReadonlyArray<readonly RelaxedFilterKey[]> = [
+  ["salaryMin"],
+  ["city"],
+  ["experienceLevel"],
+  ["cluster"],
+  ["workMode"],
+  ["employmentType"],
 ];
 
 const RELAXATION_LABEL_BY_KEY: Readonly<Record<RelaxedFilterKey, string>> = {
@@ -391,6 +404,27 @@ function normalizeUniqueTerms(values: readonly string[] | undefined): string[] {
   return result;
 }
 
+function normalizeUniqueEnumValues<T extends string>(
+  single: T | null | undefined,
+  multi: readonly T[] | null | undefined,
+): T[] {
+  const seen = new Set<T>();
+  const result: T[] = [];
+  if (Array.isArray(multi)) {
+    for (const val of multi) {
+      if (val && !seen.has(val)) {
+        seen.add(val);
+        result.push(val);
+      }
+    }
+  }
+  if (result.length === 0 && single) {
+    seen.add(single);
+    result.push(single);
+  }
+  return result;
+}
+
 function normalizeFilters(filters: HybridSearchFilters): HybridSearchFilters {
   const trimmedCity = filters.city?.trim();
   const normalizedSalaryMin =
@@ -400,10 +434,19 @@ function normalizeFilters(filters: HybridSearchFilters): HybridSearchFilters {
       ? Math.trunc(filters.salaryMin)
       : null;
 
+  const effectiveWorkModes = normalizeUniqueEnumValues(filters.workMode, filters.workModes);
+  const effectiveEmploymentTypes = normalizeUniqueEnumValues(
+    filters.employmentType,
+    filters.employmentTypes,
+  );
+
   return {
     cluster: filters.cluster ?? null,
-    workMode: filters.workMode ?? null,
-    employmentType: filters.employmentType ?? null,
+    workMode: effectiveWorkModes.length === 1 ? (effectiveWorkModes[0] ?? null) : null,
+    ...(effectiveWorkModes.length > 1 ? { workModes: effectiveWorkModes } : {}),
+    employmentType:
+      effectiveEmploymentTypes.length === 1 ? (effectiveEmploymentTypes[0] ?? null) : null,
+    ...(effectiveEmploymentTypes.length > 1 ? { employmentTypes: effectiveEmploymentTypes } : {}),
     experienceLevel: filters.experienceLevel ?? null,
     city: trimmedCity && trimmedCity.length > 0 ? trimmedCity : null,
     skills: normalizeUniqueTerms(filters.skills),
@@ -422,31 +465,97 @@ function isFilterActive(filters: HybridSearchFilters, key: RelaxedFilterKey): bo
     case "city":
       return typeof filters.city === "string" && filters.city.trim().length > 0;
     case "workMode":
-      return Boolean(filters.workMode);
+      return normalizeUniqueEnumValues(filters.workMode, filters.workModes).length > 0;
     case "experienceLevel":
       return Boolean(filters.experienceLevel);
     case "employmentType":
-      return Boolean(filters.employmentType);
+      return normalizeUniqueEnumValues(filters.employmentType, filters.employmentTypes).length > 0;
     case "cluster":
       return Boolean(filters.cluster);
   }
 }
 
+function isPureRemoteFilter(filters: HybridSearchFilters): boolean {
+  const effectiveWorkModes = normalizeUniqueEnumValues(filters.workMode, filters.workModes);
+  return effectiveWorkModes.length === 1 && effectiveWorkModes[0] === "remote";
+}
+
+function applyRelaxationKey(
+  filters: HybridSearchFilters,
+  key: RelaxedFilterKey,
+): HybridSearchFilters {
+  const next: HybridSearchFilters = {
+    ...filters,
+    [key]: null,
+  };
+  if (key === "workMode") {
+    delete next.workModes;
+  } else if (key === "employmentType") {
+    delete next.employmentTypes;
+  }
+  return next;
+}
+
 export function buildRelaxationPlan(filters: HybridSearchFilters): RelaxationStep[] {
   const baseFilters = normalizeFilters(filters);
+  const pureRemote = isPureRemoteFilter(baseFilters);
+  const hasActiveCity = isFilterActive(baseFilters, "city");
+  const tiers = pureRemote ? PURE_REMOTE_RELAXATION_TIERS : NON_REMOTE_RELAXATION_TIERS;
   const steps: RelaxationStep[] = [];
   const relaxedSoFar: RelaxedFilterKey[] = [];
   let workingFilters: HybridSearchFilters = { ...baseFilters };
 
-  for (const tierKeys of RELAXATION_TIERS) {
+  // When a pure-remote search with a city runs out of remote matches across the country
+  // and must drop `workMode`, first restore `city` (plus intermediate filters) so a query
+  // like "data analyst remote Surabaya" keeps Surabaya instead of widening both city & mode.
+  const insertLocalFallbackBeforeWorkModeDrop = pureRemote && hasActiveCity;
+
+  for (const tierKeys of tiers) {
+    if (insertLocalFallbackBeforeWorkModeDrop && tierKeys.includes("workMode")) {
+      const localWorking: HybridSearchFilters = {
+        ...baseFilters,
+        ...(isFilterActive(baseFilters, "salaryMin") ? { salaryMin: null } : {}),
+        workMode: null,
+      };
+      delete localWorking.workModes;
+      const localRelaxedSoFar: RelaxedFilterKey[] = [
+        ...(isFilterActive(baseFilters, "salaryMin") ? (["salaryMin"] as const) : []),
+        "workMode",
+      ];
+      steps.push({
+        relaxedFilters: [...localRelaxedSoFar],
+        filters: { ...localWorking },
+      });
+
+      let branchFilters: HybridSearchFilters = { ...localWorking };
+      const branchRelaxed: RelaxedFilterKey[] = [...localRelaxedSoFar];
+      for (const localTierKeys of NON_REMOTE_RELAXATION_TIERS) {
+        if (localTierKeys.includes("salaryMin") || localTierKeys.includes("workMode")) {
+          continue;
+        }
+        const added: RelaxedFilterKey[] = [];
+        for (const key of localTierKeys) {
+          if (isFilterActive(branchFilters, key)) {
+            added.push(key);
+            branchFilters = applyRelaxationKey(branchFilters, key);
+          }
+        }
+        if (added.length > 0) {
+          branchRelaxed.push(...added);
+          steps.push({
+            relaxedFilters: [...branchRelaxed],
+            filters: { ...branchFilters },
+          });
+        }
+      }
+      break;
+    }
+
     const tierRelaxedKeys: RelaxedFilterKey[] = [];
     for (const key of tierKeys) {
       if (isFilterActive(workingFilters, key)) {
         tierRelaxedKeys.push(key);
-        workingFilters = {
-          ...workingFilters,
-          [key]: null,
-        };
+        workingFilters = applyRelaxationKey(workingFilters, key);
       }
     }
 
@@ -1433,12 +1542,32 @@ function buildSqlTextArray(values: readonly string[]): SQL {
   )}]::text[]`;
 }
 
+function escapePosixRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildCityWordBoundaryPattern(terms: readonly string[]): string {
+  const parts = terms
+    .map((term) => term.trim())
+    .filter((term) => term.length > 0)
+    .map((term) => escapePosixRegexLiteral(term).replace(/\s+/g, "\\s+"));
+  if (parts.length === 0) {
+    return "";
+  }
+  const body = parts.length === 1 ? parts[0] : `(?:${parts.join("|")})`;
+  return `(?:^|[^[:alnum:]])${body}(?:$|[^[:alnum:]])`;
+}
+
 const JAKARTA_SUB_CITY_ALIASES: Readonly<Record<string, readonly string[]>> = {
   "jakarta selatan": ["Jakarta Selatan", "South Jakarta", "Jaksel"],
   "jakarta pusat": ["Jakarta Pusat", "Central Jakarta", "Jakpus"],
   "jakarta barat": ["Jakarta Barat", "West Jakarta", "Jakbar"],
   "jakarta timur": ["Jakarta Timur", "East Jakarta", "Jaktim"],
   "jakarta utara": ["Jakarta Utara", "North Jakarta", "Jakut"],
+};
+
+const CITY_AREA_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  bali: ["Bali", "Denpasar", "Badung", "Gianyar", "Ubud", "Canggu", "Kuta", "Seminyak"],
 };
 
 function buildCityFilterSql(city: string, cityCol: SQL, locationRawCol: SQL): SQL {
@@ -1464,7 +1593,13 @@ function buildCityFilterSql(city: string, cityCol: SQL, locationRawCol: SQL): SQ
     return sql`(${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') OR ${locationRawCol} ILIKE ${cityPattern} ESCAPE '\\' OR ${cityCol} ILIKE ${cityPattern} ESCAPE '\\')`;
   }
 
-  return sql`(${cityCol} ILIKE ${cityPattern} ESCAPE '\\' OR ${locationRawCol} ILIKE ${cityPattern} ESCAPE '\\')`;
+  const areaAliases = Object.hasOwn(CITY_AREA_ALIASES, lower)
+    ? CITY_AREA_ALIASES[lower]
+    : undefined;
+  const boundaryRegex = buildCityWordBoundaryPattern(
+    areaAliases && areaAliases.length > 0 ? areaAliases : [trimmed],
+  );
+  return sql`(${cityCol} ~* ${boundaryRegex} OR ${locationRawCol} ~* ${boundaryRegex})`;
 }
 
 function buildCityMatchBoostSql(
@@ -1494,7 +1629,7 @@ function buildCityMatchBoostSql(
     const exactExpr = sql`(${sql.join(matchChecks, sql` OR `)})`;
     if (isRelaxed) {
       return {
-        boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.08::float8 WHEN ${cityCol} = 'Jakarta' THEN 0.04::float8 ELSE 0::float8 END`,
+        boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.04::float8 WHEN ${cityCol} = 'Jakarta' THEN 0.02::float8 ELSE 0::float8 END`,
         exactMatchOrderExpr: sql`CASE WHEN ${exactExpr} THEN 2 WHEN ${cityCol} = 'Jakarta' THEN 1 ELSE 0 END`,
       };
     }
@@ -1509,7 +1644,7 @@ function buildCityMatchBoostSql(
     const explicitExpr = sql`(${locationRawCol} ILIKE ${jabodetabekPattern} ESCAPE '\\' OR ${cityCol} ILIKE ${jabodetabekPattern} ESCAPE '\\')`;
     if (isRelaxed) {
       return {
-        boostScoreSql: sql<number>`CASE WHEN ${explicitExpr} THEN 0.08::float8 WHEN ${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') THEN 0.05::float8 ELSE 0::float8 END`,
+        boostScoreSql: sql<number>`CASE WHEN ${explicitExpr} THEN 0.04::float8 WHEN ${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') THEN 0.02::float8 ELSE 0::float8 END`,
         exactMatchOrderExpr: sql`CASE WHEN ${explicitExpr} THEN 2 WHEN ${cityCol} IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi') THEN 1 ELSE 0 END`,
       };
     }
@@ -1520,10 +1655,15 @@ function buildCityMatchBoostSql(
   }
 
   if (isRelaxed) {
-    const cityPattern = `%${escapeLikePattern(trimmed)}%`;
-    const exactExpr = sql`(${cityCol} ILIKE ${cityPattern} ESCAPE '\\' OR ${locationRawCol} ILIKE ${cityPattern} ESCAPE '\\')`;
+    const areaAliases = Object.hasOwn(CITY_AREA_ALIASES, lower)
+      ? CITY_AREA_ALIASES[lower]
+      : undefined;
+    const boundaryRegex = buildCityWordBoundaryPattern(
+      areaAliases && areaAliases.length > 0 ? areaAliases : [trimmed],
+    );
+    const exactExpr = sql`(${cityCol} ~* ${boundaryRegex} OR ${locationRawCol} ~* ${boundaryRegex})`;
     return {
-      boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.07::float8 ELSE 0::float8 END`,
+      boostScoreSql: sql<number>`CASE WHEN ${exactExpr} THEN 0.03::float8 ELSE 0::float8 END`,
       exactMatchOrderExpr: sql`CASE WHEN ${exactExpr} THEN 1 ELSE 0 END`,
     };
   }
@@ -1644,10 +1784,6 @@ const SKILL_TEXT_REGEX_PATTERNS: Readonly<Record<string, readonly string[]>> = {
   accurate: ["accurate\\s+online", "accurate\\s+accounting"],
 };
 
-function escapePosixRegexLiteral(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function buildSkillTextRegexPattern(skill: string): string | null {
   const baseLower = skill.trim().toLowerCase();
   if (!baseLower) {
@@ -1693,7 +1829,7 @@ function buildCalibratedVectorSimilaritySql(vecSimExpr: SQL): SQL<number> {
   END`;
 }
 
-function buildRelaxedPreferenceBoostSql(
+function buildRelaxedScoreAdjustment(
   activeFilters: HybridSearchFilters,
   preferredFilters: HybridSearchFilters,
   cols: {
@@ -1704,54 +1840,96 @@ function buildRelaxedPreferenceBoostSql(
     salaryMinCol: SQL;
     salaryMaxCol: SQL;
     salaryCurrencyCol: SQL;
+    cityExactMatchExpr: SQL | null;
   },
-): SQL<number> {
-  const boostTerms: SQL<number>[] = [];
+): { adjustSql: SQL<number>; mismatchConditionSql: SQL | null } {
+  const adjustTerms: SQL<number>[] = [];
+  const mismatchChecks: SQL[] = [];
 
   if (!activeFilters.cluster && preferredFilters.cluster) {
-    boostTerms.push(
-      sql<number>`CASE WHEN ${cols.clusterCol} = ${preferredFilters.cluster} THEN 0.08::float8 ELSE 0::float8 END`,
+    adjustTerms.push(
+      sql<number>`CASE WHEN ${cols.clusterCol} = ${preferredFilters.cluster} THEN 0.02::float8 ELSE -0.08::float8 END`,
     );
+    mismatchChecks.push(sql`${cols.clusterCol} <> ${preferredFilters.cluster}`);
   }
-  if (!activeFilters.workMode && preferredFilters.workMode) {
-    if (preferredFilters.workMode === "remote") {
-      boostTerms.push(
-        sql<number>`CASE WHEN ${cols.workModeCol} = 'remote' THEN 0.08::float8 WHEN ${cols.workModeCol} = 'hybrid' THEN 0.03::float8 ELSE 0::float8 END`,
+
+  const activeWorkModes = normalizeUniqueEnumValues(
+    activeFilters.workMode,
+    activeFilters.workModes,
+  );
+  const preferredWorkModes = normalizeUniqueEnumValues(
+    preferredFilters.workMode,
+    preferredFilters.workModes,
+  );
+  if (activeWorkModes.length === 0 && preferredWorkModes.length > 0) {
+    const preferredModeArraySql = buildSqlTextArray(preferredWorkModes);
+    if (preferredWorkModes.includes("remote") && !preferredWorkModes.includes("hybrid")) {
+      adjustTerms.push(
+        sql<number>`CASE WHEN ${cols.workModeCol} = ANY(${preferredModeArraySql}) THEN 0.02::float8 WHEN ${cols.workModeCol} = 'hybrid' THEN -0.05::float8 ELSE -0.14::float8 END`,
       );
     } else {
-      boostTerms.push(
-        sql<number>`CASE WHEN ${cols.workModeCol} = ${preferredFilters.workMode} THEN 0.08::float8 ELSE 0::float8 END`,
+      adjustTerms.push(
+        sql<number>`CASE WHEN ${cols.workModeCol} = ANY(${preferredModeArraySql}) THEN 0.02::float8 ELSE -0.14::float8 END`,
       );
     }
+    mismatchChecks.push(sql`NOT (${cols.workModeCol} = ANY(${preferredModeArraySql}))`);
   }
-  if (!activeFilters.employmentType && preferredFilters.employmentType) {
-    boostTerms.push(
-      sql<number>`CASE WHEN ${cols.employmentTypeCol} = ${preferredFilters.employmentType} THEN 0.10::float8 ELSE 0::float8 END`,
+
+  const activeEmpTypes = normalizeUniqueEnumValues(
+    activeFilters.employmentType,
+    activeFilters.employmentTypes,
+  );
+  const preferredEmpTypes = normalizeUniqueEnumValues(
+    preferredFilters.employmentType,
+    preferredFilters.employmentTypes,
+  );
+  if (activeEmpTypes.length === 0 && preferredEmpTypes.length > 0) {
+    const preferredEmpArraySql = buildSqlTextArray(preferredEmpTypes);
+    adjustTerms.push(
+      sql<number>`CASE WHEN ${cols.employmentTypeCol} = ANY(${preferredEmpArraySql}) THEN 0.02::float8 ELSE -0.14::float8 END`,
     );
+    mismatchChecks.push(sql`NOT (${cols.employmentTypeCol} = ANY(${preferredEmpArraySql}))`);
   }
+
   if (!activeFilters.experienceLevel && preferredFilters.experienceLevel) {
-    boostTerms.push(
-      sql<number>`CASE WHEN ${cols.experienceLevelCol} = ${preferredFilters.experienceLevel} THEN 0.06::float8 ELSE 0::float8 END`,
+    adjustTerms.push(
+      sql<number>`CASE WHEN ${cols.experienceLevelCol} = ${preferredFilters.experienceLevel} THEN 0.02::float8 ELSE -0.06::float8 END`,
     );
+    mismatchChecks.push(sql`${cols.experienceLevelCol} <> ${preferredFilters.experienceLevel}`);
   }
+
+  if (!activeFilters.city && preferredFilters.city?.trim() && cols.cityExactMatchExpr) {
+    adjustTerms.push(
+      sql<number>`CASE WHEN (${cols.cityExactMatchExpr}) = 0 THEN -0.05::float8 ELSE 0::float8 END`,
+    );
+    mismatchChecks.push(sql`(${cols.cityExactMatchExpr}) = 0`);
+  }
+
   if (
     !(typeof activeFilters.salaryMin === "number" && activeFilters.salaryMin > 0) &&
     typeof preferredFilters.salaryMin === "number" &&
     preferredFilters.salaryMin > 0
   ) {
     const minSal = Math.trunc(preferredFilters.salaryMin);
-    boostTerms.push(
-      sql<number>`CASE WHEN ${cols.salaryCurrencyCol} = 'IDR' AND (${cols.salaryMaxCol} >= ${minSal} OR ${cols.salaryMinCol} >= ${minSal}) THEN 0.06::float8 ELSE 0::float8 END`,
+    const meetsSalarySql = sql`${cols.salaryCurrencyCol} = 'IDR' AND (${cols.salaryMaxCol} >= ${minSal} OR ${cols.salaryMinCol} >= ${minSal})`;
+    const disclosedBelowSql = sql`((${cols.salaryMinCol} IS NOT NULL OR ${cols.salaryMaxCol} IS NOT NULL) AND NOT (${meetsSalarySql}))`;
+    adjustTerms.push(
+      sql<number>`CASE WHEN ${meetsSalarySql} THEN 0.04::float8 WHEN ${disclosedBelowSql} THEN -0.10::float8 ELSE 0::float8 END`,
     );
+    mismatchChecks.push(disclosedBelowSql);
   }
 
-  if (boostTerms.length === 0) {
-    return sql<number>`0::float8`;
-  }
-  if (boostTerms.length === 1) {
-    return boostTerms[0] ?? sql<number>`0::float8`;
-  }
-  return sql<number>`(${sql.join(boostTerms, sql` + `)})`;
+  const adjustSql =
+    adjustTerms.length === 0
+      ? sql<number>`0::float8`
+      : adjustTerms.length === 1
+        ? (adjustTerms[0] ?? sql<number>`0::float8`)
+        : sql<number>`(${sql.join(adjustTerms, sql` + `)})`;
+
+  const mismatchConditionSql =
+    mismatchChecks.length > 0 ? sql.join(mismatchChecks, sql` OR `) : null;
+
+  return { adjustSql, mismatchConditionSql };
 }
 
 function buildActiveSalaryBoostSql(
@@ -1779,23 +1957,48 @@ function buildVectorFilterClauses(filters: HybridSearchFilters): SQL[] {
   if (filters.cluster) {
     clauses.push(sql`j.category_cluster = ${filters.cluster}`);
   }
-  if (filters.workMode) {
-    clauses.push(sql`j.work_mode = ${filters.workMode}`);
+  const effectiveWorkModes = normalizeUniqueEnumValues(filters.workMode, filters.workModes);
+  if (effectiveWorkModes.length === 1 && effectiveWorkModes[0]) {
+    clauses.push(sql`j.work_mode = ${effectiveWorkModes[0]}`);
+  } else if (effectiveWorkModes.length > 1) {
+    clauses.push(sql`j.work_mode = ANY(${buildSqlTextArray(effectiveWorkModes)})`);
   }
-  if (filters.employmentType && filters.experienceLevel) {
-    if (filters.employmentType === "internship" && filters.experienceLevel === "fresh_grad") {
-      clauses.push(sql`j.employment_type = 'internship'`);
-      clauses.push(sql`j.experience_level IN ('intern', 'fresh_grad')`);
-    } else if (filters.employmentType !== "internship" && filters.experienceLevel === "intern") {
-      clauses.push(sql`j.employment_type = ${filters.employmentType}`);
-      clauses.push(sql`j.experience_level IN ('intern', 'fresh_grad')`);
+
+  const effectiveEmploymentTypes = normalizeUniqueEnumValues(
+    filters.employmentType,
+    filters.employmentTypes,
+  );
+  if (effectiveEmploymentTypes.length > 0 && filters.experienceLevel) {
+    if (effectiveEmploymentTypes.length === 1 && effectiveEmploymentTypes[0]) {
+      const singleEmp = effectiveEmploymentTypes[0];
+      if (singleEmp === "internship" && filters.experienceLevel === "fresh_grad") {
+        clauses.push(sql`j.employment_type = 'internship'`);
+        clauses.push(sql`j.experience_level IN ('intern', 'fresh_grad')`);
+      } else if (singleEmp !== "internship" && filters.experienceLevel === "intern") {
+        clauses.push(sql`j.employment_type = ${singleEmp}`);
+        clauses.push(sql`j.experience_level IN ('intern', 'fresh_grad')`);
+      } else {
+        clauses.push(sql`j.employment_type = ${singleEmp}`);
+        clauses.push(sql`j.experience_level = ${filters.experienceLevel}`);
+      }
     } else {
-      clauses.push(sql`j.employment_type = ${filters.employmentType}`);
-      clauses.push(sql`j.experience_level = ${filters.experienceLevel}`);
+      clauses.push(sql`j.employment_type = ANY(${buildSqlTextArray(effectiveEmploymentTypes)})`);
+      if (
+        (filters.experienceLevel === "fresh_grad" &&
+          effectiveEmploymentTypes.includes("internship")) ||
+        (filters.experienceLevel === "intern" &&
+          effectiveEmploymentTypes.some((type) => type !== "internship"))
+      ) {
+        clauses.push(sql`j.experience_level IN ('intern', 'fresh_grad')`);
+      } else {
+        clauses.push(sql`j.experience_level = ${filters.experienceLevel}`);
+      }
     }
   } else {
-    if (filters.employmentType) {
-      clauses.push(sql`j.employment_type = ${filters.employmentType}`);
+    if (effectiveEmploymentTypes.length === 1 && effectiveEmploymentTypes[0]) {
+      clauses.push(sql`j.employment_type = ${effectiveEmploymentTypes[0]}`);
+    } else if (effectiveEmploymentTypes.length > 1) {
+      clauses.push(sql`j.employment_type = ANY(${buildSqlTextArray(effectiveEmploymentTypes)})`);
     }
     if (filters.experienceLevel) {
       clauses.push(sql`j.experience_level = ${filters.experienceLevel}`);
@@ -2029,23 +2232,29 @@ async function runVectorSearchPass(
     salaryCurrencyCol: sql`s."salaryCurrency"`,
   });
 
-  const relaxedPrefBoostSql = buildRelaxedPreferenceBoostSql(filters, preferredFilters, {
-    clusterCol: sql`s."categoryCluster"`,
-    workModeCol: sql`s."workMode"`,
-    employmentTypeCol: sql`s."employmentType"`,
-    experienceLevelCol: sql`s."experienceLevel"`,
-    salaryMinCol: sql`s."salaryMin"`,
-    salaryMaxCol: sql`s."salaryMax"`,
-    salaryCurrencyCol: sql`s."salaryCurrency"`,
-  });
+  const { adjustSql: relaxedAdjustSql, mismatchConditionSql: relaxedMismatchSql } =
+    buildRelaxedScoreAdjustment(filters, preferredFilters, {
+      clusterCol: sql`s."categoryCluster"`,
+      workModeCol: sql`s."workMode"`,
+      employmentTypeCol: sql`s."employmentType"`,
+      experienceLevelCol: sql`s."experienceLevel"`,
+      salaryMinCol: sql`s."salaryMin"`,
+      salaryMaxCol: sql`s."salaryMax"`,
+      salaryCurrencyCol: sql`s."salaryCurrency"`,
+      cityExactMatchExpr: isRelaxedCityBoost ? scoredCityBoost.exactMatchOrderExpr : null,
+    });
 
   const combinedCoreSql = hasSkillsFilter
-    ? sql`(${baseCoreScoreSql} + ${skillAdjustSql} + ${activeSalaryBoostSql} + ${relaxedPrefBoostSql})`
-    : sql`(${baseCoreScoreSql} + ${activeSalaryBoostSql} + ${relaxedPrefBoostSql})`;
+    ? sql`(${baseCoreScoreSql} + ${skillAdjustSql} + ${activeSalaryBoostSql} + ${relaxedAdjustSql})`
+    : sql`(${baseCoreScoreSql} + ${activeSalaryBoostSql} + ${relaxedAdjustSql})`;
 
-  const weightedScoreSql = scoredCityBoost.exactMatchOrderExpr
+  const rawWeightedScoreSql = scoredCityBoost.exactMatchOrderExpr
     ? sql`(${combinedCoreSql} + ${scoredCityBoost.boostScoreSql})`
     : combinedCoreSql;
+
+  const weightedScoreSql = relaxedMismatchSql
+    ? sql`CASE WHEN (${relaxedMismatchSql}) THEN LEAST(0.88::float8, ${rawWeightedScoreSql}) ELSE ${rawWeightedScoreSql} END`
+    : rawWeightedScoreSql;
 
   const scoredOrderBySql = scoredCityBoost.exactMatchOrderExpr
     ? sql`"relevanceScore" DESC, ${scoredCityBoost.exactMatchOrderExpr} DESC, s."isFeatured" DESC, s."lastSeenAt" DESC, s."id" DESC`
@@ -2376,7 +2585,8 @@ function buildDeterministicRelevanceScoreSql(
   cityBoostSql: SQL<number>,
   hasCityBoost: boolean,
   activeSalaryBoostSql: SQL<number>,
-  relaxedPrefBoostSql: SQL<number>,
+  relaxedAdjustSql: SQL<number>,
+  relaxedMismatchSql: SQL | null,
 ): SQL<number> {
   const hasSkills = termsCtx.lowerSkills.length > 0;
   const hasTechnicalSkill = termsCtx.lowerSkills.some(
@@ -2398,11 +2608,15 @@ function buildDeterministicRelevanceScoreSql(
     baseRatioSql = sql<number>`(CASE WHEN ${jobs.isFeatured} THEN 0.85::float8 ELSE 0.75::float8 END)`;
   }
 
-  const combinedSql = hasCityBoost
-    ? sql<number>`(${baseRatioSql} + ${activeSalaryBoostSql} + ${relaxedPrefBoostSql} + ${cityBoostSql})`
-    : sql<number>`(${baseRatioSql} + ${activeSalaryBoostSql} + ${relaxedPrefBoostSql})`;
+  const rawCombinedSql = hasCityBoost
+    ? sql<number>`(${baseRatioSql} + ${activeSalaryBoostSql} + ${relaxedAdjustSql} + ${cityBoostSql})`
+    : sql<number>`(${baseRatioSql} + ${activeSalaryBoostSql} + ${relaxedAdjustSql})`;
 
-  return sql<number>`ROUND(LEAST(100, GREATEST(1, ${combinedSql} * 100)))::int`;
+  const finalRatioSql = relaxedMismatchSql
+    ? sql<number>`CASE WHEN (${relaxedMismatchSql}) THEN LEAST(0.88::float8, ${rawCombinedSql}) ELSE ${rawCombinedSql} END`
+    : rawCombinedSql;
+
+  return sql<number>`ROUND(LEAST(100, GREATEST(1, ${finalRatioSql} * 100)))::int`;
 }
 
 function buildDeterministicWhereConditions(
@@ -2414,23 +2628,48 @@ function buildDeterministicWhereConditions(
   if (filters.cluster) {
     conditions.push(eq(jobs.categoryCluster, filters.cluster));
   }
-  if (filters.workMode) {
-    conditions.push(eq(jobs.workMode, filters.workMode));
+  const effectiveWorkModes = normalizeUniqueEnumValues(filters.workMode, filters.workModes);
+  if (effectiveWorkModes.length === 1 && effectiveWorkModes[0]) {
+    conditions.push(eq(jobs.workMode, effectiveWorkModes[0]));
+  } else if (effectiveWorkModes.length > 1) {
+    conditions.push(inArray(jobs.workMode, effectiveWorkModes));
   }
-  if (filters.employmentType && filters.experienceLevel) {
-    if (filters.employmentType === "internship" && filters.experienceLevel === "fresh_grad") {
-      conditions.push(eq(jobs.employmentType, "internship"));
-      conditions.push(inArray(jobs.experienceLevel, ["intern", "fresh_grad"]));
-    } else if (filters.employmentType !== "internship" && filters.experienceLevel === "intern") {
-      conditions.push(eq(jobs.employmentType, filters.employmentType));
-      conditions.push(inArray(jobs.experienceLevel, ["intern", "fresh_grad"]));
+
+  const effectiveEmploymentTypes = normalizeUniqueEnumValues(
+    filters.employmentType,
+    filters.employmentTypes,
+  );
+  if (effectiveEmploymentTypes.length > 0 && filters.experienceLevel) {
+    if (effectiveEmploymentTypes.length === 1 && effectiveEmploymentTypes[0]) {
+      const singleEmp = effectiveEmploymentTypes[0];
+      if (singleEmp === "internship" && filters.experienceLevel === "fresh_grad") {
+        conditions.push(eq(jobs.employmentType, "internship"));
+        conditions.push(inArray(jobs.experienceLevel, ["intern", "fresh_grad"]));
+      } else if (singleEmp !== "internship" && filters.experienceLevel === "intern") {
+        conditions.push(eq(jobs.employmentType, singleEmp));
+        conditions.push(inArray(jobs.experienceLevel, ["intern", "fresh_grad"]));
+      } else {
+        conditions.push(eq(jobs.employmentType, singleEmp));
+        conditions.push(eq(jobs.experienceLevel, filters.experienceLevel));
+      }
     } else {
-      conditions.push(eq(jobs.employmentType, filters.employmentType));
-      conditions.push(eq(jobs.experienceLevel, filters.experienceLevel));
+      conditions.push(inArray(jobs.employmentType, effectiveEmploymentTypes));
+      if (
+        (filters.experienceLevel === "fresh_grad" &&
+          effectiveEmploymentTypes.includes("internship")) ||
+        (filters.experienceLevel === "intern" &&
+          effectiveEmploymentTypes.some((type) => type !== "internship"))
+      ) {
+        conditions.push(inArray(jobs.experienceLevel, ["intern", "fresh_grad"]));
+      } else {
+        conditions.push(eq(jobs.experienceLevel, filters.experienceLevel));
+      }
     }
   } else {
-    if (filters.employmentType) {
-      conditions.push(eq(jobs.employmentType, filters.employmentType));
+    if (effectiveEmploymentTypes.length === 1 && effectiveEmploymentTypes[0]) {
+      conditions.push(eq(jobs.employmentType, effectiveEmploymentTypes[0]));
+    } else if (effectiveEmploymentTypes.length > 1) {
+      conditions.push(inArray(jobs.employmentType, effectiveEmploymentTypes));
     }
     if (filters.experienceLevel) {
       conditions.push(eq(jobs.experienceLevel, filters.experienceLevel));
@@ -2517,15 +2756,17 @@ async function runDeterministicSearchPass(
     salaryMaxCol: sql`${jobs.salaryMax}`,
     salaryCurrencyCol: sql`${jobs.salaryCurrency}`,
   });
-  const relaxedPrefBoostSql = buildRelaxedPreferenceBoostSql(filters, preferredFilters, {
-    clusterCol: sql`${jobs.categoryCluster}`,
-    workModeCol: sql`${jobs.workMode}`,
-    employmentTypeCol: sql`${jobs.employmentType}`,
-    experienceLevelCol: sql`${jobs.experienceLevel}`,
-    salaryMinCol: sql`${jobs.salaryMin}`,
-    salaryMaxCol: sql`${jobs.salaryMax}`,
-    salaryCurrencyCol: sql`${jobs.salaryCurrency}`,
-  });
+  const { adjustSql: relaxedAdjustSql, mismatchConditionSql: relaxedMismatchSql } =
+    buildRelaxedScoreAdjustment(filters, preferredFilters, {
+      clusterCol: sql`${jobs.categoryCluster}`,
+      workModeCol: sql`${jobs.workMode}`,
+      employmentTypeCol: sql`${jobs.employmentType}`,
+      experienceLevelCol: sql`${jobs.experienceLevel}`,
+      salaryMinCol: sql`${jobs.salaryMin}`,
+      salaryMaxCol: sql`${jobs.salaryMax}`,
+      salaryCurrencyCol: sql`${jobs.salaryCurrency}`,
+      cityExactMatchExpr: isRelaxedCityBoost ? cityBoost.exactMatchOrderExpr : null,
+    });
   const relevanceScoreSql = buildDeterministicRelevanceScoreSql(
     termsCtx,
     skillScoreSql,
@@ -2533,7 +2774,8 @@ async function runDeterministicSearchPass(
     cityBoost.boostScoreSql,
     hasCityBoost,
     activeSalaryBoostSql,
-    relaxedPrefBoostSql,
+    relaxedAdjustSql,
+    relaxedMismatchSql,
   );
   const totalCandidatesSql = sql<number>`count(*) OVER ()::int`;
   const orderByClauses = cityBoost.exactMatchOrderExpr
@@ -2809,6 +3051,21 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
       termsCtx.requestedSkills.length > 0 || termsCtx.effectiveTextTerms.length > 0;
     const initialTopicMatches = countStrongTopicMatches(initialPass.items, termsCtx);
     const initialTopScore = initialPass.items[0]?.relevanceScore ?? 0;
+    const pureRemote = isPureRemoteFilter(normalizedFilters);
+    const hasSkillsFilter = termsCtx.requestedSkills.length > 0;
+
+    const hasExplicitModeOrEmployment =
+      normalizeUniqueEnumValues(normalizedFilters.workMode, normalizedFilters.workModes).length >
+        0 ||
+      normalizeUniqueEnumValues(normalizedFilters.employmentType, normalizedFilters.employmentTypes)
+        .length > 0;
+
+    const countStrongLocalPartialMatches = (items: readonly HybridSearchItemDto[]): number => {
+      if (hasSkillsFilter) {
+        return 0;
+      }
+      return items.filter((item) => item.keywordScore >= 0.4 && item.relevanceScore >= 72).length;
+    };
 
     const isBelowCountFloor = effectiveInitialTotal < MIN_RESULTS_BEFORE_RELAXATION;
     const isQualityStarvedNarrowPass =
@@ -2818,7 +3075,8 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
       hasTopicSignal &&
       (initialTopicMatches === 0 ||
         (initialTopicMatches < MIN_RESULTS_BEFORE_RELAXATION && initialTopScore < 75) ||
-        (effectiveInitialTotal < MAX_RESULTS_BEFORE_QUALITY_RELAXATION &&
+        (!hasExplicitModeOrEmployment &&
+          effectiveInitialTotal < MAX_RESULTS_BEFORE_QUALITY_RELAXATION &&
           initialTopicMatches < MIN_RESULTS_BEFORE_RELAXATION));
 
     if (!isBelowCountFloor && !isQualityStarvedNarrowPass) {
@@ -2834,32 +3092,138 @@ export async function hybridSearchJobs(input: HybridSearchInput): Promise<Hybrid
     let bestPass = initialPass;
     let bestTopicMatches = initialTopicMatches;
     let bestRelaxedFilters: RelaxedFilterKey[] = [];
+    let bestFilters: HybridSearchFilters = normalizedFilters;
 
     for (const step of relaxationPlan) {
+      const newlyRelaxesModeOrEmployment =
+        (step.relaxedFilters.includes("workMode") && !bestRelaxedFilters.includes("workMode")) ||
+        (step.relaxedFilters.includes("employmentType") &&
+          !bestRelaxedFilters.includes("employmentType"));
+      const newlyRelaxesNonRemoteCity =
+        !pureRemote && step.relaxedFilters.includes("city") && !bestRelaxedFilters.includes("city");
+
+      const bestTopScore = bestPass.items[0]?.relevanceScore ?? 0;
+      const bestTopicMatchTopScore =
+        bestPass.items.find((item) => isStrongTopicMatch(item, termsCtx))?.relevanceScore ?? 0;
+      const bestStrongLocalMatches = countStrongLocalPartialMatches(bestPass.items);
+
+      if (newlyRelaxesModeOrEmployment && bestPass.items.length >= 2 && bestTopicMatches >= 1) {
+        break;
+      }
+
+      if (
+        newlyRelaxesNonRemoteCity &&
+        bestPass.items.length >= MIN_RESULTS_BEFORE_RELAXATION &&
+        ((bestTopicMatches >= 1 && bestTopicMatchTopScore >= 78) ||
+          bestStrongLocalMatches >= MIN_RESULTS_BEFORE_RELAXATION)
+      ) {
+        break;
+      }
+
       const candidatePass = await runSinglePass(step.filters);
       const candidateTopicMatches = countStrongTopicMatches(candidatePass.items, termsCtx);
+      const candidateTopScore = candidatePass.items[0]?.relevanceScore ?? 0;
 
       if (isBelowCountFloor) {
-        if (
-          candidatePass.items.length > bestPass.items.length ||
-          (candidatePass.items.length === bestPass.items.length &&
-            candidateTopicMatches > bestTopicMatches)
-        ) {
+        const bestHasEnoughRows = bestPass.items.length >= MIN_RESULTS_BEFORE_RELAXATION;
+        const candidateHasEnoughRows = candidatePass.items.length >= MIN_RESULTS_BEFORE_RELAXATION;
+        const shouldAdopt = bestHasEnoughRows
+          ? candidateHasEnoughRows &&
+            (candidateTopicMatches > bestTopicMatches ||
+              (candidateTopicMatches === bestTopicMatches &&
+                bestTopicMatches === 0 &&
+                candidateTopScore > bestTopScore))
+          : candidatePass.items.length > bestPass.items.length ||
+            (candidatePass.items.length === bestPass.items.length &&
+              candidateTopicMatches > bestTopicMatches);
+
+        if (shouldAdopt) {
           bestPass = candidatePass;
           bestTopicMatches = candidateTopicMatches;
           bestRelaxedFilters = step.relaxedFilters;
+          bestFilters = step.filters;
         }
-        if (bestPass.items.length >= MIN_RESULTS_BEFORE_RELAXATION) {
+        const adoptedTopScore = bestPass.items[0]?.relevanceScore ?? 0;
+        const bestIsQualityAcceptable =
+          !hasTopicSignal || bestTopicMatches >= 1 || adoptedTopScore >= 72;
+        if (bestPass.items.length >= MIN_RESULTS_BEFORE_RELAXATION && bestIsQualityAcceptable) {
           break;
         }
       } else {
-        if (candidateTopicMatches > bestTopicMatches) {
+        const relaxesCoreConstraint =
+          step.relaxedFilters.includes("city") ||
+          step.relaxedFilters.includes("workMode") ||
+          step.relaxedFilters.includes("employmentType");
+        const bestHasBaselineRelevance =
+          bestTopicMatches >= 1 || bestStrongLocalMatches >= 1 || bestTopScore >= 72;
+        const isTrivialCoreRelaxation =
+          relaxesCoreConstraint &&
+          bestHasBaselineRelevance &&
+          candidateTopicMatches < 2 &&
+          candidateTopScore < bestTopScore + 5;
+
+        if (!isTrivialCoreRelaxation && candidateTopicMatches > bestTopicMatches) {
           bestPass = candidatePass;
           bestTopicMatches = candidateTopicMatches;
           bestRelaxedFilters = step.relaxedFilters;
+          bestFilters = step.filters;
         }
-        if (bestTopicMatches >= MIN_RESULTS_BEFORE_RELAXATION) {
+        const targetTopicMatches =
+          hasExplicitModeOrEmployment && bestTopicMatches >= 2 ? 2 : MIN_RESULTS_BEFORE_RELAXATION;
+        if (bestTopicMatches >= targetTopicMatches) {
           break;
+        }
+      }
+    }
+
+    // Tighten unnecessary earlier relaxations (cluster / experienceLevel) when a later tier
+    // (such as city or workMode) unlocked enough results that already satisfy those earlier filters.
+    if (bestRelaxedFilters.length >= 2) {
+      const restorableEarlierKeys: Array<"cluster" | "experienceLevel"> = [];
+      if (
+        bestRelaxedFilters.includes("cluster") &&
+        normalizedFilters.cluster &&
+        bestPass.items.filter((item) => item.categoryCluster === normalizedFilters.cluster)
+          .length >= MIN_RESULTS_BEFORE_RELAXATION
+      ) {
+        restorableEarlierKeys.push("cluster");
+      }
+      if (
+        bestRelaxedFilters.includes("experienceLevel") &&
+        normalizedFilters.experienceLevel &&
+        bestPass.items.filter((item) => item.experienceLevel === normalizedFilters.experienceLevel)
+          .length >= MIN_RESULTS_BEFORE_RELAXATION
+      ) {
+        restorableEarlierKeys.push("experienceLevel");
+      }
+
+      if (restorableEarlierKeys.length > 0) {
+        const tightenedFilters: HybridSearchFilters = { ...bestFilters };
+        for (const key of restorableEarlierKeys) {
+          if (key === "cluster") {
+            tightenedFilters.cluster = normalizedFilters.cluster;
+          } else {
+            tightenedFilters.experienceLevel = normalizedFilters.experienceLevel;
+          }
+        }
+        const tightenedPass = await runSinglePass(tightenedFilters);
+        const tightenedTopicMatches = countStrongTopicMatches(tightenedPass.items, termsCtx);
+        const tightenedTopScore = tightenedPass.items[0]?.relevanceScore ?? 0;
+        const bestPassTopScore = bestPass.items[0]?.relevanceScore ?? 0;
+        const minNeededItems = isBelowCountFloor
+          ? Math.min(MIN_RESULTS_BEFORE_RELAXATION, bestPass.items.length)
+          : MIN_RESULTS_BEFORE_RELAXATION;
+        const minNeededTopicMatches = Math.min(bestTopicMatches, MIN_RESULTS_BEFORE_RELAXATION);
+
+        if (
+          tightenedPass.items.length >= minNeededItems &&
+          tightenedTopicMatches >= minNeededTopicMatches &&
+          tightenedTopScore >= bestPassTopScore - 2
+        ) {
+          bestPass = tightenedPass;
+          bestRelaxedFilters = bestRelaxedFilters.filter(
+            (key) => !restorableEarlierKeys.includes(key as "cluster" | "experienceLevel"),
+          );
         }
       }
     }

@@ -3,7 +3,6 @@
 import type { ApplicationStatus } from "@lamarin/db";
 import {
   Archive,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -33,7 +32,6 @@ import { safeExternalUrl } from "@/lib/security/url";
 import {
   APPLICATION_STATUS_LABELS,
   formatShortDateId,
-  NOTE_QUICK_TEMPLATES,
   TRACKER_COLUMN_MAP,
   TRACKER_STATUS_SEQUENCE,
   type TrackerApplicationItem,
@@ -47,29 +45,29 @@ export interface TrackerCardProps {
   item: TrackerApplicationItem;
   mode: TrackerViewMode;
   noteText: string;
-  isNotesOpen: boolean;
-  noteSaveState: NoteSaveState;
   isStatusPending: boolean;
   isDeletePending: boolean;
   isDragging?: boolean;
   isJustMoved?: boolean;
   onDragStartCard?: (event: DragEvent<HTMLElement>, item: TrackerApplicationItem) => void;
   onDragEndCard?: () => void;
-  onStatusChange: (applicationId: string, nextStatus: ApplicationStatus) => void;
+  onStatusChange: (
+    applicationId: string,
+    nextStatus: ApplicationStatus,
+    options?: { viaGripKeyboard?: boolean },
+  ) => void;
   onDeleteConfirm: (applicationId: string) => void;
-  onToggleNotes: (applicationId: string) => void;
-  onNotesChange: (applicationId: string, nextValue: string) => void;
-  onNotesBlur: (applicationId: string) => void;
-  onInsertNoteTemplate: (applicationId: string, snippet: string) => void;
-  onOpenDrawer: (item: TrackerApplicationItem, initialTab?: TrackerDrawerTab) => void;
+  onOpenDrawer: (
+    item: TrackerApplicationItem,
+    initialTab?: TrackerDrawerTab,
+    options?: { focusNotes?: boolean },
+  ) => void;
 }
 
 export function TrackerCard({
   item,
   mode,
   noteText,
-  isNotesOpen,
-  noteSaveState,
   isStatusPending,
   isDeletePending,
   isDragging = false,
@@ -78,31 +76,10 @@ export function TrackerCard({
   onDragEndCard,
   onStatusChange,
   onDeleteConfirm,
-  onToggleNotes,
-  onNotesChange,
-  onNotesBlur,
-  onInsertNoteTemplate,
   onOpenDrawer,
 }: TrackerCardProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const cardRef = useRef<HTMLElement | null>(null);
-  const notesTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const prevNotesOpenRef = useRef<boolean>(isNotesOpen);
-
-  useEffect(() => {
-    const wasOpen = prevNotesOpenRef.current;
-    prevNotesOpenRef.current = isNotesOpen;
-    if (!wasOpen && isNotesOpen) {
-      window.requestAnimationFrame(() => {
-        const textarea = notesTextareaRef.current;
-        if (textarea) {
-          textarea.focus({ preventScroll: true });
-          const len = textarea.value.length;
-          textarea.setSelectionRange(len, len);
-        }
-      });
-    }
-  }, [isNotesOpen]);
 
   useEffect(() => {
     if (!confirmingDelete) {
@@ -133,8 +110,7 @@ export function TrackerCard({
       ? TRACKER_STATUS_SEQUENCE[currentStatusIndex + 1]
       : undefined;
 
-  const canDrag =
-    mode === "kanban" && !isStatusPending && !isDeletePending && !confirmingDelete && !isNotesOpen;
+  const canDrag = mode === "kanban" && !isStatusPending && !isDeletePending && !confirmingDelete;
   const hasNotes = noteText.trim().length > 0;
   const matchScore = item.matchOverallScore !== null ? Math.round(item.matchOverallScore) : null;
 
@@ -152,12 +128,13 @@ export function TrackerCard({
       event.preventDefault();
       return;
     }
-    if (
-      target instanceof HTMLElement &&
-      target.closest("[data-drag-handle='true']") &&
-      cardRef.current
-    ) {
-      event.dataTransfer.setDragImage(cardRef.current, 24, 24);
+    if (cardRef.current) {
+      const rect = cardRef.current.getBoundingClientRect();
+      const offsetX =
+        event.clientX > 0 ? Math.max(12, Math.min(rect.width - 12, event.clientX - rect.left)) : 24;
+      const offsetY =
+        event.clientY > 0 ? Math.max(12, Math.min(rect.height - 12, event.clientY - rect.top)) : 24;
+      event.dataTransfer.setDragImage(cardRef.current, offsetX, offsetY);
     }
     onDragStartCard?.(event, item);
   }
@@ -168,10 +145,10 @@ export function TrackerCard({
     }
     if (event.key === "ArrowLeft" && prevStatus) {
       event.preventDefault();
-      onStatusChange(item.id, prevStatus);
+      onStatusChange(item.id, prevStatus, { viaGripKeyboard: true });
     } else if (event.key === "ArrowRight" && nextStatus) {
       event.preventDefault();
-      onStatusChange(item.id, nextStatus);
+      onStatusChange(item.id, nextStatus, { viaGripKeyboard: true });
     }
   }
 
@@ -186,13 +163,13 @@ export function TrackerCard({
       aria-roledescription={mode === "kanban" ? "Kartu lamaran dapat diseret" : undefined}
       className={cn(
         "group min-w-0 rounded-[12px] border bg-white transition-all duration-150",
-        mode === "kanban" ? "p-2.5 min-[1380px]:p-3" : "p-4 sm:p-5",
+        mode === "kanban" ? "p-2.5 wide:p-3" : "p-4 sm:p-5",
         canDrag && "cursor-grab active:cursor-grabbing",
         isDragging
           ? "scale-[0.98] border-dashed border-[#0F766E] bg-[#F0FDFA]/65 opacity-40 shadow-none"
           : isJustMoved
             ? "border-[#0F766E] bg-[#F0FDFA]/40 ring-2 ring-[#0F766E]/25 shadow-[0_6px_18px_rgba(15,118,110,0.12)]"
-            : "border-[#E5E7EB] shadow-card hover:border-[#99F6E4] hover:shadow-[0_6px_16px_rgba(15,118,110,0.08)]",
+            : "border-[#E5E7EB] shadow-card hover:-translate-y-[1px] hover:border-[#99F6E4] hover:shadow-[0_6px_16px_rgba(15,118,110,0.08)]",
       )}
     >
       <div
@@ -242,7 +219,9 @@ export function TrackerCard({
                       "inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[10.5px] font-bold",
                       matchScore >= 70
                         ? "border-[#86EFAC] bg-[#DCFCE7] text-[#15803D]"
-                        : "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]",
+                        : matchScore >= 50
+                          ? "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]"
+                          : "border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]",
                     )}
                   >
                     <span className="tnum-strict">{matchScore}%</span>
@@ -251,7 +230,7 @@ export function TrackerCard({
               </div>
 
               {/* Kanban Row 2: Full-Width Job Title (+ Archived Badge if needed) */}
-              <div className="mt-2 min-w-0">
+              <div className="mt-1 min-w-0 sm:mt-2">
                 {item.jobStatus === "archived" ? (
                   <div className="mb-1">
                     <Chip
@@ -269,15 +248,15 @@ export function TrackerCard({
                   <Link
                     href={`/jobs/${item.jobId}`}
                     draggable={false}
-                    className="line-clamp-2 transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+                    className="flex min-h-[44px] items-center transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:block sm:min-h-0"
                   >
-                    {item.jobTitle}
+                    <span className="line-clamp-2 min-w-0">{item.jobTitle}</span>
                   </Link>
                 </h3>
               </div>
 
               {/* Kanban Row 3: Fact Strip */}
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#5B6779]">
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[#5B6779] sm:mt-1.5">
                 <span className="inline-flex min-w-0 items-center gap-1">
                   <MapPin className="h-3 w-3 shrink-0 text-[#0F766E]" aria-hidden="true" />
                   <span className="truncate">
@@ -324,9 +303,9 @@ export function TrackerCard({
                       <Link
                         href={`/jobs/${item.jobId}`}
                         draggable={false}
-                        className="line-clamp-2 transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+                        className="flex min-h-[44px] items-center transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:block sm:min-h-0"
                       >
-                        {item.jobTitle}
+                        <span className="line-clamp-2 min-w-0">{item.jobTitle}</span>
                       </Link>
                     </h3>
 
@@ -342,7 +321,9 @@ export function TrackerCard({
                         "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold",
                         matchScore >= 70
                           ? "border-[#86EFAC] bg-[#DCFCE7] text-[#15803D]"
-                          : "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]",
+                          : matchScore >= 50
+                            ? "border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]"
+                            : "border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]",
                       )}
                     >
                       <span className="tnum-strict">{matchScore}%</span>
@@ -378,25 +359,31 @@ export function TrackerCard({
           )}
 
           {/* Soft Signal Chips (Cover Letter & Note Preview) */}
-          {item.hasCoverLetter || (!isNotesOpen && hasNotes) ? (
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {item.hasCoverLetter || hasNotes ? (
+            <div
+              className={cn(
+                "mt-2.5 flex flex-wrap items-center gap-1.5",
+                mode === "list" && "sm:pl-[56px]",
+              )}
+            >
               {item.hasCoverLetter ? (
                 <button
                   type="button"
                   onClick={() => onOpenDrawer(item, "cover-letter")}
-                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-md bg-[#F0FDFA] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[26px] sm:px-2"
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md bg-[#F0FDF4] px-2.5 py-0.5 text-[11px] font-semibold text-[#15803D] transition-colors hover:bg-[#DCFCE7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D] sm:min-h-[26px] sm:px-2"
                 >
                   <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span>Draf Surat ✓</span>
                 </button>
               ) : null}
 
-              {!isNotesOpen && hasNotes ? (
+              {hasNotes ? (
                 <button
                   type="button"
-                  onClick={() => onToggleNotes(item.id)}
-                  title="Klik untuk edit catatan cepat"
-                  className="inline-flex min-h-[36px] max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-[#F1F5F9] px-2.5 py-0.5 text-left text-[11px] text-[#475569] transition-colors hover:bg-[#E2E8F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[26px] sm:px-2"
+                  data-note-preview="true"
+                  onClick={() => onOpenDrawer(item, "notes", { focusNotes: true })}
+                  title="Klik untuk buka & edit catatan di detail"
+                  className="inline-flex min-h-[44px] max-w-full cursor-pointer items-center gap-1.5 rounded-md bg-[#F1F5F9] px-2.5 py-0.5 text-left text-[11px] text-[#475569] transition-colors hover:bg-[#E2E8F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[26px] sm:px-2"
                 >
                   <StickyNote className="h-3 w-3 shrink-0 text-[#0F766E]" aria-hidden="true" />
                   <span className="line-clamp-1">{noteText}</span>
@@ -522,36 +509,15 @@ export function TrackerCard({
 
               {/* Single-Line Compact Utility Row */}
               <div className="flex flex-wrap items-center justify-between gap-1 sm:flex-nowrap">
-                <div className="flex min-w-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onToggleNotes(item.id)}
-                    aria-expanded={isNotesOpen}
-                    title={isNotesOpen ? "Tutup catatan cepat" : "Buka catatan cepat"}
-                    className={cn(
-                      "inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md px-2 text-[11px] font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[28px] sm:px-1.5 min-[1380px]:px-2",
-                      isNotesOpen || hasNotes
-                        ? "bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]"
-                        : "bg-[#F8FAFC] text-[#475569] hover:bg-[#F1F5F9]",
-                    )}
-                  >
-                    <StickyNote className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>Catatan</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenDrawer(item, item.hasCoverLetter ? "cover-letter" : "notes")
-                    }
-                    aria-label={mode === "kanban" ? "Detail & Surat" : undefined}
-                    title="Buka detail, catatan & draf surat"
-                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md bg-[#F0FDFA] px-2 text-[11px] font-semibold whitespace-nowrap text-[#0F766E] transition-colors hover:bg-[#CCFBF1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[28px] sm:px-1.5 min-[1380px]:px-2"
-                  >
-                    <PanelRightOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
-                    <span>{mode === "kanban" ? "Detail" : "Detail & Surat"}</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenDrawer(item, "notes")}
+                  title="Buka detail, catatan & draf surat"
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-md bg-[#F0FDFA] px-2.5 text-[11px] font-semibold whitespace-nowrap text-[#0F766E] transition-colors hover:bg-[#CCFBF1] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[28px]"
+                >
+                  <PanelRightOpen className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>Detail &amp; Surat</span>
+                </button>
 
                 <div className="flex shrink-0 items-center gap-0.5">
                   {safePortalUrl ? (
@@ -562,7 +528,7 @@ export function TrackerCard({
                       draggable={false}
                       aria-label={`Buka lowongan ${item.jobTitle} di portal ${getPortalDisplayLabel(item.sourcePortal)}`}
                       title={`Buka di ${getPortalDisplayLabel(item.sourcePortal)}`}
-                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:h-7 sm:w-[26px] sm:min-h-[28px] sm:min-w-[26px] min-[1380px]:w-7 min-[1380px]:min-w-[28px]"
+                      className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:h-7 sm:w-6 sm:min-h-[28px] sm:min-w-[24px] wide:w-7 wide:min-w-[28px]"
                     >
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
@@ -574,7 +540,7 @@ export function TrackerCard({
                     onClick={() => setConfirmingDelete(true)}
                     aria-label="Hapus lamaran dari pelacak"
                     title="Hapus dari pelacak"
-                    className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-md text-[#94A3B8] transition-colors hover:bg-[#FFF1F2] hover:text-[#BE123C] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#BE123C] sm:h-7 sm:w-[26px] sm:min-h-[28px] sm:min-w-[26px] min-[1380px]:w-7 min-[1380px]:min-w-[28px]"
+                    className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-md text-[#94A3B8] transition-colors hover:bg-[#FFF1F2] hover:text-[#BE123C] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#BE123C] sm:h-7 sm:w-6 sm:min-h-[28px] sm:min-w-[24px] wide:w-7 wide:min-w-[28px]"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -584,74 +550,6 @@ export function TrackerCard({
           )}
         </div>
       </div>
-
-      {/* Expandable Inline Catatan Lamaran with 600ms Debounced Autosave */}
-      {isNotesOpen ? (
-        <div className="mt-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <label htmlFor={`notes-${item.id}`} className="text-xs font-semibold text-[#334155]">
-              Catatan Lamaran
-            </label>
-
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium">
-              {noteSaveState === "saving" ? (
-                <span className="inline-flex items-center gap-1 text-[#0F766E]">
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                  <span>Menyimpan...</span>
-                </span>
-              ) : noteSaveState === "saved" ? (
-                <span className="inline-flex items-center gap-1 text-[#15803D]">
-                  <Check className="h-3 w-3" aria-hidden="true" />
-                  <span>Tersimpan</span>
-                </span>
-              ) : noteSaveState === "dirty" ? (
-                <span className="text-[#64748B]">Menunggu ketikan...</span>
-              ) : noteSaveState === "error" ? (
-                <span className="text-[#BE123C]">Gagal menyimpan</span>
-              ) : (
-                <span className="text-[#64748B]">Simpan otomatis</span>
-              )}
-            </span>
-          </div>
-
-          <textarea
-            ref={notesTextareaRef}
-            id={`notes-${item.id}`}
-            rows={3}
-            maxLength={2000}
-            value={noteText}
-            onChange={(event) => onNotesChange(item.id, event.target.value)}
-            onBlur={() => onNotesBlur(item.id)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                onNotesBlur(item.id);
-                onToggleNotes(item.id);
-              }
-            }}
-            placeholder="Catat kontak rekruter, jadwal wawancara, tautan portofolio, atau evaluasi hasil..."
-            className="w-full resize-y rounded-lg border border-[#D1D5DB] bg-white px-3 py-2 text-xs leading-relaxed text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
-          />
-
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-            <div className="flex flex-wrap items-center gap-1">
-              {NOTE_QUICK_TEMPLATES.slice(0, 2).map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => onInsertNoteTemplate(item.id, tpl.snippet)}
-                  className="inline-flex min-h-[36px] cursor-pointer items-center rounded-md border border-[#CBD5E1] bg-white px-2.5 text-[11px] font-medium text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] sm:min-h-[26px] sm:px-2"
-                >
-                  + {tpl.label}
-                </button>
-              ))}
-            </div>
-            {noteText.length > 1400 ? (
-              <span className="tnum-strict text-[11px] text-[#64748B]">{noteText.length}/2000</span>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
     </article>
   );
 }

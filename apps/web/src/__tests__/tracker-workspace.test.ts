@@ -273,16 +273,10 @@ describe("Tracker utilities & workspace rendering", () => {
         item: firstItem,
         mode: "kanban",
         noteText: firstItem.notes ?? "",
-        isNotesOpen: false,
-        noteSaveState: "idle",
         isStatusPending: false,
         isDeletePending: false,
         onStatusChange: () => {},
         onDeleteConfirm: () => {},
-        onToggleNotes: () => {},
-        onNotesChange: () => {},
-        onNotesBlur: () => {},
-        onInsertNoteTemplate: () => {},
         onOpenDrawer: () => {},
       }),
     );
@@ -292,35 +286,51 @@ describe("Tracker utilities & workspace rendering", () => {
     expect(kanbanCardHtml).toContain("Frontend Engineer Intern");
     expect(kanbanCardHtml).toContain("PT Teknologi Nusantara");
     expect(kanbanCardHtml).toContain("Draf Surat ✓");
+    expect(kanbanCardHtml).toContain('data-note-preview="true"');
+    expect(kanbanCardHtml).toContain("Hubungi Bu Rina HR minggu depan");
+    expect(kanbanCardHtml).toContain("Detail &amp; Surat");
+    expect(kanbanCardHtml).not.toContain(">Catatan<");
+    expect(kanbanCardHtml).toContain("bg-[#DCFCE7]");
+
+    const lowMatchKanbanHtml = renderToStaticMarkup(
+      createElement(TrackerCard, {
+        item: { ...firstItem, matchOverallScore: 42 },
+        mode: "kanban",
+        noteText: "",
+        isStatusPending: false,
+        isDeletePending: false,
+        onStatusChange: () => {},
+        onDeleteConfirm: () => {},
+        onOpenDrawer: () => {},
+      }),
+    );
+    expect(lowMatchKanbanHtml).toContain("42%");
+    expect(lowMatchKanbanHtml).toContain("bg-[#F1F5F9]");
 
     const listCardHtml = renderToStaticMarkup(
       createElement(TrackerCard, {
         item: archivedItem,
         mode: "list",
         noteText: "",
-        isNotesOpen: true,
-        noteSaveState: "saved",
         isStatusPending: false,
         isDeletePending: false,
         onStatusChange: () => {},
         onDeleteConfirm: () => {},
-        onToggleNotes: () => {},
-        onNotesChange: () => {},
-        onNotesBlur: () => {},
-        onInsertNoteTemplate: () => {},
         onOpenDrawer: () => {},
       }),
     );
 
     expect(listCardHtml).toContain('draggable="false"');
     expect(listCardHtml).toContain("Diarsipkan");
-    expect(listCardHtml).toContain("Tersimpan");
-    expect(listCardHtml).toContain("+ Jadwal Wawancara");
+    expect(listCardHtml).toContain("Detail &amp; Surat");
+    expect(listCardHtml).not.toContain(">Catatan<");
+    expect(listCardHtml).not.toContain("Catatan Lamaran");
 
     const drawerHtml = renderToStaticMarkup(
       createElement(TrackerDetailDrawer, {
         item: archivedItem,
         activeTab: "notes",
+        focusNotesRequestKey: 1,
         onTabChange: () => {},
         onClose: () => {},
         noteText: "Catatan interview",
@@ -348,5 +358,7 @@ describe("Tracker utilities & workspace rendering", () => {
     expect(drawerHtml).toContain("Lowongan ini telah diarsipkan");
     expect(drawerHtml).toContain("Ringkasan &amp; Catatan");
     expect(drawerHtml).toContain("Surat Lamaran");
+    expect(drawerHtml).toContain("+ Jadwal Wawancara");
+    expect(drawerHtml).toContain("+ Kontak HR");
   });
 });

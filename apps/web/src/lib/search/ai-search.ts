@@ -66,7 +66,9 @@ export const aiSearchOverridesSchema = z
   .object({
     cluster: z.enum(CATEGORY_CLUSTERS).nullable().optional(),
     workMode: z.enum(WORK_MODES).nullable().optional(),
+    workModes: z.array(z.enum(WORK_MODES)).max(3).optional(),
     employmentType: z.enum(EMPLOYMENT_TYPES).nullable().optional(),
+    employmentTypes: z.array(z.enum(EMPLOYMENT_TYPES)).max(5).optional(),
     experienceLevel: z.enum(EXPERIENCE_LEVELS).nullable().optional(),
     city: safeSearchText(1, 80).nullable().optional(),
     salaryMin: z.number().int().min(0).max(500_000_000).nullable().optional(),
@@ -523,10 +525,53 @@ export function mergeNlFiltersWithOverrides(
   overrides?: AiSearchOverrides,
 ): { filters: HybridSearchFilters; detectedChips: DetectedFilterChip[]; roleTerms: string[] } {
   const effectiveCluster = overrides?.cluster !== undefined ? overrides.cluster : parsed.cluster;
-  const effectiveWorkMode =
-    overrides?.workMode !== undefined ? overrides.workMode : parsed.workMode;
-  const effectiveEmploymentType =
-    overrides?.employmentType !== undefined ? overrides.employmentType : parsed.employmentType;
+
+  const parsedWorkModes: WorkMode[] =
+    parsed.workModes && parsed.workModes.length > 0
+      ? [...parsed.workModes]
+      : parsed.workMode
+        ? [parsed.workMode]
+        : [];
+  const rawWorkModes: readonly WorkMode[] =
+    overrides?.workModes !== undefined
+      ? overrides.workModes
+      : overrides?.workMode !== undefined
+        ? overrides.workMode
+          ? [overrides.workMode]
+          : []
+        : parsedWorkModes;
+  const effectiveWorkModes: WorkMode[] = [];
+  for (const mode of rawWorkModes) {
+    if (!effectiveWorkModes.includes(mode)) {
+      effectiveWorkModes.push(mode);
+    }
+  }
+  const effectiveWorkMode: WorkMode | null =
+    effectiveWorkModes.length === 1 ? (effectiveWorkModes[0] ?? null) : null;
+
+  const parsedEmploymentTypes: EmploymentType[] =
+    parsed.employmentTypes && parsed.employmentTypes.length > 0
+      ? [...parsed.employmentTypes]
+      : parsed.employmentType
+        ? [parsed.employmentType]
+        : [];
+  const rawEmploymentTypes: readonly EmploymentType[] =
+    overrides?.employmentTypes !== undefined
+      ? overrides.employmentTypes
+      : overrides?.employmentType !== undefined
+        ? overrides.employmentType
+          ? [overrides.employmentType]
+          : []
+        : parsedEmploymentTypes;
+  const effectiveEmploymentTypes: EmploymentType[] = [];
+  for (const empType of rawEmploymentTypes) {
+    if (!effectiveEmploymentTypes.includes(empType)) {
+      effectiveEmploymentTypes.push(empType);
+    }
+  }
+  const effectiveEmploymentType: EmploymentType | null =
+    effectiveEmploymentTypes.length === 1 ? (effectiveEmploymentTypes[0] ?? null) : null;
+
   const effectiveExperienceLevel =
     overrides?.experienceLevel !== undefined ? overrides.experienceLevel : parsed.experienceLevel;
 
@@ -551,7 +596,9 @@ export function mergeNlFiltersWithOverrides(
   const filters: HybridSearchFilters = {
     cluster: effectiveCluster,
     workMode: effectiveWorkMode,
+    ...(effectiveWorkModes.length > 1 ? { workModes: effectiveWorkModes } : {}),
     employmentType: effectiveEmploymentType,
+    ...(effectiveEmploymentTypes.length > 1 ? { employmentTypes: effectiveEmploymentTypes } : {}),
     experienceLevel: effectiveExperienceLevel,
     city: effectiveCity,
     salaryMin: effectiveSalaryMin,
@@ -566,21 +613,26 @@ export function mergeNlFiltersWithOverrides(
     };
   }
 
-  const scalarValues: Record<Exclude<DetectedFilterChipKey, "skill">, string | null> = {
-    employmentType: effectiveEmploymentType,
+  const scalarValues: Record<
+    Exclude<DetectedFilterChipKey, "skill" | "workMode" | "employmentType">,
+    string | null
+  > = {
     cluster: effectiveCluster,
-    workMode: effectiveWorkMode,
     experienceLevel: effectiveExperienceLevel,
     city: effectiveCity,
     salaryMin: effectiveSalaryMin !== null ? String(effectiveSalaryMin) : null,
   };
 
+  const effectiveWorkModeSet = new Set<string>(effectiveWorkModes);
+  const effectiveEmploymentTypeSet = new Set<string>(effectiveEmploymentTypes);
   const skillByLower = new Map<string, string>();
   for (const skill of effectiveSkills) {
     skillByLower.set(skill.toLowerCase(), skill);
   }
 
   const emittedScalars = new Set<Exclude<DetectedFilterChipKey, "skill">>();
+  const emittedWorkModes = new Set<string>();
+  const emittedEmploymentTypes = new Set<string>();
   const emittedSkills = new Set<string>();
   const rebuiltChips: DetectedFilterChip[] = [];
 
@@ -589,6 +641,24 @@ export function mergeNlFiltersWithOverrides(
       const normalized = chip.value.trim().toLowerCase();
       if (skillByLower.has(normalized) && !emittedSkills.has(normalized)) {
         emittedSkills.add(normalized);
+        rebuiltChips.push(chip);
+      }
+      continue;
+    }
+
+    if (chip.key === "workMode") {
+      if (effectiveWorkModeSet.has(chip.value) && !emittedWorkModes.has(chip.value)) {
+        emittedWorkModes.add(chip.value);
+        emittedScalars.add("workMode");
+        rebuiltChips.push(chip);
+      }
+      continue;
+    }
+
+    if (chip.key === "employmentType") {
+      if (effectiveEmploymentTypeSet.has(chip.value) && !emittedEmploymentTypes.has(chip.value)) {
+        emittedEmploymentTypes.add(chip.value);
+        emittedScalars.add("employmentType");
         rebuiltChips.push(chip);
       }
       continue;
@@ -610,19 +680,28 @@ export function mergeNlFiltersWithOverrides(
     }
   }
 
-  const scalarOrder: readonly Exclude<DetectedFilterChipKey, "skill">[] = [
-    "employmentType",
-    "cluster",
-    "workMode",
-    "experienceLevel",
-    "city",
-    "salaryMin",
-  ];
+  const hasEmploymentOverride =
+    overrides.employmentTypes !== undefined ||
+    (overrides.employmentType !== undefined && overrides.employmentType !== null);
+  if (hasEmploymentOverride) {
+    for (const empType of effectiveEmploymentTypes) {
+      if (!emittedEmploymentTypes.has(empType)) {
+        emittedEmploymentTypes.add(empType);
+        rebuiltChips.push(formatScalarChip("employmentType", empType));
+      }
+    }
+  }
 
-  const overrideProvidedByKey: Record<Exclude<DetectedFilterChipKey, "skill">, boolean> = {
-    employmentType: overrides.employmentType !== undefined && overrides.employmentType !== null,
+  const scalarOrder: readonly Exclude<
+    DetectedFilterChipKey,
+    "skill" | "workMode" | "employmentType"
+  >[] = ["cluster", "experienceLevel", "city", "salaryMin"];
+
+  const overrideProvidedByKey: Record<
+    Exclude<DetectedFilterChipKey, "skill" | "workMode" | "employmentType">,
+    boolean
+  > = {
     cluster: overrides.cluster !== undefined && overrides.cluster !== null,
-    workMode: overrides.workMode !== undefined && overrides.workMode !== null,
     experienceLevel: overrides.experienceLevel !== undefined && overrides.experienceLevel !== null,
     city: overrides.city !== undefined && effectiveCity !== null,
     salaryMin: overrides.salaryMin !== undefined && effectiveSalaryMin !== null,
@@ -633,6 +712,18 @@ export function mergeNlFiltersWithOverrides(
     if (val !== null && !emittedScalars.has(key) && overrideProvidedByKey[key]) {
       emittedScalars.add(key);
       rebuiltChips.push(formatScalarChip(key, val));
+    }
+  }
+
+  const hasWorkModeOverride =
+    overrides.workModes !== undefined ||
+    (overrides.workMode !== undefined && overrides.workMode !== null);
+  if (hasWorkModeOverride) {
+    for (const mode of effectiveWorkModes) {
+      if (!emittedWorkModes.has(mode)) {
+        emittedWorkModes.add(mode);
+        rebuiltChips.push(formatScalarChip("workMode", mode));
+      }
     }
   }
 
@@ -673,6 +764,48 @@ export function buildOverridesAfterChipRemoval(
     };
   }
 
+  if (chipToRemove.key === "workMode") {
+    const currentModes =
+      currentFilters.workModes && currentFilters.workModes.length > 0
+        ? currentFilters.workModes
+        : currentFilters.workMode
+          ? [currentFilters.workMode]
+          : [];
+    const remainingModes = currentModes.filter((mode) => mode !== chipToRemove.value);
+    if (currentModes.length > 1 || currentOverrides?.workModes !== undefined) {
+      return {
+        ...base,
+        workMode: remainingModes.length === 1 ? (remainingModes[0] ?? null) : null,
+        workModes: remainingModes,
+      };
+    }
+    return {
+      ...base,
+      workMode: null,
+    };
+  }
+
+  if (chipToRemove.key === "employmentType") {
+    const currentTypes =
+      currentFilters.employmentTypes && currentFilters.employmentTypes.length > 0
+        ? currentFilters.employmentTypes
+        : currentFilters.employmentType
+          ? [currentFilters.employmentType]
+          : [];
+    const remainingTypes = currentTypes.filter((type) => type !== chipToRemove.value);
+    if (currentTypes.length > 1 || currentOverrides?.employmentTypes !== undefined) {
+      return {
+        ...base,
+        employmentType: remainingTypes.length === 1 ? (remainingTypes[0] ?? null) : null,
+        employmentTypes: remainingTypes,
+      };
+    }
+    return {
+      ...base,
+      employmentType: null,
+    };
+  }
+
   return {
     ...base,
     [chipToRemove.key]: null,
@@ -683,7 +816,9 @@ export function buildClearAllFiltersOverrides(): AiSearchOverrides {
   return {
     cluster: null,
     workMode: null,
+    workModes: [],
     employmentType: null,
+    employmentTypes: [],
     experienceLevel: null,
     city: null,
     salaryMin: null,

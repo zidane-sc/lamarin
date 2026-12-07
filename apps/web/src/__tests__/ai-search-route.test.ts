@@ -984,5 +984,46 @@ describe("AI search chip override helpers", () => {
       cleared,
     );
     expect(mixedTechCleared.roleTerms).toEqual(["golang"]);
+
+    const multiModeParsed: ParsedNlFilters = {
+      ...DEFAULT_PARSED_FILTERS,
+      cluster: "software-it",
+      workMode: null,
+      workModes: ["remote", "hybrid"],
+      employmentType: null,
+      employmentTypes: [],
+      experienceLevel: null,
+      city: null,
+      salaryMin: null,
+      skills: [],
+      roleTerms: ["software", "engineer"],
+      detectedChips: [
+        { key: "cluster", value: "software-it", label: "Software & IT" },
+        { key: "workMode", value: "remote", label: "Remote" },
+        { key: "workMode", value: "hybrid", label: "Hybrid" },
+      ],
+    };
+
+    const initialMulti = mergeNlFiltersWithOverrides(multiModeParsed);
+    expect(initialMulti.filters.workMode).toBeNull();
+    expect(initialMulti.filters.workModes).toEqual(["remote", "hybrid"]);
+
+    const removeHybridOverride = buildOverridesAfterChipRemoval(initialMulti.filters, undefined, {
+      key: "workMode",
+      value: "hybrid",
+      label: "Hybrid",
+    });
+    expect(removeHybridOverride).toEqual({
+      workMode: "remote",
+      workModes: ["remote"],
+    });
+
+    const afterHybridRemoved = mergeNlFiltersWithOverrides(multiModeParsed, removeHybridOverride);
+    expect(afterHybridRemoved.filters.workMode).toBe("remote");
+    expect(afterHybridRemoved.filters.workModes).toBeUndefined();
+    expect(afterHybridRemoved.detectedChips).toEqual([
+      { key: "cluster", value: "software-it", label: "Software & IT" },
+      { key: "workMode", value: "remote", label: "Remote" },
+    ]);
   });
 });
