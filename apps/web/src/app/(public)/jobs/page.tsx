@@ -23,10 +23,10 @@ export default function JobsCatalogPage({ searchParams }: JobsCatalogPageProps) 
   return (
     <div className="bg-[#F5F7FA]">
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-5 sm:flex-row sm:items-end sm:px-6 sm:py-6 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[1640px] flex-col justify-between gap-3.5 px-4 py-4 sm:flex-row sm:items-end sm:px-5 sm:py-4.5 lg:px-6">
           <div className="max-w-2xl">
             <Chip variant="teal">6 Portal Karier Terkurasi</Chip>
-            <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
+            <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
               Katalog Lowongan Magang &amp; Kerja Pemula
             </h1>
             <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
@@ -62,7 +62,7 @@ export default function JobsCatalogPage({ searchParams }: JobsCatalogPageProps) 
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
+      <section className="mx-auto w-full max-w-[1640px] px-4 py-4 sm:px-5 sm:py-5 lg:px-6">
         <Suspense fallback={<CatalogSectionSkeleton />}>
           <CatalogSectionServer searchParamsPromise={searchParams} />
         </Suspense>

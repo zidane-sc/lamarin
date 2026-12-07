@@ -23,7 +23,7 @@ export function Masthead({ session }: MastheadProps) {
 
   return (
     <header className="sticky top-0 z-40 h-16 w-full border-b border-[#E5E7EB] bg-[#FFFFFF]">
-      <div className="mx-auto flex h-full max-w-[1400px] items-center justify-between gap-3 px-4 sm:px-6 lg:gap-4 lg:px-8">
+      <div className="mx-auto flex h-full w-full max-w-[1840px] items-center justify-between gap-3 px-4 sm:px-5 lg:gap-4 lg:px-7">
         <Link
           href="/"
           className="flex min-h-[44px] min-w-0 shrink-0 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
@@ -38,7 +38,7 @@ export function Masthead({ session }: MastheadProps) {
 
         <nav
           aria-label="Navigasi utama"
-          className="hidden h-full items-center gap-0.5 lg:flex xl:gap-1.5"
+          className="hidden h-full items-center gap-1 lg:flex xl:gap-2"
         >
           {PRIMARY_NAV_ITEMS.map((item) => {
             const active = isNavItemActive(pathname, item);
@@ -47,7 +47,7 @@ export function Masthead({ session }: MastheadProps) {
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "inline-flex h-full items-center whitespace-nowrap border-b-[2.5px] px-2.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0F766E] xl:px-3.5",
+                  "inline-flex h-full items-center whitespace-nowrap border-b-[2.5px] px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0F766E] xl:px-3.5",
                   active
                     ? "border-[#0F766E] font-semibold text-[#0F766E]"
                     : "border-transparent font-medium text-[#334155] hover:bg-[#F8FAFC] hover:text-[#111827]",

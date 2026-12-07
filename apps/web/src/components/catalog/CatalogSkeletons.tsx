@@ -24,8 +24,8 @@ export function CatalogSectionSkeleton() {
       </div>
 
       {/* Sidebar + 6-card grid */}
-      <div className="flex gap-5 xl:gap-6">
-        <aside className="hidden shrink-0 space-y-5 rounded-[12px] border border-[#E5E7EB] bg-white p-4 lg:block lg:w-[256px] xl:w-[264px]">
+      <div className="flex gap-4 xl:gap-5">
+        <aside className="hidden shrink-0 space-y-5 rounded-[12px] border border-[#E5E7EB] bg-white p-4 lg:block lg:w-[248px] wide:w-[258px]">
           <SkeletonBox className="h-5 w-32" />
           <div className="space-y-2.5">
             <SkeletonBox className="h-4 w-28" />
@@ -58,7 +58,7 @@ export function CatalogSectionSkeleton() {
           </div>
         </aside>
 
-        <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2 min-[1360px]:grid-cols-3">
+        <div className="grid min-w-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2 wide:grid-cols-3">
           <JobCardSkeleton />
           <JobCardSkeleton />
           <JobCardSkeleton />
@@ -110,14 +110,14 @@ export function JobDetailSkeleton() {
   return (
     <section
       aria-label="Memuat detail lowongan"
-      className="mx-auto max-w-[1400px] px-4 py-7 sm:px-6 lg:px-8"
+      className="mx-auto w-full max-w-[1640px] px-4 py-6 sm:px-5 lg:px-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 pb-5">
         <SkeletonBox className="h-5 w-48" />
         <SkeletonBox className="h-4 w-56" />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-7">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-6 wide:grid-cols-[minmax(0,1fr)_400px]">
         {/* Main sheet */}
         <div className="rounded-[14px] border border-[#E5E7EB] bg-white p-6 shadow-card sm:p-7">
           <div className="flex items-start gap-4">
@@ -174,7 +174,7 @@ export function StatusPageSkeleton() {
   return (
     <section
       aria-label="Memuat status portal"
-      className="mx-auto max-w-[1400px] space-y-6 px-4 py-6 sm:px-6 lg:px-8"
+      className="mx-auto w-full max-w-[1640px] space-y-6 px-4 py-5 sm:px-5 lg:px-6"
     >
       <div className="space-y-2">
         <SkeletonBox className="h-6 w-40 rounded-full" />

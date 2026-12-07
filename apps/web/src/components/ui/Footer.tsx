@@ -11,7 +11,7 @@ const FOOTER_LINKS = [
 export function Footer() {
   return (
     <footer className="border-t border-[#E5E7EB] bg-[#FFFFFF]">
-      <div className="mx-auto flex max-w-[1400px] flex-col items-start justify-between gap-3 px-4 py-6 sm:flex-row sm:items-center sm:gap-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex w-full max-w-[1640px] flex-col items-start justify-between gap-3 px-4 py-5 sm:flex-row sm:items-center sm:gap-4 sm:px-5 lg:px-6">
         <div className="flex min-w-0 items-center gap-2.5">
           <Link
             href="/"

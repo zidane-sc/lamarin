@@ -45,10 +45,10 @@ export async function HomeFeaturedCatalogSection() {
   return (
     <div className="space-y-6">
       {/* Cluster Quick Links */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:overflow-visible md:pb-0">
         <Link
           href="/jobs"
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#0F766E] bg-[#0F766E] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#115E59] sm:min-h-[38px]"
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#0F766E] bg-[#0F766E] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#115E59] sm:min-h-[38px]"
         >
           <span>Semua Bidang</span>
           <span className="tnum-strict rounded-full bg-white/20 px-1.5 py-0.5 text-[11px]">
@@ -62,7 +62,7 @@ export async function HomeFeaturedCatalogSection() {
             <Link
               key={cluster}
               href={`/jobs?cluster=${cluster}`}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-white px-3.5 text-xs font-semibold text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] sm:min-h-[38px]"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E5E7EB] bg-white px-3.5 text-xs font-semibold text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] sm:min-h-[38px]"
             >
               <span>{CLUSTER_META[cluster].label}</span>
               <span className="tnum-strict rounded-full bg-[#EEF2F6] px-1.5 py-0.5 text-[11px] text-[#5B6779]">

@@ -146,7 +146,7 @@ export default function CaraKerjaPage() {
     <div className="bg-[#F5F7FA]">
       {/* Hero Section */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto grid max-w-[1400px] items-center gap-8 px-4 py-8 sm:px-6 sm:py-10 lg:grid-cols-12 lg:gap-12 lg:px-8">
+        <div className="mx-auto grid w-full max-w-[1640px] items-center gap-8 px-4 py-7 sm:px-5 sm:py-9 lg:grid-cols-12 lg:gap-10 lg:px-6">
           <div className="min-w-0 lg:col-span-7">
             <Chip variant="teal">Transparansi AI &amp; Katalog</Chip>
             <h1 className="mt-3 text-2xl font-extrabold leading-[1.18] tracking-tight text-[#111827] sm:text-3xl lg:text-[38px]">
@@ -223,7 +223,7 @@ export default function CaraKerjaPage() {
         </div>
       </section>
 
-      <div className="mx-auto max-w-[1400px] space-y-10 px-4 py-8 sm:px-6 sm:py-10 lg:px-8">
+      <div className="mx-auto w-full max-w-[1640px] space-y-10 px-4 py-7 sm:px-5 sm:py-9 lg:px-6">
         {/* Section 1: 3-Stage AI CV Review */}
         <section aria-labelledby="cv-pipeline-heading">
           <div className="max-w-2xl">

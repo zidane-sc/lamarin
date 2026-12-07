@@ -149,9 +149,9 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
 
   return (
     <div className="bg-[#F5F7FA]">
-      <section className="mx-auto max-w-[1400px] px-4 pt-6 pb-24 sm:px-6 lg:px-8 lg:pb-10">
+      <section className="mx-auto w-full max-w-[1640px] px-4 pt-5 pb-24 sm:px-5 lg:px-6 lg:pb-10">
         {/* Top Breadcrumb & Portal Metadata */}
-        <div className="flex flex-col justify-between gap-2 pb-5 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-2 pb-4 sm:flex-row sm:items-center">
           <Link
             href="/jobs"
             className="inline-flex min-h-[44px] w-fit items-center gap-1.5 rounded-lg text-sm font-semibold text-[#0F766E] transition-colors hover:text-[#115E59] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[36px]"
@@ -166,7 +166,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
           </p>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-7">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start lg:gap-6 wide:grid-cols-[minmax(0,1fr)_400px]">
           {/* Left Main Sheet */}
           <article className="min-w-0 rounded-[14px] border border-[#E5E7EB] bg-white p-5 shadow-card sm:p-7">
             {job.status === "archived" ? (

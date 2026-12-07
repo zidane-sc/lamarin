@@ -95,7 +95,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
     <div className="bg-[#F5F7FA]">
       {/* Hero Section */}
       <section className="border-b border-[#E5E7EB] bg-gradient-to-b from-white via-white to-[#F8FAFC]">
-        <div className="mx-auto grid max-w-[1400px] items-center gap-8 px-4 py-8 sm:px-6 sm:py-10 lg:grid-cols-12 lg:gap-12 lg:px-8 lg:py-12">
+        <div className="mx-auto grid w-full max-w-[1640px] items-center gap-8 px-4 py-7 sm:px-5 sm:py-9 lg:grid-cols-12 lg:gap-10 lg:px-6 lg:py-10">
           <div className="min-w-0 lg:col-span-6">
             <Chip variant="teal" className="max-w-full py-1 leading-snug">
               <span className="sm:hidden">6 Portal Karier Indonesia</span>
@@ -157,7 +157,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
 
           {/* Right Showcase Card: Midnight Petrol AI CV Review */}
           <div className="min-w-0 lg:col-span-6">
-            <div className="bg-midnight-petrol shadow-proof rounded-2xl border border-[#134E4A] p-6 text-white sm:p-7 lg:ml-auto lg:max-w-[600px]">
+            <div className="bg-midnight-petrol shadow-proof rounded-2xl border border-[#134E4A] p-6 text-white sm:p-7 lg:ml-auto lg:max-w-[640px]">
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/15 pb-5">
                 <div>
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/35 bg-[#2DD4BF]/10 px-2.5 py-0.5 text-xs font-semibold text-[#2DD4BF]">
@@ -224,7 +224,10 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
       </section>
 
       {/* Curated Live Catalog Preview (Distinct from /jobs Full Explorer) */}
-      <section id="katalog-lowongan" className="mx-auto max-w-[1400px] px-4 py-9 sm:px-6 lg:px-8">
+      <section
+        id="katalog-lowongan"
+        className="mx-auto w-full max-w-[1640px] px-4 py-8 sm:px-5 lg:px-6"
+      >
         <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
           <div>
             <Chip variant="neutral">Lowongan Terbaru Pilihan</Chip>
@@ -251,7 +254,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
 
       {/* Transparent 3-Step Summary */}
       <section className="border-t border-[#E5E7EB] bg-white">
-        <div className="mx-auto max-w-[1400px] px-4 py-11 sm:px-6 lg:px-8">
+        <div className="mx-auto w-full max-w-[1640px] px-4 py-10 sm:px-5 lg:px-6">
           <div className="max-w-2xl">
             <Chip variant="teal">Transparan &amp; Terstruktur</Chip>
             <h2 className="mt-2.5 text-2xl font-bold tracking-tight text-[#111827]">

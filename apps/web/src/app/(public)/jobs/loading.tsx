@@ -5,7 +5,7 @@ export default function JobsCatalogLoading() {
   return (
     <div className="bg-[#F5F7FA]">
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-5 sm:flex-row sm:items-end sm:px-6 sm:py-6 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[1640px] flex-col justify-between gap-3.5 px-4 py-4 sm:flex-row sm:items-end sm:px-5 sm:py-4.5 lg:px-6">
           <div className="max-w-2xl space-y-3">
             <SkeletonBox className="h-6 w-44 rounded-full" />
             <SkeletonBox className="h-8 w-80 max-w-full sm:h-9 sm:w-[440px]" />
@@ -19,7 +19,7 @@ export default function JobsCatalogLoading() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
+      <section className="mx-auto w-full max-w-[1640px] px-4 py-4 sm:px-5 sm:py-5 lg:px-6">
         <CatalogSectionSkeleton />
       </section>
     </div>

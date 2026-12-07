@@ -727,7 +727,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
   const roundedScore = Math.round(cv.overallScore);
 
   return (
-    <div className="mx-auto max-w-[1320px] overflow-x-hidden px-4 py-6 sm:px-6 lg:px-8 lg:py-7">
+    <div className="mx-auto w-full max-w-[1520px] overflow-x-clip px-4 py-5 sm:px-5 lg:px-6 lg:py-6">
       {/* Top Bar */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">

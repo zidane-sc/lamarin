@@ -82,7 +82,7 @@ export default async function RootLayout({
 
   return (
     <html lang="id" className={schibstedGrotesk.variable}>
-      <body className="bg-[#F5F7FA] text-[#111827] font-sans antialiased overflow-x-hidden">
+      <body className="bg-[#F5F7FA] text-[#111827] font-sans antialiased overflow-x-clip">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#0F766E] focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:shadow-proof"

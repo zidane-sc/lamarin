@@ -1013,7 +1013,7 @@ export function AdminScraperWorkspace({
     <div className="bg-[#F5F7FA] pb-14">
       {/* Header */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
+        <div className="mx-auto w-full max-w-[1640px] px-4 py-5 sm:px-5 lg:px-6">
           <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
             <div className="max-w-2xl min-w-0">
               <Chip variant="teal">Panel Kurasi Internal</Chip>
@@ -1146,7 +1146,7 @@ export function AdminScraperWorkspace({
       </section>
 
       {/* Main Content */}
-      <div className="mx-auto max-w-[1400px] space-y-6 px-4 pt-6 sm:px-6 lg:px-8">
+      <div className="mx-auto w-full max-w-[1640px] space-y-6 px-4 pt-5 sm:px-5 lg:px-6">
         {/* Executive summary strip */}
         <section
           aria-label="Ringkasan katalog dan sinkronisasi"

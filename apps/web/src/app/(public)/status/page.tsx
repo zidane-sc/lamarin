@@ -151,7 +151,7 @@ export default async function PortalStatusPage() {
     <div className="bg-[#F5F7FA]">
       {/* Page Header */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-6 sm:flex-row sm:items-end sm:px-6 sm:py-7 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[1640px] flex-col justify-between gap-4 px-4 py-5 sm:flex-row sm:items-end sm:px-5 sm:py-6 lg:px-6">
           <div className="max-w-2xl">
             <Chip variant="teal">Transparansi Katalog &amp; Sumber Portal</Chip>
             <h1 className="mt-2.5 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
@@ -177,7 +177,7 @@ export default async function PortalStatusPage() {
         </div>
       </section>
 
-      <div className="mx-auto max-w-[1400px] space-y-7 px-4 py-6 sm:px-6 sm:py-7 lg:px-8">
+      <div className="mx-auto w-full max-w-[1640px] space-y-6 px-4 py-5 sm:px-5 sm:py-6 lg:px-6">
         {loadFailed ? (
           <div
             role="alert"

@@ -43,6 +43,8 @@
 
   --shadow-fab: 0 10px 24px -6px rgba(4, 47, 46, 0.35);
 
+  --breakpoint-wide: 85rem;
+
   --font-sans: var(--font-schibsted-grotesk), system-ui, sans-serif;
 }
 

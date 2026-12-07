@@ -1011,7 +1011,7 @@ export function ProfileWorkspace({
     <div className="min-h-[calc(100vh-144px)] bg-[#F5F7FA]">
       {/* Header Band */}
       <section className="border-b border-[#E5E7EB] bg-white">
-        <div className="mx-auto flex max-w-[1400px] flex-col justify-between gap-4 px-4 py-6 sm:flex-row sm:items-center sm:px-6 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[1640px] flex-col justify-between gap-4 px-4 py-5 sm:flex-row sm:items-center sm:px-5 lg:px-6">
           <div className="flex min-w-0 items-center gap-4">
             <Monogram name={displayName} size="lg" />
             <div className="min-w-0">
@@ -1070,7 +1070,7 @@ export function ProfileWorkspace({
       </section>
 
       {/* Main Workspace */}
-      <section className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8">
+      <section className="mx-auto w-full max-w-[1640px] px-4 py-5 sm:px-5 lg:px-6">
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:grid-rows-[auto_1fr]">
           {/* Navigation Rail (top on mobile, top-left on desktop) */}
           <nav

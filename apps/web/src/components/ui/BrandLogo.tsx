@@ -158,7 +158,7 @@ export function BrandWordmark({ surface = "light", size = "md", className }: Bra
   return (
     <span
       className={cn(
-        "font-extrabold leading-none tracking-[-0.03em]",
+        "font-extrabold leading-none tracking-[-0.02em]",
         WORDMARK_SIZE_CLASSES[size],
         isDark ? "text-white" : "text-[#111827]",
         className,
@@ -188,7 +188,7 @@ export function BrandLogo({
   className,
 }: BrandLogoProps) {
   return (
-    <span className={cn("inline-flex min-w-0 shrink-0 items-center gap-2.5", className)}>
+    <span className={cn("inline-flex min-w-0 shrink-0 items-center gap-2", className)}>
       <BrandMark size={markSize} variant="primary" decorative />
       <BrandWordmark surface={surface} size={wordmarkSize} />
       {showBadge ? (

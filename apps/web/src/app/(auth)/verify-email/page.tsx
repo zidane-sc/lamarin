@@ -30,7 +30,7 @@ export default async function VerifyEmailPage({ searchParams }: VerifyEmailPageP
   const sent = params.sent === "1" || params.sent === "true";
 
   return (
-    <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-6 lg:px-8">
+    <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-5 lg:px-6">
       <VerifyEmailPanel email={email} sent={sent} />
     </section>
   );

@@ -6,7 +6,7 @@ export function CvStudioSkeleton() {
       role="status"
       aria-busy="true"
       aria-label="Memuat studio review CV"
-      className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-7"
+      className="mx-auto w-full max-w-[1640px] px-4 py-5 sm:px-5 lg:px-6 lg:py-6"
     >
       {/* Header Band */}
       <div className="flex flex-col gap-4 rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card sm:flex-row sm:items-center sm:justify-between sm:p-6">
@@ -165,7 +165,7 @@ export function ShareStudioSkeleton() {
       role="status"
       aria-busy="true"
       aria-label="Memuat studio kartu skor CV"
-      className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 lg:px-8 lg:py-7"
+      className="mx-auto w-full max-w-[1520px] px-4 py-5 sm:px-5 lg:px-6 lg:py-6"
     >
       {/* Top Breadcrumb / Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

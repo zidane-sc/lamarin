@@ -206,10 +206,10 @@ export function SearchCapsule({
   }
 
   return (
-    <div className={cn("space-y-3", className)}>
-      <div className="rounded-[14px] border border-[#99F6E4] bg-white p-4 shadow-[0_8px_24px_rgba(15,118,110,0.09)]">
+    <div className={cn("space-y-2.5", className)}>
+      <div className="rounded-[14px] border border-[#99F6E4] bg-white p-3.5 shadow-[0_8px_24px_rgba(15,118,110,0.09)]">
         {/* Dual-mode tabs inside #F1F5F9 control well */}
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
           <div
             role="tablist"
             aria-label="Mode pencarian lowongan"
@@ -452,14 +452,14 @@ export function SearchCapsule({
 
       {/* Quick search pills (Catalog mode) */}
       {!isAiTab ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-[#5B6779]">Populer:</span>
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:gap-2 md:overflow-visible md:pb-0">
+          <span className="shrink-0 text-xs font-medium text-[#5B6779]">Populer:</span>
           {QUICK_SEARCH_PRESETS.map((preset) => (
             <button
               key={preset.label}
               type="button"
               onClick={() => handleQuickPillClick(preset)}
-              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-full border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[34px] sm:px-3"
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full border border-[#E5E7EB] bg-white px-3.5 text-xs font-medium text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:min-h-[34px] sm:px-3"
             >
               {preset.label}
             </button>

@@ -1030,7 +1030,7 @@ export function CatalogExplorer({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5 sm:space-y-4">
       {/* Elevated Search Capsule */}
       <SearchCapsule
         activeTab={activeTab}
@@ -1080,11 +1080,11 @@ export function CatalogExplorer({
         />
       ) : (
         <>
-          {/* Full-Width Cluster Tabs (Single row on desktop!) */}
+          {/* Full-Width Cluster Tabs (Horizontal scroll rail on mobile, single row on desktop) */}
           <div
             role="tablist"
             aria-label="Filter bidang karier"
-            className="flex flex-wrap items-center gap-1.5 sm:gap-2"
+            className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:gap-2 md:overflow-visible md:pb-0"
           >
             <button
               type="button"
@@ -1351,17 +1351,17 @@ export function CatalogExplorer({
           ) : null}
 
           {/* Main Catalog Workspace: Sticky Desktop Sidebar + Results Column */}
-          <div className="flex items-start gap-5 xl:gap-6">
+          <div className="flex items-start gap-4 xl:gap-5">
             <aside
               aria-label="Panel filter lowongan"
-              className="tracker-kanban-scroll hidden shrink-0 rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-card lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:w-[256px] lg:overflow-y-auto xl:w-[264px]"
+              className="tracker-kanban-scroll hidden shrink-0 rounded-[12px] border border-[#E5E7EB] bg-white p-4 shadow-card lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:w-[248px] lg:overflow-y-auto wide:w-[258px]"
             >
               {renderFilterPanelContent("desktop")}
             </aside>
 
-            <div className="min-w-0 flex-1 space-y-4">
+            <div className="min-w-0 flex-1 space-y-3.5">
               {/* Results Toolbar + Active Filter Chips + Sort + Mobile Filter Trigger */}
-              <div className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-col gap-3 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-2.5 shadow-card sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                   <p className="text-xs font-medium text-[#5B6779]">
                     {knownFilteredTotal !== null ? (
@@ -1468,7 +1468,7 @@ export function CatalogExplorer({
               ) : null}
 
               {isRefreshing && jobs.length === 0 ? (
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 min-[1360px]:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 wide:grid-cols-3">
                   <JobCardSkeleton />
                   <JobCardSkeleton />
                   <JobCardSkeleton />
@@ -1488,7 +1488,7 @@ export function CatalogExplorer({
                   <div
                     aria-busy={isRefreshing}
                     className={cn(
-                      "grid grid-cols-1 gap-4 transition-opacity duration-150 md:grid-cols-2 min-[1360px]:grid-cols-3",
+                      "grid grid-cols-1 gap-4 transition-opacity duration-150 md:grid-cols-2 wide:grid-cols-3",
                       isRefreshing ? "pointer-events-none opacity-65" : "opacity-100",
                     )}
                   >

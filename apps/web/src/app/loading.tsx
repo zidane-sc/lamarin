@@ -6,7 +6,7 @@ export default function Loading() {
       role="status"
       aria-busy="true"
       aria-label="Memuat halaman"
-      className="mx-auto max-w-[1400px] px-4 py-10 sm:px-6 lg:px-8"
+      className="mx-auto w-full max-w-[1640px] px-4 py-10 sm:px-5 lg:px-6"
     >
       <div className="mb-8 space-y-3">
         <SkeletonBox className="h-6 w-40 rounded-full" />
