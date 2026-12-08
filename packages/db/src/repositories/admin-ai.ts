@@ -767,7 +767,7 @@ export async function unlockAdminCvShare(cvId: string): Promise<{
   const rows = await db
     .update(cvProfiles)
     .set({
-      shareUnlockedAt: sql`COALESCE(${cvProfiles.shareUnlockedAt}, ${now})`,
+      shareUnlockedAt: sql`COALESCE(${cvProfiles.shareUnlockedAt}, now())`,
       shareChannel: sql`COALESCE(${cvProfiles.shareChannel}, 'copy_text')`,
       updatedAt: now,
     })

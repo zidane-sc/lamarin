@@ -278,6 +278,11 @@ describe("admin-ai repository", () => {
     ]);
     const unlocked = await unlockAdminCvShare(TEST_CV_ID);
     expect(unlocked?.shareChannel).toBe("copy_text");
+    const unlockSet = mockState.updateCalls.at(-1)?.set as
+      | { shareUnlockedAt?: { queryChunks?: unknown[] } }
+      | undefined;
+    const chunks = unlockSet?.shareUnlockedAt?.queryChunks ?? [];
+    expect(chunks.some((chunk) => chunk instanceof Date)).toBe(false);
 
     await expect(
       updateAdminCvEmbedding({
