@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Daftar Akun (+20 Kredit Awal) | LamarIn",
   description:
-    "Buat akun LamarIn gratis untuk mahasiswa dan lulusan baru. Katalog & tracker gratis selamanya, plus +20 kredit awal untuk fitur AI.",
+    "Buat akun LamarIn gratis untuk pencari kerja Indonesia. Katalog & tracker gratis selamanya, plus +20 kredit awal untuk fitur AI.",
   robots: { index: false, follow: false },
 };
 

@@ -451,7 +451,7 @@ function renderShareCardCanvas(
   ctx.textAlign = "right";
   ctx.font = `500 20px ${fontStack}`;
   ctx.fillStyle = "#CCFBF1";
-  ctx.fillText("AI CV Review & Katalog Loker Mahasiswa", width - padX, footerY);
+  ctx.fillText("AI CV Review & Katalog Loker Indonesia", width - padX, footerY);
 }
 
 function buildShareSummaryText(
@@ -475,7 +475,7 @@ function buildShareSummaryText(
     `• Pendidikan & Prestasi: ${Math.round(cv.sectionScores.education_achievements)}%`,
     `• Skill & Kesesuaian Target: ${Math.round(cv.sectionScores.skills_target_fit)}%`,
     topHighlight ? `Catatan utama: ${topHighlight}` : null,
-    `Cek skor CV & jelajahi loker magang di ${appOrigin}`,
+    `Cek skor CV & jelajahi loker cocok di ${appOrigin}`,
   ]
     .filter((line): line is string => Boolean(line))
     .join("\n");
@@ -1186,7 +1186,7 @@ export function ShareScoreStudio({ cv }: ShareScoreStudioProps) {
                               tahun
                             </strong>
                           ) : (
-                            "Fresh Graduate / Belum terdeteksi"
+                            "Belum terdeteksi"
                           )}
                         </span>
                       </p>

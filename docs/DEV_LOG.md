@@ -227,3 +227,13 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
 - **Verifikasi Live Produksi via Orca Embedded Browser (`https://lamarin-drab.vercel.app`, `2026-12-08`):**
   - Uji interaktif seluruh 8 modul admin (`/admin`, `/admin/jobs`, `/admin/users`, `/admin/credits`, `/admin/ai-usage`, `/admin/scraper`, `/admin/feedback`, `/admin/audit-logs`) menemukan 1 bug runtime produksi pada `unlockAdminCvShare` (`packages/db/src/repositories/admin-ai.ts`): interpolasi `Date` JS di dalam template Drizzle `sql\`COALESCE(${cvProfiles.shareUnlockedAt}, ${now})\`` memicu `TypeError [ERR_INVALID_ARG_TYPE]` di `postgres@3.4.10` (`500` pada `PATCH /api/admin/ai-usage/cv-reviews/[id]` dengan `action: "unlock_share"`). Diperbaiki menjadi `sql\`COALESCE(${cvProfiles.shareUnlockedAt}, now())\`` beserta uji regresi di `admin-ai.test.ts`.
 
+---
+
+## Pembaruan — Penyelarasan Copywriting Umum Lintas Jenjang Karier (`2026-12-08`)
+- **Latar Belakang:** Katalog, scraper, filter `/jobs`, dan preferensi `/profile` telah mendukung seluruh jenjang karier (`Magang / Intern`, `Fresh Graduate`, `Junior 1–2 thn`, `Menengah 3–5 thn`, `Senior 5+ thn`), sehingga copywriting produk perlu diselaraskan dari framing khusus mahasiswa/*fresh graduate* menjadi platform karier umum lintas jenjang.
+- **Perubahan Copywriting & UI:**
+  - **Metadata, Landing, Katalog, & Footer:** Memperbarui `layout.tsx`, `site.webmanifest`, `Footer.tsx`, `app/(public)/page.tsx`, `HomeHeroSearch.tsx`, `app/(public)/jobs/page.tsx`, `SearchCapsule.tsx`, dan `useAiJobSearch.ts` agar mencerminkan katalog kerja lintas jenjang serta contoh pencarian/preset umum.
+  - **Auth, CV Review, Kartu Bagikan, & Kredit:** Memperbarui `app/(auth)/register/page.tsx`, `AuthPanel.tsx`, placeholder email di `LoginForm.tsx` / `RegisterForm.tsx` / `ForgotPasswordForm.tsx`, copy & fallback pengalaman (`"Belum terdeteksi"`) di `CvReviewStudio.tsx` & `ShareScoreStudio.tsx`, subjudul paket & teks ajakan referral di `CreditsWorkspace.tsx`, serta placeholder `AdminUserDetailDrawer.tsx`.
+  - **Halaman Info, Feedback, Email Templates, & Dokumentasi:** Memperbarui `cara-kerja/page.tsx`, `partner/page.tsx`, `tim/page.tsx` (menjaga profil pembuat mahasiswa UBSI tetap faktual sembari menggeneralisasi misi produk), `feedback/page.tsx` + `feedback-constants.ts` + `FeedbackForm.tsx` + `/api/feedback` (penambahan peran `"profesional"` sebagai default), `docs/email-templates/*.html`, `AGENTS.md`, `docs/PRODUCT.md`, dan `docs/DESIGN.md`.
+- **Verifikasi:** `pnpm lint` (`365` file), `pnpm typecheck` (`4/4` paket), `pnpm test` (`48` file, `584` tests: `142` db, `85` ai, `100` scraper, `257` web — termasuk uji baru `profesional` di `feedback-route.test.ts`), dan `pnpm build` lulus 0 error.
+

@@ -7,10 +7,10 @@ import { type SyntheticEvent, useState } from "react";
 import { Button } from "@/components/ui/Button";
 
 const HERO_QUICK_LINKS = [
-  { label: "Magang IT", href: "/jobs?type=internship&cluster=software-it" },
+  { label: "Software & IT", href: "/jobs?cluster=software-it" },
   { label: "Remote Data", href: "/jobs?mode=remote&cluster=data-analytics" },
   { label: "UI/UX", href: "/jobs?cluster=uiux-design" },
-  { label: "Fresh Grad", href: "/jobs?level=fresh_grad" },
+  { label: "Full-time", href: "/jobs?type=full_time" },
 ] as const;
 
 export function HomeHeroSearch() {

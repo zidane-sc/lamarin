@@ -21,8 +21,8 @@ import {
 } from "@/lib/search/ai-search";
 
 export const AI_SAMPLE_PROMPTS = [
-  "Magang backend Golang remote",
-  "Data analyst fresh graduate Jakarta",
+  "Backend engineer Golang remote",
+  "Data analyst full-time Jakarta",
   "UI/UX designer Figma hybrid",
   "Digital marketing SEO WFH",
 ] as const;

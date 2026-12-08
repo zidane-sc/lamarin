@@ -127,7 +127,7 @@ interface SubmittedFeedbackSummary {
 }
 
 export function FeedbackForm() {
-  const [visitorRole, setVisitorRole] = useState<VisitorRoleKey>("mahasiswa");
+  const [visitorRole, setVisitorRole] = useState<VisitorRoleKey>("profesional");
   const [visitorName, setVisitorName] = useState("");
   const [ratings, setRatings] = useState<Record<RatingFieldKey, number | null>>({
     ratingUsability: null,
@@ -150,7 +150,7 @@ export function FeedbackForm() {
   }
 
   function handleReset() {
-    setVisitorRole("mahasiswa");
+    setVisitorRole("profesional");
     setVisitorName("");
     setRatings({
       ratingUsability: null,
@@ -176,7 +176,7 @@ export function FeedbackForm() {
       missingLabels.push("Tampilan & Kejelasan Antarmuka");
     }
     if (!ratings.ratingBusinessValue) {
-      missingLabels.push("Manfaat untuk Karir Mahasiswa");
+      missingLabels.push("Manfaat untuk Pencari Kerja");
     }
 
     if (missingLabels.length > 0) {

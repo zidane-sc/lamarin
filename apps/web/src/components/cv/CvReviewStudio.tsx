@@ -65,7 +65,7 @@ export interface CvReviewStudioProps {
 
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
 const QUICK_TARGET_ROLES = [
-  "Backend Engineer Intern",
+  "Backend Engineer",
   "UI/UX Designer",
   "Data Analyst",
   "Otomatis",
@@ -1161,7 +1161,7 @@ export function CvReviewStudio({
                   maxLength={120}
                   value={targetRoleInput}
                   onChange={(e) => setTargetRoleInput(e.target.value)}
-                  placeholder="Contoh: Backend Engineer Intern, Data Analyst..."
+                  placeholder="Contoh: Backend Engineer, Data Analyst, Product Manager..."
                   className="mt-1.5 h-11 min-h-[44px] w-full rounded-lg border border-[#CBD5E1] bg-white px-3 text-sm text-[#111827] placeholder:text-[#94A3B8] focus:border-[#0F766E] focus:outline-none sm:h-10 sm:min-h-[40px]"
                 />
 
@@ -1433,7 +1433,7 @@ export function CvReviewStudio({
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-[#CCFBF1]">
                   AI akan mengekstrak profilmu dari file PDF CV, menilai 4 pilar utama di bawah ini,
-                  lalu mencocokkannya dengan lowongan kerja pemula &amp; magang aktif.
+                  lalu mencocokkannya dengan lowongan kerja aktif.
                 </p>
                 <div className="mt-5 flex flex-wrap gap-2.5">
                   <Button
@@ -1909,9 +1909,7 @@ export function CvReviewStudio({
                                   tahun
                                 </strong>
                               ) : (
-                                <span className="text-[#5B6779]">
-                                  Fresh Graduate / Belum terdeteksi
-                                </span>
+                                <span className="text-[#5B6779]">Belum terdeteksi</span>
                               )}
                             </span>
                           </p>

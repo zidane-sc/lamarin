@@ -12,7 +12,7 @@ Next.js App Router, TypeScript, Tailwind CSS, Drizzle ORM, Supabase (PostgreSQL 
 
 ## Users
 
-- **Primary (B2C — Katalog & Tracker 100% Gratis, Fitur AI Berbasis Kredit):** Indonesian final-year university students, internship seekers, and fresh graduates (~19–25 years old) across six career clusters: `software-it`, `data-analytics`, `uiux-design`, `digital-marketing`, `product-ops`, and `finance-admin`.
+- **Primary (B2C — Katalog & Tracker 100% Gratis, Fitur AI Berbasis Kredit):** Indonesian job seekers across experience levels (internship seekers, fresh graduates, junior, mid-level, and senior professionals) across six career clusters: `software-it`, `data-analytics`, `uiux-design`, `digital-marketing`, `product-ops`, and `finance-admin`.
 - **Secondary (Ecosystem & Admin):** Internal curation/scraper & mission-verification administrators (`/admin/scraper`, `/admin/credits`, public `/status`), plus prospective UMKM/recruiter/campus career-center partners represented via ecosystem info (`/partner`) and curated `Featured Partner` labels without a full HR dashboard in MVP.
 - **Academic Evaluators & Exhibition Visitors (`0689`):** Lecturers (`YDK`) and peers testing LamarIn live across FlipHTML5 virtual exhibition and UBSI campus QR tryouts.
 
@@ -40,7 +40,7 @@ Dual-entry Indonesian job aggregator with a decisive CV-first intelligence loop:
 
 ## Brand Commitments
 
-- **Name & Voice:** **LamarIn** — *Cari Lowongan Lebih Cerdas — Analisis CV, Cek Skor Kecocokan AI, dan Lamar Lebih Tepat.* Honest, practical, student-friendly, non-corporate, and transparent.
+- **Name & Voice:** **LamarIn** — *Cari Lowongan Lebih Cerdas — Analisis CV, Cek Skor Kecocokan AI, dan Lamar Lebih Tepat.* Honest, practical, accessible across career stages, non-bureaucratic, and transparent.
 - **Independent App Identity:** Campus UBSI branding (logo and video bumper from `bsi.ac.id/s/dig_kreatif`) is required on `0689` promotional flyers, videos, and team/exhibition artifacts, NOT imposed on the LamarIn application UI itself.
 
 ## Evidence on Hand
@@ -53,7 +53,7 @@ Dual-entry Indonesian job aggregator with a decisive CV-first intelligence loop:
 
 1. **Instant Guest Utility, High-Signal AI Upgrade:** Never trap first-time visitors behind forced sign-up walls before proving catalog quality.
 2. **Explainable Over Black-Box AI:** Every match score shows its exact `45% / 35% / 20%` math, matched skills, and actionable skill gaps.
-3. **Graceful Under Real-World Student Inputs:** Handle Canva-exported image PDFs, Indonesian/English mixes, zero-result filters, and API rate limits cleanly.
+3. **Graceful Under Real-World Inputs:** Handle Canva-exported image PDFs, Indonesian/English mixes, zero-result filters, and API rate limits cleanly.
 4. **Ethical Aggregation:** Credit every source portal and send applicants straight to the original posting.
 
 ## Accessibility & Inclusion

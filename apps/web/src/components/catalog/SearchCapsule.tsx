@@ -32,10 +32,9 @@ export interface QuickSearchPreset {
 
 const QUICK_SEARCH_PRESETS: readonly QuickSearchPreset[] = [
   {
-    label: "Magang Software Jakarta",
+    label: "Software Engineer Jakarta",
     q: "Software",
     cluster: "software-it",
-    employmentTypes: ["internship"],
     city: "Jakarta",
   },
   {
@@ -50,13 +49,13 @@ const QUICK_SEARCH_PRESETS: readonly QuickSearchPreset[] = [
     cluster: "uiux-design",
   },
   {
-    label: "Fresh Grad Finance",
+    label: "Finance & Akuntansi",
     q: "Finance",
     cluster: "finance-admin",
   },
 ] as const;
 
-const AI_PREVIEW_CHIPS = ["Magang / Intern", "Software & IT", "Golang", "Remote"] as const;
+const AI_PREVIEW_CHIPS = ["Full-time", "Software & IT", "Golang", "Remote"] as const;
 
 export interface SearchCapsuleProps {
   activeTab: JobsSearchTab;
@@ -336,7 +335,7 @@ export function SearchCapsule({
               }
               placeholder={
                 isAiTab
-                  ? "magang backend golang yang bisa remote di Jakarta"
+                  ? "backend engineer golang yang bisa remote di Jakarta"
                   : "Cari posisi atau skill..."
               }
               className="h-11 min-h-[44px] w-full rounded-[10px] border border-[#CBD5E1] bg-[#F9FAFB] pl-10 pr-11 text-sm text-[#111827] placeholder:text-[#5B6779] transition-colors focus:border-[#0F766E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#99F6E4]/60"
@@ -493,7 +492,7 @@ export function SearchCapsule({
               <p className="font-semibold text-[#0F766E]">
                 Pratinjau deteksi otomatis dari kalimat:{" "}
                 <span className="font-normal text-[#115E59]">
-                  &ldquo;magang backend golang remote&rdquo;
+                  &ldquo;backend engineer golang remote&rdquo;
                 </span>
               </p>
               <div className="flex flex-wrap items-center gap-1.5">

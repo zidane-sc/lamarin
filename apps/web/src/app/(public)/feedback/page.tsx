@@ -7,7 +7,7 @@ import { Chip } from "@/components/ui/Chip";
 export const metadata: Metadata = {
   title: "Beri Masukan — LamarIn",
   description:
-    "Nilai kemudahan penggunaan, kejelasan tampilan, dan manfaat LamarIn untuk karir mahasiswa Indonesia melalui formulir masukan pengunjung.",
+    "Nilai kemudahan penggunaan, kejelasan tampilan, dan manfaat LamarIn bagi pencari kerja Indonesia melalui formulir masukan pengunjung.",
   alternates: { canonical: "/feedback" },
   openGraph: {
     title: "Beri Masukan — LamarIn",
@@ -34,8 +34,9 @@ const EVALUATION_HIGHLIGHTS = [
   },
   {
     number: "03",
-    title: "Manfaat untuk Karir Mahasiswa",
-    detail: "Seberapa besar dampak fitur ini membantu mahasiswa melamar magang atau kerja pertama?",
+    title: "Manfaat untuk Pencari Kerja",
+    detail:
+      "Seberapa besar dampak fitur ini membantu pelamar menyiapkan CV dan melamar pekerjaan yang tepat?",
   },
 ] as const;
 
@@ -51,8 +52,8 @@ export default function FeedbackPage() {
               Bagikan Masukan untuk LamarIn
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-[#5B6779] sm:text-base">
-              Pendapatmu sebagai mahasiswa, lulusan baru, praktisi HR, dosen penguji, maupun
-              pengunjung umum sangat membantu tim kami menyempurnakan pengalaman LamarIn.
+              Pendapatmu sebagai pencari kerja, profesional, mahasiswa, praktisi HR, dosen penguji,
+              maupun pengunjung umum sangat membantu tim kami menyempurnakan pengalaman LamarIn.
             </p>
           </div>
         </div>
@@ -74,7 +75,7 @@ export default function FeedbackPage() {
             <h2 className="mt-3 text-lg font-bold text-white">Tiga Aspek yang Kami Tingkatkan</h2>
             <p className="mt-1 text-xs leading-relaxed text-white/75">
               Setiap penilaian membantu kami menyeimbangkan kualitas teknis dan manfaat nyata bagi
-              pencari kerja awal di Indonesia.
+              pencari kerja di Indonesia.
             </p>
 
             <div className="mt-5 space-y-3">

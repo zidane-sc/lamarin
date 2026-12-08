@@ -112,7 +112,7 @@ export function AuthPanel({
         <div className="mt-8 rounded-[12px] border border-[#E5E7EB] bg-white p-5 shadow-card">
           <h2 className="text-sm font-semibold text-[#111827]">Jelajahi Katalog Tanpa Login</h2>
           <p className="mt-1 text-sm leading-relaxed text-[#334155]">
-            Masih ingin lihat-lihat dulu? Seluruh katalog lowongan magang dan kerja penuh waktu
+            Masih ingin lihat-lihat dulu? Seluruh katalog lowongan lintas jenjang dan tipe kerja
             terbuka gratis tanpa perlu membuat akun.
           </p>
           <Link

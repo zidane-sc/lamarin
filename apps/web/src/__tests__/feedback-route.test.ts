@@ -281,4 +281,26 @@ describe("POST /api/feedback", () => {
       comment: null,
     });
   });
+
+  it("accepts general job seeker / professional visitorRole", async () => {
+    const res = await POST(
+      buildFeedbackRequest({
+        visitorRole: "profesional",
+        ratingUsability: 5,
+        ratingUi: 5,
+        ratingBusinessValue: 5,
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    expect(dbValuesMock).toHaveBeenLastCalledWith({
+      userId: null,
+      visitorName: "Pengunjung Anonim",
+      visitorRole: "Pencari Kerja / Profesional",
+      ratingUsability: 5,
+      ratingUi: 5,
+      ratingBusinessValue: 5,
+      comment: null,
+    });
+  });
 });

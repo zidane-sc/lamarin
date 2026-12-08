@@ -27,9 +27,9 @@ function resolveMetadataBase(): URL {
   return new URL("https://lamarin-drab.vercel.app");
 }
 
-const SITE_TITLE = "LamarIn — Agregator Lowongan & AI CV Review Mahasiswa Indonesia";
+const SITE_TITLE = "LamarIn — Agregator Lowongan Kerja & AI CV Review Indonesia";
 const SITE_DESCRIPTION =
-  "Jelajahi lowongan magang dan kerja pemula terkurasi dari berbagai portal karir Indonesia, lengkap dengan evaluasi CV berbasis AI dan pelacak lamaran pribadi.";
+  "Jelajahi lowongan kerja terkurasi lintas jenjang dari berbagai portal karier Indonesia, lengkap dengan evaluasi CV berbasis AI dan pelacak lamaran pribadi.";
 
 export const viewport: Viewport = {
   themeColor: "#0F766E",

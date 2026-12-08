@@ -46,7 +46,7 @@ lamarin/
 - **Palette:** *Pacific Teal & Midnight Petrol* (`#F5F7FA` Mist Ground, `#FFFFFF` Card Sheet, `#0F766E` Pacific Teal, `#042F2E → #134E4A` Midnight Petrol, `#15803D`/`#DCFCE7` Match Green khusus kecocokan/status sehat, `#F59E0B`/`#FFFBEB` Amber skill perlu/unggulan, `#BE123C`/`#FFF1F2` Rose hapus data/before-rewrite).
 - **Font:** Tunggal **`Schibsted Grotesk`** (`400`–`800`).
 - **Aturan `tnum`:** Pasang `tabular-nums` **hanya** pada angka/persentase/rasio terisolasi (`91%`, `84`, `92 / 100`, `428`, `28/30`). **Jangan** pasang `tnum` pada string yang memuat koma `,` atau titik dua `:` (`Rp 4,0–5,5 jt/bln`, `4,7 / 5`, `Sisa kuota: 28 / 30`).
-- **Copywriting UI:** 100% Bahasa Indonesia natural yang ramah mahasiswa. **Dilarang** menampilkan jargon internal (`M0`–`M7`, `pgvector`, `kanonis`, `scrape_runs`, `0689`, `magic-link`, panah ASCII `->`) atau akhiran `(Contoh)` / `Data Contoh` berulang pada kartu/heading UI.
+- **Copywriting UI:** 100% Bahasa Indonesia natural yang inklusif untuk pencari kerja Indonesia lintas jenjang (magang, *fresh graduate*, hingga profesional berpengalaman). **Dilarang** menampilkan jargon internal (`M0`–`M7`, `pgvector`, `kanonis`, `scrape_runs`, `0689`, `magic-link`, panah ASCII `->`) atau akhiran `(Contoh)` / `Data Contoh` berulang pada kartu/heading UI.
 
 ## 4. Urutan Eksekusi & Protokol Estafet
 - Jalankan milestone berurutan: **`M0` (Foundation) → `M1` (Scraper & Embedding BE) → `M2`–`M6` (Vertical Slice BE + FE per fitur) → `M7` (QA, Security, Deploy)**.

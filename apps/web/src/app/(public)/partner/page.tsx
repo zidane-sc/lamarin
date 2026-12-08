@@ -17,30 +17,30 @@ import { Chip } from "@/components/ui/Chip";
 export const metadata: Metadata = {
   title: "Untuk Perusahaan & Kampus — LamarIn",
   description:
-    "Kolaborasi pusat karier kampus dan mitra perekrut bersama LamarIn: kurasi lowongan magang terverifikasi, sorotan Partner Unggulan, dan standar agregasi etis.",
+    "Kolaborasi mitra perekrut perusahaan dan pusat karier bersama LamarIn: kurasi lowongan terverifikasi lintas jenjang, sorotan Partner Unggulan, dan standar agregasi etis.",
   alternates: { canonical: "/partner" },
   openGraph: {
     title: "Untuk Perusahaan & Kampus — LamarIn",
-    description: "Kolaborasi pusat karier kampus dan mitra perekrut bersama LamarIn.",
+    description: "Kolaborasi mitra perekrut perusahaan dan pusat karier bersama LamarIn.",
     url: "/partner",
   },
   twitter: {
     card: "summary_large_image",
     title: "Untuk Perusahaan & Kampus — LamarIn",
-    description: "Kolaborasi pusat karier kampus dan mitra perekrut bersama LamarIn.",
+    description: "Kolaborasi mitra perekrut perusahaan dan pusat karier bersama LamarIn.",
   },
 };
 
 const CAMPUS_BENEFITS = [
   {
-    title: "Pembekalan Kesiapan CV Mahasiswa",
+    title: "Pembekalan Kesiapan CV Lulusan",
     description:
-      "Mendukung mahasiswa meninjau kualitas CV mereka sebelum mendaftar program magang MBKM, kerja praktik, atau bursa kerja kampus.",
+      "Mendukung mahasiswa dan alumni meninjau kualitas CV mereka sebelum mendaftar program magang MBKM, kerja praktik, atau bursa kerja kampus.",
   },
   {
-    title: "Satu Pintu Lowongan Pemula & Magang",
+    title: "Filter Khusus Magang & Lulusan Baru",
     description:
-      "Katalog difokuskan untuk mahasiswa dan lulusan baru sehingga posisi magang maupun junior tidak tenggelam oleh lowongan senior.",
+      "Kandidat dari kampus dapat langsung menyaring posisi magang maupun fresh graduate secara terpisah lewat filter tipe pekerjaan dan jenjang pengalaman.",
   },
   {
     title: "Katalog & Tracker Bebas Iklan Mengganggu",
@@ -51,14 +51,14 @@ const CAMPUS_BENEFITS = [
 
 const EMPLOYER_BENEFITS = [
   {
-    title: "Kurasi Lowongan Magang Terverifikasi",
+    title: "Kurasi Lowongan Terverifikasi",
     description:
-      "Lowongan magang, management trainee, dan posisi pemula dari perusahaan startup, BUMN, maupun UMKM teknologi tampil terstruktur dengan rincian keahlian yang jelas.",
+      "Lowongan penuh waktu, kontrak, spesialis, management trainee, hingga magang dari startup, BUMN, dan korporat tampil terstruktur dengan rincian keahlian yang jelas.",
   },
   {
     title: "Visibilitas Partner Unggulan",
     description:
-      "Program rekrutmen kampus, batch magang prioritas, atau jalur beasiswa ikatan dinas dapat memperoleh penandaan khusus agar menonjol di katalog utama.",
+      "Lowongan prioritas, program rekrutmen perusahaan, maupun batch magang dapat memperoleh penandaan khusus agar menonjol di katalog utama.",
   },
   {
     title: "Kandidat Lebih Siap Melamar",
@@ -93,7 +93,7 @@ const INQUIRY_STEPS = [
     step: "01",
     title: "Siapkan Tautan Resmi Program",
     description:
-      "Sertakan nama institusi atau perusahaan, tautan halaman karier resmi, dan jenis program yang ingin ditonjolkan (magang, lulusan baru, atau kerja sama kampus).",
+      "Sertakan nama institusi atau perusahaan, tautan halaman karier resmi, dan jenis posisi atau program yang ingin ditonjolkan (penuh waktu, kontrak, lulusan baru, magang, atau kerja sama rekrutmen).",
   },
   {
     step: "02",
@@ -105,7 +105,7 @@ const INQUIRY_STEPS = [
     step: "03",
     title: "Kurasi & Penayangan Terverifikasi",
     description:
-      "Tim LamarIn memverifikasi keaslian tautan sumber resmi agar mahasiswa terlindung dari lowongan fiktif sebelum ditayangkan sebagai Partner Unggulan.",
+      "Tim LamarIn memverifikasi keaslian tautan sumber resmi agar pelamar terlindung dari lowongan fiktif sebelum ditayangkan sebagai Partner Unggulan.",
   },
 ] as const;
 
@@ -118,7 +118,7 @@ export default function PartnerPage() {
           <div className="max-w-3xl">
             <Chip variant="teal">Untuk Perusahaan &amp; Kampus</Chip>
             <h1 className="mt-3 text-2xl font-extrabold leading-[1.18] tracking-tight text-[#111827] sm:text-3xl lg:text-[38px]">
-              Bermitra Membangun Ekosistem Karier Awal yang Terpercaya
+              Bermitra Membangun Ekosistem Karier yang Terpercaya
             </h1>
             <p className="mt-3.5 text-sm leading-relaxed text-[#334155] sm:text-base">
               LamarIn membuka ruang kolaborasi bagi Pusat Karier Kampus (CDC / Kemahasiswaan) serta
@@ -291,8 +291,8 @@ export default function PartnerPage() {
                 Cara Mengajukan Kurasi &amp; Kemitraan
               </h2>
               <p className="mt-1.5 text-sm leading-relaxed text-[#5B6779]">
-                Ikuti tiga langkah ringkas berikut agar program magang atau kerja sama kampusmu
-                segera ditinjau oleh tim kami.
+                Ikuti tiga langkah ringkas berikut agar lowongan atau program kemitraan perusahaan
+                maupun kampusmu segera ditinjau oleh tim kami.
               </p>
             </div>
 

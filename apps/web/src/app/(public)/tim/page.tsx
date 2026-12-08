@@ -99,7 +99,7 @@ const ARCHITECTURE_LAYERS = [
     step: "01",
     title: "Lapisan Katalog Terpadu",
     description:
-      "Menggabungkan lowongan magang dan kerja pemula dari Glints, Karirhub, Tech in Asia, Kalibrr, Dealls, serta Remotive setiap hari sambil memantau kesehatan setiap portal.",
+      "Menggabungkan lowongan kerja lintas jenjang dari Glints, Karirhub, Tech in Asia, Kalibrr, Dealls, serta Remotive setiap hari sambil memantau kesehatan setiap portal.",
     icon: Layers,
   },
   {
@@ -131,9 +131,9 @@ export default function TimPage() {
                 Tim Pembuat &amp; Arsitektur LamarIn
               </h1>
               <p className="mt-3.5 text-sm leading-relaxed text-[#334155] sm:text-base">
-                LamarIn lahir dari pengalaman nyata mahasiswa tingkat akhir dan lulusan baru saat
-                menyiapkan CV pertama dan menyaring ribuan lowongan magang yang tersebar di berbagai
-                situs.
+                LamarIn lahir dari pengalaman nyata saat menyusun CV dan menyaring ribuan lowongan
+                kerja yang tersebar di berbagai situs—lalu berkembang menjadi platform karier untuk
+                pencari kerja Indonesia lintas jenjang.
               </p>
             </div>
 
@@ -180,13 +180,13 @@ export default function TimPage() {
                 id="mission-heading"
                 className="mt-3 text-xl font-extrabold leading-snug tracking-tight text-white sm:text-2xl"
               >
-                &ldquo;Membantu mahasiswa &amp; lulusan baru Indonesia melamar lebih terarah dengan
-                AI yang transparan dan katalog gratis.&rdquo;
+                &ldquo;Membantu pencari kerja Indonesia melamar lebih terarah dengan AI yang
+                transparan dan katalog gratis.&rdquo;
               </h2>
               <p className="mt-2.5 text-sm leading-relaxed text-white/80">
-                Banyak kandidat pemula sebenarnya memiliki proyek kuliah, lomba, dan pengalaman
-                organisasi yang kuat, tetapi belum tersampaikan secara jelas di CV. Kami ingin
-                menghadirkan panduan yang jujur dan mudah diakses siapa saja.
+                Banyak kandidat sebenarnya memiliki pengalaman kerja, proyek, dan keahlian yang
+                relevan, tetapi belum tersampaikan secara jelas di CV. Kami ingin menghadirkan
+                panduan yang jujur dan mudah diakses siapa saja.
               </p>
             </div>
 

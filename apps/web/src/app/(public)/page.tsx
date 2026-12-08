@@ -13,21 +13,21 @@ import { searchParamsRecordToUrlParams } from "@/lib/catalog/query";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "LamarIn — Agregator Lowongan & AI CV Review Mahasiswa Indonesia",
+  title: "LamarIn — Agregator Lowongan Kerja & AI CV Review Indonesia",
   description:
-    "Temukan lowongan magang dan kerja pemula dari 6 portal karier Indonesia, evaluasi CV berbasis AI, dan pantau lamaran dalam satu platform.",
+    "Temukan lowongan kerja lintas jenjang dari 6 portal karier Indonesia, evaluasi CV berbasis AI, dan pantau lamaran dalam satu platform.",
   alternates: { canonical: "/" },
   openGraph: {
     title: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
     description:
-      "Katalog lowongan magang & kerja pemula dari 6 portal Indonesia, evaluasi CV 4 bagian, dan pelacak lamaran pribadi.",
+      "Katalog lowongan kerja lintas jenjang dari 6 portal Indonesia, evaluasi CV 4 bagian, dan pelacak lamaran pribadi.",
     url: "/",
   },
   twitter: {
     card: "summary_large_image",
     title: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
     description:
-      "Katalog lowongan magang & kerja pemula dari 6 portal Indonesia, evaluasi CV berbasis AI, dan tracker lamaran.",
+      "Katalog lowongan kerja dari 6 portal Indonesia, evaluasi CV berbasis AI, dan tracker lamaran.",
   },
 };
 
@@ -70,7 +70,7 @@ const HOW_IT_WORKS_STEPS = [
     step: "02",
     title: "Ekstraksi Profil Terstruktur",
     description:
-      "Pendidikan, pengalaman magang, proyek, dan daftar skill dirangkum rapi agar mudah kamu tinjau atau sunting sebelum melamar.",
+      "Pendidikan, pengalaman kerja maupun proyek, dan daftar skill dirangkum rapi agar mudah kamu tinjau atau sunting sebelum melamar.",
     icon: Briefcase,
   },
   {
@@ -130,9 +130,9 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
             </h1>
 
             <p className="mt-3.5 max-w-2xl text-sm leading-relaxed text-[#334155] sm:text-[16.5px]">
-              Gabungkan lowongan magang dan kerja pemula terkurasi dari 6 portal karier Indonesia
-              dalam satu tempat. Evaluasi kesiapan CV kamu secara transparan dan temukan peluang
-              paling pas.
+              Himpun lowongan kerja terkurasi dari 6 portal karier Indonesia dalam satu tempat—mulai
+              dari magang, fresh graduate, hingga profesional. Evaluasi kesiapan CV kamu secara
+              transparan dan temukan peluang paling pas.
             </p>
 
             {/* First-fold Quick Job Search (Mobile + Desktop) */}
@@ -184,9 +184,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
                     <Sparkles className="h-3 w-3" aria-hidden="true" />
                     Contoh Evaluasi AI CV Review
                   </span>
-                  <p className="mt-2.5 text-lg font-bold text-white">
-                    Target: Frontend Engineer Intern
-                  </p>
+                  <p className="mt-2.5 text-lg font-bold text-white">Target: Frontend Engineer</p>
                   <p className="mt-0.5 text-xs text-white/75">
                     Penilaian 4 bagian CV beserta rekomendasi loker cocok
                   </p>
@@ -252,7 +250,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
           <div>
             <Chip variant="neutral">Lowongan Terbaru Pilihan</Chip>
             <h2 className="mt-2.5 text-2xl font-bold tracking-tight text-[#111827]">
-              Peluang Magang &amp; Kerja Pemula Terkurasi
+              Lowongan Kerja Terkurasi
             </h2>
             <p className="mt-1 text-sm text-[#5B6779]">
               Pilih bidang karier atau telusuri seluruh filter lengkap di halaman katalog.

@@ -121,12 +121,12 @@ const PACKAGE_META: Readonly<
     ctaLabel: "Beli Paket Starter",
   },
   pejuang: {
-    subtitle: "Pilihan favorit mahasiswa",
+    subtitle: "Pilihan paling populer",
     paymentHint: "QRIS, E-Wallet & Virtual Account",
     ctaLabel: "Pilih Paket Pejuang",
   },
   allout: {
-    subtitle: "Buruan magang & kerja intensif",
+    subtitle: "Pencarian karier & lamaran intensif",
     paymentHint: "Semua metode pembayaran aktif",
     ctaLabel: "Beli All-Out Karier",
   },
@@ -364,7 +364,7 @@ export function CreditsWorkspace({
     [appOrigin, overview.referrals.referralCode],
   );
   const whatsappShareUrl = useMemo(() => {
-    const shareText = `Yuk cek kecocokan CV & cari loker magang/fresh grad di LamarIn! Daftar pakai link ini biar dapat bonus +5 kredit gratis setelah AI CV Review pertama: ${inviteLink}`;
+    const shareText = `Yuk cek kecocokan CV & cari lowongan kerja di LamarIn! Daftar pakai link ini biar dapat bonus +5 kredit gratis setelah AI CV Review pertama: ${inviteLink}`;
     return `https://wa.me/?text=${encodeURIComponent(shareText)}`;
   }, [inviteLink]);
 
@@ -2011,7 +2011,7 @@ export function CreditsWorkspace({
           <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-2.5 text-xs">
               <span className="font-bold text-[#0F766E]">1. Bagikan Link / Kode</span>
-              <p className="mt-0.5 text-[#5B6779]">Kirim tautan pribadimu ke teman kuliah</p>
+              <p className="mt-0.5 text-[#5B6779]">Kirim tautan pribadimu ke teman atau rekan</p>
             </div>
             <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-2.5 text-xs">
               <span className="font-bold text-[#0F766E]">2. Teman Daftar &amp; CV Review</span>
@@ -2159,8 +2159,8 @@ export function CreditsWorkspace({
                     Belum ada teman yang memakai kodemu
                   </p>
                   <p className="mt-1 max-w-xs text-[11px] leading-relaxed text-[#5B6779]">
-                    Bagikan tautan referral ke grup kampus atau teman seperjuangan magang untuk
-                    mengumpulkan hingga +150 kredit gratis.
+                    Bagikan tautan referral ke teman, rekan kerja, atau komunitas pencari kerja
+                    untuk mengumpulkan hingga +150 kredit gratis.
                   </p>
                 </div>
               ) : (

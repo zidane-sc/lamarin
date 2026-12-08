@@ -1,4 +1,5 @@
 export const VISITOR_ROLES = [
+  { value: "profesional", label: "Pencari Kerja / Profesional" },
   { value: "mahasiswa", label: "Mahasiswa" },
   { value: "fresh_grad", label: "Fresh Graduate" },
   { value: "recruiter", label: "Recruiter / HR" },
@@ -9,6 +10,7 @@ export const VISITOR_ROLES = [
 export type VisitorRoleKey = (typeof VISITOR_ROLES)[number]["value"];
 
 export const VISITOR_ROLE_LABELS: Readonly<Record<VisitorRoleKey, string>> = {
+  profesional: "Pencari Kerja / Profesional",
   mahasiswa: "Mahasiswa",
   fresh_grad: "Fresh Graduate",
   recruiter: "Recruiter / HR",
@@ -39,8 +41,8 @@ export const RATING_METRICS = [
   },
   {
     key: "ratingBusinessValue",
-    title: "Manfaat untuk Karir Mahasiswa (Business Value)",
+    title: "Manfaat untuk Pencari Kerja (Business Value)",
     description:
-      "Seberapa relevan fitur LamarIn untuk membantu mahasiswa menyiapkan lamaran magang atau kerja pertama?",
+      "Seberapa relevan fitur LamarIn untuk membantu pelamar menyiapkan CV dan lamaran kerja yang lebih terarah?",
   },
 ] as const;

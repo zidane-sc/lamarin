@@ -159,7 +159,7 @@ export function ForgotPasswordForm() {
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               disabled={isSubmitting}
-              placeholder="nama@kampus.ac.id"
+              placeholder="nama@email.com"
               className="mt-1.5 min-h-[44px] w-full rounded-[9px] border border-[#CBD5E1] bg-white px-3.5 text-sm text-[#111827] placeholder:text-[#5B6779]/80 focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15 disabled:bg-[#F9FAFB]"
             />
           </div>

@@ -27,7 +27,7 @@ const feedbackSchema = z
       .max(100, "Nama maksimal 100 karakter.")
       .nullable()
       .optional(),
-    visitorRole: z.enum(["mahasiswa", "fresh_grad", "recruiter", "dosen", "umum"], {
+    visitorRole: z.enum(["profesional", "mahasiswa", "fresh_grad", "recruiter", "dosen", "umum"], {
       message: "Pilih peran pengunjung yang valid.",
     }),
     ratingUsability: z

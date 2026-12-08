@@ -768,7 +768,7 @@ export function AdminUserDetailDrawer({
                           maxLength={240}
                           value={creditReason}
                           onChange={(e) => setCreditReason(e.target.value)}
-                          placeholder="Contoh: Kompensasi kendala OCR PDF atau hadiah event kampus"
+                          placeholder="Contoh: Kompensasi kendala OCR PDF atau bonus promo"
                           className="mt-1 min-h-[40px] w-full rounded-lg border border-[#99F6E4] bg-white px-3 text-sm text-[#111827]"
                         />
                       </div>

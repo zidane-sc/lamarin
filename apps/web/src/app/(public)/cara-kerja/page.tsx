@@ -77,7 +77,7 @@ const MATCH_WEIGHTS = [
     title: "Kesesuaian Profil & Peran",
     subtitle: "Kemiripan makna pengalaman & peran target",
     description:
-      "Menilai kedekatan konteks antara pengalaman magang, proyek kuliah, dan target peranmu dengan deskripsi pekerjaan pada lowongan—tidak hanya bergantung pada pencocokan kata persis.",
+      "Menilai kedekatan konteks antara riwayat kerja, proyek, dan target peranmu dengan deskripsi pekerjaan pada lowongan—tidak hanya bergantung pada pencocokan kata persis.",
     barColor: "bg-[#0F766E]",
     textColor: "text-[#0F766E]",
     chipVariant: "teal" as const,
@@ -99,7 +99,7 @@ const MATCH_WEIGHTS = [
     title: "Kecocokan Lokasi, Sistem Kerja & Level",
     subtitle: "Preferensi kota, sistem kerja, & jenjang karier",
     description:
-      "Mengukur keselarasan lokasi penempatan, sistem kerja (Remote, Hybrid, atau On-site), serta tingkat pengalaman seperti posisi Magang, Fresh Graduate, atau Junior.",
+      "Mengukur keselarasan lokasi penempatan, sistem kerja (Remote, Hybrid, atau On-site), serta tingkat pengalaman mulai dari Magang, Fresh Graduate, Junior, Menengah, hingga Senior.",
     barColor: "bg-[#F59E0B]",
     textColor: "text-[#B45309]",
     chipVariant: "amber" as const,
@@ -109,15 +109,15 @@ const MATCH_WEIGHTS = [
 
 const PORTAL_DESCRIPTIONS: Readonly<Record<(typeof PORTAL_KEYS)[number], string>> = {
   glints:
-    "Peluang magang, startup teknologi, dan posisi digital tingkat pemula di Indonesia dan Asia Tenggara.",
+    "Peluang karier di startup teknologi, perusahaan digital, dan posisi lintas bidang di Indonesia maupun Asia Tenggara.",
   karirhub:
     "Portal resmi Kementerian Ketenagakerjaan RI yang menghimpun lowongan kerja nasional terverifikasi.",
   techinasia:
     "Lowongan di ekosistem perusahaan rintisan, tim produk digital, serta rekayasa perangkat lunak.",
   kalibrr:
-    "Lowongan terkurasi dari perusahaan korporat dan teknologi untuk mahasiswa akhir maupun lulusan baru.",
+    "Lowongan terkurasi dari perusahaan korporat dan teknologi untuk berbagai jenjang pengalaman karier.",
   dealls:
-    "Program magang kampus, management trainee, serta peran junior lintas bidang di Indonesia.",
+    "Lowongan profesional, management trainee, program magang, hingga peran spesialis lintas bidang di Indonesia.",
   remotive:
     "Peluang kerja jarak jauh internasional bagi talenta teknologi, desain, dan produk yang siap remote.",
 };

@@ -12,17 +12,17 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Katalog Lowongan — LamarIn",
   description:
-    "Jelajahi lowongan magang dan kerja pemula dari Glints, Karirhub, Tech in Asia, Kalibrr, Dealls, dan Remotive.",
+    "Jelajahi lowongan kerja lintas jenjang dari Glints, Karirhub, Tech in Asia, Kalibrr, Dealls, dan Remotive.",
   alternates: { canonical: "/jobs" },
   openGraph: {
-    title: "Katalog Lowongan Magang & Kerja Pemula — LamarIn",
+    title: "Katalog Lowongan Kerja — LamarIn",
     description:
       "Filter ribuan lowongan aktif atau gunakan Pencarian Pintar AI dari 6 portal karier Indonesia.",
     url: "/jobs",
   },
   twitter: {
     card: "summary_large_image",
-    title: "Katalog Lowongan Magang & Kerja Pemula — LamarIn",
+    title: "Katalog Lowongan Kerja — LamarIn",
     description:
       "Filter lowongan aktif atau gunakan Pencarian Pintar AI dari 6 portal karier Indonesia.",
   },
@@ -40,7 +40,7 @@ export default function JobsCatalogPage({ searchParams }: JobsCatalogPageProps) 
           <div className="max-w-2xl">
             <Chip variant="teal">6 Portal Karier Terkurasi</Chip>
             <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
-              Katalog Lowongan Magang &amp; Kerja Pemula
+              Katalog Lowongan Kerja
             </h1>
             <p className="mt-1 text-sm leading-relaxed text-[#5B6779]">
               Cari posisi impianmu lewat filter katalog instan atau Pencarian Pintar AI dari 6

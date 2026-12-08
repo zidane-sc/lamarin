@@ -1,7 +1,7 @@
 {
   "name": "LamarIn \u2014 Agregator Lowongan & AI CV Review",
   "short_name": "LamarIn",
-  "description": "Agregator lowongan magang & kerja pemula Indonesia dengan analisis CV berbasis AI dan pelacak lamaran pribadi.",
+  "description": "Agregator lowongan kerja Indonesia lintas jenjang dengan analisis CV berbasis AI dan pelacak lamaran pribadi.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F5F7FA",
