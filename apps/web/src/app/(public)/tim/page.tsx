@@ -19,6 +19,17 @@ export const metadata: Metadata = {
   title: "Tim Pembuat & Arsitektur — LamarIn",
   description:
     "Kenali tim pengembang mahasiswa, misi sosial, prinsip produk, serta arsitektur ringkas LamarIn yang transparan dengan katalog gratis selamanya dan fitur AI berbasis kredit.",
+  alternates: { canonical: "/tim" },
+  openGraph: {
+    title: "Tim Pembuat & Arsitektur — LamarIn",
+    description: "Kenali tim pengembang mahasiswa, prinsip produk, dan arsitektur LamarIn.",
+    url: "/tim",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Tim Pembuat & Arsitektur — LamarIn",
+    description: "Kenali tim pengembang mahasiswa, prinsip produk, dan arsitektur LamarIn.",
+  },
 };
 
 const PRODUCT_PRINCIPLES = [

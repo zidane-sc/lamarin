@@ -1,6 +1,5 @@
 import { computeJobMatchScore, generateDeepMatchAdvice } from "@lamarin/ai";
 import {
-  CREDIT_COSTS,
   type DeepMatchAdvice,
   getActiveCvProfileForUser,
   getCreditBalanceForUser,
@@ -15,6 +14,7 @@ import {
   saveDeepMatchAdvice,
   type UserJobPreferencesRecord,
 } from "@lamarin/db";
+import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import { resolveMatchPreferences } from "@/lib/matches/preferences";
@@ -116,12 +116,18 @@ export async function POST(req: Request, context: RouteContext) {
       );
     }
 
+    const runtimeConfig = await timing.measure("ai.config", () =>
+      resolveAiFeatureConfig("deep_match"),
+    );
+    const deepMatchCost = runtimeConfig.creditCost;
+    const effectiveBurstLimit = runtimeConfig.burstLimitPerMin || DEEP_MATCH_BURST_LIMIT;
+
     let burstRl: CheckRateLimitResult;
     try {
       burstRl = await timing.measure("ratelimit", () =>
         checkRateLimit({
           bucketKey: `api:matches:deep-review:burst:${userId}`,
-          limit: DEEP_MATCH_BURST_LIMIT,
+          limit: effectiveBurstLimit,
           windowSeconds: DEEP_MATCH_BURST_WINDOW_SECONDS,
         }),
       );
@@ -208,6 +214,18 @@ export async function POST(req: Request, context: RouteContext) {
         );
       }
 
+      if (!runtimeConfig.isEnabled) {
+        return apiError({
+          code: "AI_UNAVAILABLE",
+          status: 503,
+          message:
+            runtimeConfig.maintenanceMessage ??
+            "Layanan Saran Taktis AI sedang dalam pemeliharaan sementara. Silakan coba lagi sebentar lagi.",
+          requestId,
+          timing,
+        });
+      }
+
       const job = await timing.measure("db.job.detail", () => getJobDetailById(jobId));
       if (job?.status !== "active") {
         return apiError({
@@ -220,18 +238,28 @@ export async function POST(req: Request, context: RouteContext) {
       }
 
       const spendIdempotencyKey = `ai:deep_match:${userId}:${cv.id}:${jobId}:${requestId}`;
-      const reservation = await timing.measure("db.credits.reserve", () =>
-        reserveCreditsForAiAction({
-          userId,
-          amount: CREDIT_COSTS.DEEP_MATCH,
-          actionType: "deep_match",
-          description: `Saran Taktis AI · ${job.title}`,
-          idempotencyKey: spendIdempotencyKey,
-          referenceId: jobId,
-          metadataJson: { jobId, cvId: cv.id },
-          assumeVerified: true,
-        }),
-      );
+      const reservation =
+        deepMatchCost > 0
+          ? await timing.measure("db.credits.reserve", () =>
+              reserveCreditsForAiAction({
+                userId,
+                amount: deepMatchCost,
+                actionType: "deep_match",
+                description: `Saran Taktis AI · ${job.title}`,
+                idempotencyKey: spendIdempotencyKey,
+                referenceId: jobId,
+                metadataJson: { jobId, cvId: cv.id },
+                assumeVerified: true,
+              }),
+            )
+          : {
+              ok: true as const,
+              alreadyReserved: false,
+              balance: await getCreditBalanceForUser(userId, { assumeVerified: true }).catch(
+                () => 0,
+              ),
+              transactionId: "free-config",
+            };
 
       if (!reservation.ok) {
         return apiError({
@@ -248,10 +276,13 @@ export async function POST(req: Request, context: RouteContext) {
       }
 
       const refundReservedCredits = async (reason: string): Promise<number> => {
+        if (deepMatchCost <= 0) {
+          return reservation.balance;
+        }
         try {
           const refunded = await refundCreditsForAiAction({
             userId,
-            amount: CREDIT_COSTS.DEEP_MATCH,
+            amount: deepMatchCost,
             actionType: "deep_match",
             originalIdempotencyKey: spendIdempotencyKey,
             description: `Refund otomatis Saran Taktis AI (${reason})`,
@@ -263,6 +294,9 @@ export async function POST(req: Request, context: RouteContext) {
           return reservation.balance;
         }
       };
+
+      const refundNoteSuffix =
+        deepMatchCost > 0 ? ` ${deepMatchCost} kredit telah dikembalikan otomatis.` : "";
 
       const activeExisting = doubleChecked;
 
@@ -331,10 +365,10 @@ export async function POST(req: Request, context: RouteContext) {
         return apiError({
           code: "INTERNAL_ERROR",
           status: 500,
-          message: `Gagal menghitung skor kecocokan. ${CREDIT_COSTS.DEEP_MATCH} kredit telah dikembalikan otomatis.`,
+          message: `Gagal menghitung skor kecocokan.${refundNoteSuffix}`,
           requestId,
           timing,
-          details: { refunded: true, creditBalance: refundedBalance },
+          details: { refunded: deepMatchCost > 0, creditBalance: refundedBalance },
         });
       }
 
@@ -360,6 +394,16 @@ export async function POST(req: Request, context: RouteContext) {
               missingSkills: scores.missingSkills,
             },
             allowFallback: false,
+            ...(runtimeConfig.geminiModel ? { model: runtimeConfig.geminiModel } : {}),
+            ...(runtimeConfig.temperature !== null
+              ? { temperature: runtimeConfig.temperature }
+              : {}),
+            ...(runtimeConfig.maxOutputTokens !== null
+              ? { maxOutputTokens: runtimeConfig.maxOutputTokens }
+              : {}),
+            ...(runtimeConfig.customGuidance
+              ? { customGuidance: runtimeConfig.customGuidance }
+              : {}),
           }),
         );
       } catch {
@@ -381,10 +425,10 @@ export async function POST(req: Request, context: RouteContext) {
         return apiError({
           code: "AI_UNAVAILABLE",
           status: 503,
-          message: `Layanan Saran Taktis AI sedang sibuk sementara. ${CREDIT_COSTS.DEEP_MATCH} kredit telah dikembalikan otomatis ke saldomu.`,
+          message: `Layanan Saran Taktis AI sedang sibuk sementara.${refundNoteSuffix}`,
           requestId,
           timing,
-          details: { refunded: true, creditBalance: refundedBalance },
+          details: { refunded: deepMatchCost > 0, creditBalance: refundedBalance },
         });
       }
 
@@ -403,10 +447,10 @@ export async function POST(req: Request, context: RouteContext) {
         return apiError({
           code: "INTERNAL_ERROR",
           status: 500,
-          message: `Gagal menyimpan Saran Taktis AI. ${CREDIT_COSTS.DEEP_MATCH} kredit telah dikembalikan otomatis.`,
+          message: `Gagal menyimpan Saran Taktis AI.${refundNoteSuffix}`,
           requestId,
           timing,
-          details: { refunded: true, creditBalance: refundedBalance },
+          details: { refunded: deepMatchCost > 0, creditBalance: refundedBalance },
         });
       }
 
@@ -432,7 +476,7 @@ export async function POST(req: Request, context: RouteContext) {
           cached: false,
           advice,
           scores,
-          creditsCharged: CREDIT_COSTS.DEEP_MATCH,
+          creditsCharged: deepMatchCost,
           creditBalance: reservation.balance,
         },
         {

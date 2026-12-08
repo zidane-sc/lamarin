@@ -80,6 +80,11 @@ interface MidtransWindow extends Window {
 export interface CreditsWorkspaceProps {
   initialOverview: CreditOverviewDto;
   packages: readonly CreditPackageDefinition[];
+  costs?: {
+    CV_REVIEW: number;
+    NL_SEARCH: number;
+    DEEP_MATCH: number;
+  };
   youtubeIntroUrl: string | null;
   midtrans: MidtransPublicConfig;
   cspNonce?: string | null;
@@ -95,53 +100,88 @@ const ORDER_STATUS_META: Readonly<Record<string, { label: string; variant: ChipV
   refunded: { label: "Refund", variant: "rose" },
 };
 
-const PACKAGE_PRESENTATION: Readonly<
+const PACKAGE_META: Readonly<
   Record<
     CreditPackageKey,
     {
       subtitle: string;
-      highlights: readonly string[];
+      paymentHint: string;
       ctaLabel: string;
     }
   >
 > = {
   mini: {
     subtitle: "Tambah saldo cepat",
-    highlights: [
-      "3x Pencarian Pintar AI (5 cr)",
-      "1x Saran Taktis Lamaran (3 cr)",
-      "QRIS & E-Wallet instan",
-    ],
+    paymentHint: "QRIS & E-Wallet instan",
     ctaLabel: "Beli Paket Mini",
   },
   starter: {
     subtitle: "Siap bedah CV pertama",
-    highlights: [
-      "1x AI CV Review Lengkap (25 cr)",
-      "1x Pencarian Pintar AI (5 cr)",
-      "QRIS & E-Wallet instan",
-    ],
+    paymentHint: "QRIS & E-Wallet instan",
     ctaLabel: "Beli Paket Starter",
   },
   pejuang: {
     subtitle: "Pilihan favorit mahasiswa",
-    highlights: [
-      "2x AI CV Review Lengkap (50 cr)",
-      "6x Saran Taktis atau 4x AI Search",
-      "QRIS, E-Wallet & Virtual Account",
-    ],
+    paymentHint: "QRIS, E-Wallet & Virtual Account",
     ctaLabel: "Pilih Paket Pejuang",
   },
   allout: {
     subtitle: "Buruan magang & kerja intensif",
-    highlights: [
-      "5x AI CV Review Lengkap (125 cr)",
-      "11x Saran Taktis atau 7x AI Search",
-      "Semua metode pembayaran aktif",
-    ],
+    paymentHint: "Semua metode pembayaran aktif",
     ctaLabel: "Beli All-Out Karier",
   },
 };
+
+function buildPackageHighlights(
+  pkg: CreditPackageDefinition,
+  costs: { cvReviewCost: number; nlSearchCost: number; deepMatchCost: number },
+): string[] {
+  const meta = PACKAGE_META[pkg.key];
+  const { cvReviewCost, nlSearchCost, deepMatchCost } = costs;
+
+  if (pkg.key === "mini") {
+    return [
+      nlSearchCost > 0
+        ? `${Math.floor(pkg.credits / nlSearchCost)}x Pencarian Pintar AI (${nlSearchCost} cr)`
+        : "Pencarian Pintar AI (Gratis)",
+      deepMatchCost > 0
+        ? `${Math.floor(pkg.credits / deepMatchCost)}x Saran Taktis Lamaran (${deepMatchCost} cr)`
+        : "Saran Taktis Lamaran (Gratis)",
+      meta.paymentHint,
+    ];
+  }
+
+  if (pkg.key === "starter") {
+    const cvCount = cvReviewCost > 0 ? Math.floor(pkg.credits / cvReviewCost) : 0;
+    const remainder = cvReviewCost > 0 ? pkg.credits - cvCount * cvReviewCost : pkg.credits;
+    const remainderSearchCount = nlSearchCost > 0 ? Math.floor(remainder / nlSearchCost) : 0;
+    return [
+      cvReviewCost > 0
+        ? `${cvCount}x AI CV Review Lengkap (${cvReviewCost} cr)`
+        : "AI CV Review Lengkap (Gratis)",
+      nlSearchCost > 0
+        ? remainderSearchCount > 0
+          ? `Plus ${remainderSearchCount}x Pencarian Pintar AI (${nlSearchCost} cr)`
+          : `${Math.floor(pkg.credits / nlSearchCost)}x Pencarian Pintar AI (${nlSearchCost} cr)`
+        : "Pencarian Pintar AI (Gratis)",
+      meta.paymentHint,
+    ];
+  }
+
+  const cvCount = cvReviewCost > 0 ? Math.floor(pkg.credits / cvReviewCost) : 0;
+  const deepCount = deepMatchCost > 0 ? Math.floor(pkg.credits / deepMatchCost) : 0;
+  const searchCount = nlSearchCost > 0 ? Math.floor(pkg.credits / nlSearchCost) : 0;
+
+  return [
+    cvReviewCost > 0
+      ? `${cvCount}x AI CV Review Lengkap (${cvCount * cvReviewCost} cr)`
+      : "AI CV Review Lengkap (Gratis)",
+    deepMatchCost > 0 && nlSearchCost > 0
+      ? `Atau ${deepCount}x Saran Taktis / ${searchCount}x AI Search`
+      : "Fleksibel untuk AI Search & Saran Taktis",
+    meta.paymentHint,
+  ];
+}
 
 const MIDTRANS_CHANNEL_LABELS = [
   "QRIS Instan",
@@ -241,6 +281,13 @@ function loadMidtransSnapScript(
 }
 
 function getTxVisualMeta(txType: CreditTxType, amount: number) {
+  if (txType === "topup_refund") {
+    return {
+      icon: RotateCcw,
+      wrapClass: "bg-[#FFF1F2] text-[#BE123C] border border-[#FECDD3]",
+      badgeClass: "bg-[#FFF1F2] text-[#BE123C]",
+    };
+  }
   if (txType === "ai_refund") {
     return {
       icon: RotateCcw,
@@ -265,6 +312,7 @@ function getTxVisualMeta(txType: CreditTxType, amount: number) {
 export function CreditsWorkspace({
   initialOverview,
   packages,
+  costs = CREDIT_COSTS,
   youtubeIntroUrl,
   midtrans,
   cspNonce = null,
@@ -797,11 +845,15 @@ export function CreditsWorkspace({
 
   // Balance capability breakdown
   const currentBalance = overview.wallet.balance;
-  const cvReviewQuota = Math.floor(currentBalance / CREDIT_COSTS.CV_REVIEW);
-  const nlSearchQuota = Math.floor(currentBalance / CREDIT_COSTS.NL_SEARCH);
-  const deepMatchQuota = Math.floor(currentBalance / CREDIT_COSTS.DEEP_MATCH);
-  const creditsShortForCv = Math.max(0, CREDIT_COSTS.CV_REVIEW - currentBalance);
-  const cvProgressPct = Math.min(100, Math.round((currentBalance / CREDIT_COSTS.CV_REVIEW) * 100));
+  const cvReviewCost = Math.max(0, costs.CV_REVIEW);
+  const nlSearchCost = Math.max(0, costs.NL_SEARCH);
+  const deepMatchCost = Math.max(0, costs.DEEP_MATCH);
+  const cvReviewQuota = cvReviewCost > 0 ? Math.floor(currentBalance / cvReviewCost) : 99;
+  const nlSearchQuota = nlSearchCost > 0 ? Math.floor(currentBalance / nlSearchCost) : 99;
+  const deepMatchQuota = deepMatchCost > 0 ? Math.floor(currentBalance / deepMatchCost) : 99;
+  const creditsShortForCv = Math.max(0, cvReviewCost - currentBalance);
+  const cvProgressPct =
+    cvReviewCost > 0 ? Math.min(100, Math.round((currentBalance / cvReviewCost) * 100)) : 100;
 
   // Free onboarding mission progress (max 50 cr across 4 one-time missions)
   const totalMissionPool =
@@ -900,7 +952,7 @@ export function CreditsWorkspace({
                 <div className="mt-5 rounded-xl border border-white/15 bg-[#022322]/60 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-white/90">
-                      Kesiapan Saldo untuk AI CV Review ({CREDIT_COSTS.CV_REVIEW} cr)
+                      Kesiapan Saldo untuk AI CV Review ({cvReviewCost} cr)
                     </span>
                     {creditsShortForCv === 0 ? (
                       <span className="inline-flex items-center gap-1 font-bold text-[#4ADE80]">
@@ -934,9 +986,7 @@ export function CreditsWorkspace({
                       </div>
                       <p className="mt-0.5 text-xs font-bold text-white">
                         <span className="tnum-strict text-sm text-[#4ADE80]">{cvReviewQuota}</span>x{" "}
-                        <span className="font-normal text-white/65">
-                          ({CREDIT_COSTS.CV_REVIEW} cr)
-                        </span>
+                        <span className="font-normal text-white/65">({cvReviewCost} cr)</span>
                       </p>
                     </div>
 
@@ -947,9 +997,7 @@ export function CreditsWorkspace({
                       </div>
                       <p className="mt-0.5 text-xs font-bold text-white">
                         <span className="tnum-strict text-sm text-[#2DD4BF]">{nlSearchQuota}</span>x{" "}
-                        <span className="font-normal text-white/65">
-                          ({CREDIT_COSTS.NL_SEARCH} cr)
-                        </span>
+                        <span className="font-normal text-white/65">({nlSearchCost} cr)</span>
                       </p>
                     </div>
 
@@ -960,10 +1008,7 @@ export function CreditsWorkspace({
                       </div>
                       <p className="mt-0.5 text-xs font-bold text-white">
                         <span className="tnum-strict text-sm text-[#FDE68A]">{deepMatchQuota}</span>
-                        x{" "}
-                        <span className="font-normal text-white/65">
-                          ({CREDIT_COSTS.DEEP_MATCH} cr)
-                        </span>
+                        x <span className="font-normal text-white/65">({deepMatchCost} cr)</span>
                       </p>
                     </div>
                   </div>
@@ -1199,9 +1244,7 @@ export function CreditsWorkspace({
               <div className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs text-[#334155]">
                 <span>
                   CV Review{" "}
-                  <strong className="tnum-strict font-bold text-[#111827]">
-                    {CREDIT_COSTS.CV_REVIEW}
-                  </strong>{" "}
+                  <strong className="tnum-strict font-bold text-[#111827]">{cvReviewCost}</strong>{" "}
                   cr
                 </span>
                 <span aria-hidden="true" className="text-[#CBD5E1]">
@@ -1209,9 +1252,7 @@ export function CreditsWorkspace({
                 </span>
                 <span>
                   AI Search{" "}
-                  <strong className="tnum-strict font-bold text-[#111827]">
-                    {CREDIT_COSTS.NL_SEARCH}
-                  </strong>{" "}
+                  <strong className="tnum-strict font-bold text-[#111827]">{nlSearchCost}</strong>{" "}
                   cr
                 </span>
                 <span aria-hidden="true" className="text-[#CBD5E1]">
@@ -1219,9 +1260,7 @@ export function CreditsWorkspace({
                 </span>
                 <span>
                   Saran Taktis{" "}
-                  <strong className="tnum-strict font-bold text-[#111827]">
-                    {CREDIT_COSTS.DEEP_MATCH}
-                  </strong>{" "}
+                  <strong className="tnum-strict font-bold text-[#111827]">{deepMatchCost}</strong>{" "}
                   cr
                 </span>
               </div>
@@ -1267,7 +1306,12 @@ export function CreditsWorkspace({
               const isPopular = pkg.key === "pejuang";
               const isMaxTier = pkg.key === "allout";
               const isBuying = buyingPackageKey === pkg.key;
-              const copy = PACKAGE_PRESENTATION[pkg.key];
+              const copy = PACKAGE_META[pkg.key];
+              const highlights = buildPackageHighlights(pkg, {
+                cvReviewCost,
+                nlSearchCost,
+                deepMatchCost,
+              });
               const savingsPct =
                 baselineUnitPrice > pkg.pricePerCreditIdr
                   ? Math.round(
@@ -1322,7 +1366,7 @@ export function CreditsWorkspace({
                       </div>
 
                       <ul className="space-y-2.5 text-xs text-white/90">
-                        {copy.highlights.map((item) => (
+                        {highlights.map((item) => (
                           <li key={item} className="flex items-start gap-2">
                             <CheckCircle2
                               className="mt-0.5 h-4 w-4 shrink-0 text-[#4ADE80]"
@@ -1427,7 +1471,7 @@ export function CreditsWorkspace({
                     </div>
 
                     <ul className="space-y-2.5 text-xs text-[#334155]">
-                      {copy.highlights.map((item) => (
+                      {highlights.map((item) => (
                         <li key={item} className="flex items-start gap-2">
                           <Check
                             className={cn(

@@ -1,15 +1,18 @@
 import { type ListAdminMissionSubmissionsResult, listAdminMissionSubmissions } from "@lamarin/db";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { AdminCreditsWorkspace } from "@/components/admin/AdminCreditsWorkspace";
+import {
+  type AdminCreditsTab,
+  AdminCreditsWorkspace,
+} from "@/components/admin/AdminCreditsWorkspace";
 import { getAuthSessionContext } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Admin Misi & Kredit — LamarIn",
+  title: "Admin Misi, Order & Kredit — LamarIn",
   description:
-    "Panel administrasi LamarIn untuk memverifikasi screenshot bukti misi YouTube dan memantau transaksi top-up kredit Midtrans.",
+    "Panel administrasi LamarIn untuk memverifikasi bukti misi, memantau seluruh order Midtrans, ledger mutasi kredit, dan referral.",
   robots: {
     index: false,
     follow: false,
@@ -29,7 +32,16 @@ const EMPTY_ADMIN_DATA: ListAdminMissionSubmissionsResult = {
   recentOrders: [],
 };
 
-export default async function AdminCreditsPage() {
+const VALID_TABS: Record<AdminCreditsTab, true> = {
+  missions: true,
+  orders: true,
+  transactions: true,
+  referrals: true,
+};
+
+export default async function AdminCreditsPage(props: {
+  searchParams?: Promise<{ tab?: string }>;
+}) {
   const session = await getAuthSessionContext();
 
   if (!session) {
@@ -44,6 +56,12 @@ export default async function AdminCreditsPage() {
     redirect("/");
   }
 
+  const resolvedParams = props.searchParams ? await props.searchParams : undefined;
+  const rawTab = resolvedParams?.tab?.trim() ?? "";
+  const initialTab: AdminCreditsTab = Object.hasOwn(VALID_TABS, rawTab)
+    ? (rawTab as AdminCreditsTab)
+    : "missions";
+
   let initialData: ListAdminMissionSubmissionsResult = EMPTY_ADMIN_DATA;
   let initialLoadError = false;
 
@@ -53,5 +71,11 @@ export default async function AdminCreditsPage() {
     initialLoadError = true;
   }
 
-  return <AdminCreditsWorkspace initialData={initialData} initialLoadError={initialLoadError} />;
+  return (
+    <AdminCreditsWorkspace
+      initialData={initialData}
+      initialTab={initialTab}
+      initialLoadError={initialLoadError}
+    />
+  );
 }

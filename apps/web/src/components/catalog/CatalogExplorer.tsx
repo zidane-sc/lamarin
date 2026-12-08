@@ -152,6 +152,8 @@ export interface CatalogExplorerProps {
   initialAiQuery?: string;
   initialAiQuota?: AiQuotaStatus | null;
   initialCreditBalance?: number | null;
+  nlSearchCost?: number;
+  aiDisabledMessage?: string | null;
   isAuthenticated: boolean;
   isVerifiedUser?: boolean;
   userEmail?: string | null;
@@ -172,6 +174,8 @@ export function CatalogExplorer({
   initialAiQuery = "",
   initialAiQuota = null,
   initialCreditBalance = null,
+  nlSearchCost = CREDIT_COSTS.NL_SEARCH,
+  aiDisabledMessage = null,
   isAuthenticated,
   isVerifiedUser = false,
   userEmail = null,
@@ -220,6 +224,7 @@ export function CatalogExplorer({
     initialQuery: initialAiQuery,
     initialQuota: initialAiQuota,
     initialCreditBalance,
+    costPerQuery: nlSearchCost,
     autoSearchOnMount: initialSearchTab === "ai",
     onQueryCommitted: (committedQuery) => {
       syncAiUrl(committedQuery);
@@ -1063,6 +1068,8 @@ export function CatalogExplorer({
         relaxedFilters={aiSearch.searchResult?.relaxed ? aiSearch.searchResult.relaxedFilters : []}
         aiQuota={aiSearch.quota}
         creditBalance={aiSearch.creditBalance}
+        nlSearchCost={nlSearchCost}
+        aiDisabledMessage={aiDisabledMessage}
         isAiLoading={aiSearch.isLoading}
         aiValidationError={aiSearch.validationError}
         hasAiError={Boolean(aiSearch.errorState)}
@@ -1076,12 +1083,12 @@ export function CatalogExplorer({
         title="Konfirmasi Pencarian Pintar AI"
         description={
           aiSearch.pendingConfirmSearch
-            ? `Pencarian semantik untuk "${aiSearch.pendingConfirmSearch.query}" akan menggunakan ${CREDIT_COSTS.NL_SEARCH} kredit. Klik "Muat Lebih Banyak" dan ubah chip filter setelah hasil muncul tetap gratis.`
+            ? `Pencarian semantik untuk "${aiSearch.pendingConfirmSearch.query}" akan menggunakan ${nlSearchCost} kredit. Klik "Muat Lebih Banyak" dan ubah chip filter setelah hasil muncul tetap gratis.`
             : ""
         }
-        costCredits={CREDIT_COSTS.NL_SEARCH}
+        costCredits={nlSearchCost}
         currentBalance={aiSearch.creditBalance}
-        confirmLabel={`Temukan Loker (-${CREDIT_COSTS.NL_SEARCH} Kredit)`}
+        confirmLabel={`Temukan Loker (-${nlSearchCost} Kredit)`}
         allowSessionSkip
         onConfirm={aiSearch.confirmPendingSearch}
         onClose={aiSearch.cancelPendingSearch}

@@ -5,6 +5,7 @@ import {
   type ProfileTab,
   ProfileWorkspace,
 } from "@/components/profile/ProfileWorkspace";
+import { resolveEffectiveAiCreditCosts } from "@/lib/ai/runtime-config";
 import { getAuthSessionContext } from "@/lib/auth";
 import { getProfileOverviewForSession } from "@/lib/profile/overview";
 
@@ -14,6 +15,7 @@ export const metadata: Metadata = {
   title: "Profil & Pengaturan Akun | LamarIn",
   description:
     "Kelola informasi profil, alamat email, kata sandi, preferensi lowongan kerja, dan privasi data CV pada akun LamarIn kamu.",
+  robots: { index: false, follow: false },
 };
 
 function parseProfileTab(rawTab: string | string[] | undefined): ProfileTab {
@@ -51,13 +53,17 @@ export default async function VerifiedProfilePage({ searchParams }: VerifiedProf
   const initialTab = parseProfileTab(resolvedParams.tab);
   const initialEmailChangeStatus = parseEmailChangeStatus(resolvedParams.email_change);
 
-  const overview = await getProfileOverviewForSession(session);
+  const [overview, costs] = await Promise.all([
+    getProfileOverviewForSession(session),
+    resolveEffectiveAiCreditCosts(),
+  ]);
 
   return (
     <ProfileWorkspace
       initialOverview={overview}
       initialTab={initialTab}
       initialEmailChangeStatus={initialEmailChangeStatus}
+      costs={costs}
     />
   );
 }

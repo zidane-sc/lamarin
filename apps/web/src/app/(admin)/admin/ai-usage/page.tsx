@@ -1,20 +1,25 @@
 import { getGeminiKeyPoolFingerprints } from "@lamarin/ai";
 import {
   type AdminAiUsageSummaryDto,
+  DEFAULT_AI_FEATURE_CONFIGS,
   DEFAULT_EMBEDDING_MODEL,
   getAdminAiUsageSummary,
+  listAiFeatureConfigs,
 } from "@lamarin/db";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { AdminAiUsageWorkspace } from "@/components/admin/AdminAiUsageWorkspace";
+import {
+  AdminAiUsageWorkspace,
+  type AdminAiWorkspaceTab,
+} from "@/components/admin/AdminAiUsageWorkspace";
 import { getAuthSessionContext } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Monitoring AI & Kuota — LamarIn",
+  title: "AI Control Center & Kuota — LamarIn",
   description:
-    "Panel internal LamarIn untuk memantau penggunaan AI, efektivitas cache query embedding L2, latensi p50/p95, dan kesehatan pool kunci Gemini.",
+    "Panel internal LamarIn untuk mengelola AI CV Review, AI Deep Review, AI Search Playground, Cache L2, log eksekusi AI, pool kunci Gemini, serta tarif dan konfigurasi fitur AI.",
   robots: {
     index: false,
     follow: false,
@@ -102,7 +107,25 @@ const EMPTY_AI_USAGE_SUMMARY: AdminAiUsageSummaryDto = {
   recentKeyIssues: [],
 };
 
-export default async function AdminAiUsagePage() {
+function parseAiWorkspaceTab(raw: string | string[] | undefined): AdminAiWorkspaceTab {
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  switch (val) {
+    case "cv-reviews":
+    case "deep-reviews":
+    case "search":
+    case "logs":
+    case "configs":
+      return val;
+    default:
+      return "overview";
+  }
+}
+
+export interface AdminAiUsagePageProps {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}
+
+export default async function AdminAiUsagePage({ searchParams }: AdminAiUsagePageProps) {
   const session = await getAuthSessionContext();
 
   if (!session) {
@@ -117,18 +140,37 @@ export default async function AdminAiUsagePage() {
     redirect("/");
   }
 
+  const resolvedParams = searchParams ? await searchParams : {};
+  const initialTab = parseAiWorkspaceTab(resolvedParams.tab);
   const poolKeySha8s = getGeminiKeyPoolFingerprints();
+
   let initialSummary: AdminAiUsageSummaryDto = {
     ...EMPTY_AI_USAGE_SUMMARY,
     generatedAt: new Date().toISOString(),
     poolSize: poolKeySha8s.length,
   };
   let initialLoadError = false;
+  let initialConfigs = [
+    DEFAULT_AI_FEATURE_CONFIGS.cv_review,
+    DEFAULT_AI_FEATURE_CONFIGS.deep_match,
+    DEFAULT_AI_FEATURE_CONFIGS.nl_search,
+  ];
+  let initialConfigsTableMissing = false;
 
-  try {
-    initialSummary = await getAdminAiUsageSummary({ poolKeySha8s });
-  } catch {
+  const [summaryRes, configsRes] = await Promise.allSettled([
+    getAdminAiUsageSummary({ poolKeySha8s }),
+    listAiFeatureConfigs(),
+  ]);
+
+  if (summaryRes.status === "fulfilled") {
+    initialSummary = summaryRes.value;
+  } else {
     initialLoadError = true;
+  }
+
+  if (configsRes.status === "fulfilled") {
+    initialConfigs = configsRes.value.items;
+    initialConfigsTableMissing = configsRes.value.tableMissing;
   }
 
   return (
@@ -136,6 +178,12 @@ export default async function AdminAiUsagePage() {
       initialSummary={initialSummary}
       initialNowMs={Date.now()}
       initialLoadError={initialLoadError}
+      initialConfigs={initialConfigs.map((cfg) => ({
+        ...cfg,
+        updatedAt: cfg.updatedAt.toISOString(),
+      }))}
+      initialConfigsTableMissing={initialConfigsTableMissing}
+      initialTab={initialTab}
     />
   );
 }

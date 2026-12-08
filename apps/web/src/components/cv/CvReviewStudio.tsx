@@ -59,6 +59,8 @@ export interface CvReviewStudioProps {
   preferredRoles?: readonly string[];
   preferredSalaryMin?: number | null;
   initialCreditBalance?: number | null;
+  cvReviewCost?: number;
+  aiDisabledMessage?: string | null;
 }
 
 const MAX_PDF_BYTES = 3 * 1024 * 1024;
@@ -93,6 +95,11 @@ interface AnalyzeApiResponse {
 
 interface PatchCvApiResponse {
   data?: CvProfileClientDto;
+  meta?: {
+    reembedAttempted?: boolean;
+    embeddingUpdated?: boolean;
+    embeddingWarning?: string;
+  };
   error?: {
     message?: string;
   };
@@ -250,11 +257,17 @@ export function CvReviewStudio({
   preferredRoles = [],
   preferredSalaryMin = null,
   initialCreditBalance = null,
+  cvReviewCost = CREDIT_COSTS.CV_REVIEW,
+  aiDisabledMessage = null,
 }: CvReviewStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [cv, setCv] = useState<CvProfileClientDto | null>(initialCv);
   const [creditBalance, setCreditBalance] = useState<number | null>(initialCreditBalance);
+  const [liveCvReviewCost, setLiveCvReviewCost] = useState<number>(cvReviewCost);
+  const [liveAiDisabledMessage, setLiveAiDisabledMessage] = useState<string | null>(
+    aiDisabledMessage,
+  );
   const [savedJobMap, setSavedJobMap] =
     useState<Record<string, SavedBookmarkRef>>(initialSavedJobMap);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -308,6 +321,14 @@ export function CvReviewStudio({
   }, [initialCreditBalance]);
 
   useEffect(() => {
+    setLiveCvReviewCost(cvReviewCost);
+  }, [cvReviewCost]);
+
+  useEffect(() => {
+    setLiveAiDisabledMessage(aiDisabledMessage);
+  }, [aiDisabledMessage]);
+
+  useEffect(() => {
     function handleCreditsUpdated(event: Event) {
       const custom = event as CustomEvent<{ balance?: number }>;
       if (typeof custom.detail?.balance === "number" && Number.isFinite(custom.detail.balance)) {
@@ -335,6 +356,7 @@ export function CvReviewStudio({
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSaveError, setProfileSaveError] = useState<string | null>(null);
   const [profileSaveSuccess, setProfileSaveSuccess] = useState<string | null>(null);
+  const [profileSaveWarning, setProfileSaveWarning] = useState<string | null>(null);
 
   // Job matches state (when unlocked)
   const [matches, setMatches] = useState<SavedJobMatchDto[]>([]);
@@ -532,14 +554,14 @@ export function CvReviewStudio({
 
       if (!res.ok || !json?.data?.cv) {
         const refundNote = json?.error?.details?.refunded
-          ? ` (${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan ke saldomu.)`
+          ? ` (${liveCvReviewCost} kredit telah dikembalikan ke saldomu.)`
           : "";
 
         if (res.status === 402 || json?.error?.code === "INSUFFICIENT_CREDITS") {
           setInsufficientCreditsError(true);
           setUploadError(
             json?.error?.message ??
-              `Saldo kredit tidak mencukupi untuk AI CV Review (${CREDIT_COSTS.CV_REVIEW} kredit). Klaim misi harian atau lakukan top up.`,
+              `Saldo kredit tidak mencukupi untuk AI CV Review (${liveCvReviewCost} kredit). Klaim misi harian atau lakukan top up.`,
           );
           return;
         }
@@ -614,8 +636,10 @@ export function CvReviewStudio({
           `Teks PDF berhasil diekstrak dengan mode pemulihan lanjutan.${referralNote}`,
         );
       } else {
+        const charged = json.data.creditsCharged ?? liveCvReviewCost;
+        const costTag = charged > 0 ? ` (-${charged} kredit)` : " (Gratis)";
         setUploadNotice(
-          `AI CV Review selesai (-${json.data.creditsCharged ?? CREDIT_COSTS.CV_REVIEW} kredit)! Skor lengkap & 30 lowongan paling cocok langsung terbuka.${referralNote}`,
+          `AI CV Review selesai${costTag}! Skor lengkap & 30 lowongan paling cocok langsung terbuka.${referralNote}`,
         );
       }
     } catch {
@@ -645,6 +669,9 @@ export function CvReviewStudio({
     }
 
     setIsCheckingDuplicate(true);
+    let featureEnabledAfterCheck = !liveAiDisabledMessage;
+    let maintenanceMessageAfterCheck = liveAiDisabledMessage;
+
     try {
       const sha256 = await computeFileSha256Hex(selectedFile);
       if (sha256) {
@@ -662,12 +689,32 @@ export function CvReviewStudio({
             exactMatch?: CvProfileClientDto | null;
             anySameFileMatch?: CvProfileClientDto | null;
             creditBalance?: number;
+            requiredCredits?: number;
+            isEnabled?: boolean;
+            maintenanceMessage?: string | null;
           };
         } | null;
 
         if (typeof dupJson?.data?.creditBalance === "number") {
           setCreditBalance(dupJson.data.creditBalance);
           dispatchCreditsUpdated(dupJson.data.creditBalance);
+        }
+
+        if (typeof dupJson?.data?.requiredCredits === "number") {
+          setLiveCvReviewCost(Math.max(0, dupJson.data.requiredCredits));
+        }
+
+        if (typeof dupJson?.data?.isEnabled === "boolean") {
+          featureEnabledAfterCheck = dupJson.data.isEnabled;
+          if (!dupJson.data.isEnabled) {
+            maintenanceMessageAfterCheck =
+              dupJson.data.maintenanceMessage ??
+              "Layanan AI CV Review sedang dalam pemeliharaan sementara. Silakan coba lagi sebentar lagi.";
+            setLiveAiDisabledMessage(maintenanceMessageAfterCheck);
+          } else {
+            maintenanceMessageAfterCheck = null;
+            setLiveAiDisabledMessage(null);
+          }
         }
 
         const matchedCv = dupJson?.data?.exactMatch ?? dupJson?.data?.anySameFileMatch ?? null;
@@ -685,6 +732,14 @@ export function CvReviewStudio({
       // Fall through to normal credit confirmation modal
     } finally {
       setIsCheckingDuplicate(false);
+    }
+
+    if (!featureEnabledAfterCheck) {
+      setUploadError(
+        maintenanceMessageAfterCheck ??
+          "Layanan AI CV Review sedang dalam pemeliharaan sementara. Silakan coba lagi sebentar lagi.",
+      );
+      return;
     }
 
     setConfirmNewOpen(true);
@@ -737,6 +792,7 @@ export function CvReviewStudio({
     setIsSavingProfile(true);
     setProfileSaveError(null);
     setProfileSaveSuccess(null);
+    setProfileSaveWarning(null);
 
     const parsedYearsTrimmed = editYearsExp.trim();
     let parsedYearsValue: number | null = null;
@@ -789,7 +845,17 @@ export function CvReviewStudio({
       setCv(json.data);
       setTargetRoleInput(json.data.targetRole ?? "");
       setIsEditingProfile(false);
-      setProfileSaveSuccess("Perubahan profil tersimpan dan skor kecocokan siap diperbarui.");
+      if (
+        json.meta?.reembedAttempted &&
+        !json.meta?.embeddingUpdated &&
+        json.meta?.embeddingWarning
+      ) {
+        setProfileSaveSuccess(null);
+        setProfileSaveWarning(json.meta.embeddingWarning);
+      } else {
+        setProfileSaveWarning(null);
+        setProfileSaveSuccess("Perubahan profil tersimpan dan skor kecocokan siap diperbarui.");
+      }
       setHasLoadedMatchesForCvId(null);
     } catch {
       setProfileSaveError("Koneksi terputus saat menyimpan perubahan profil.");
@@ -857,8 +923,8 @@ export function CvReviewStudio({
               <Chip variant="teal">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>
-                  Privasi Terjaga · <span className="tnum-strict">{CREDIT_COSTS.CV_REVIEW}</span>{" "}
-                  Kredit / Analisis Baru
+                  Privasi Terjaga · <span className="tnum-strict">{liveCvReviewCost}</span> Kredit /
+                  Analisis Baru
                 </span>
               </Chip>
               <Link
@@ -1170,11 +1236,26 @@ export function CvReviewStudio({
                 </div>
               ) : null}
 
+              {liveAiDisabledMessage ? (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs font-medium text-[#B45309]"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{liveAiDisabledMessage}</span>
+                </div>
+              ) : null}
+
               <Button
                 type="submit"
                 variant="primary"
                 size="lg"
-                disabled={isAnalyzing || isCheckingDuplicate || !selectedFile}
+                disabled={
+                  isAnalyzing ||
+                  isCheckingDuplicate ||
+                  !selectedFile ||
+                  Boolean(liveAiDisabledMessage)
+                }
                 className="min-h-[44px] w-full"
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -1183,7 +1264,7 @@ export function CvReviewStudio({
                     ? "Memeriksa Riwayat PDF..."
                     : isAnalyzing
                       ? "Sedang Menganalisis CV..."
-                      : `Mulai AI CV Review (-${CREDIT_COSTS.CV_REVIEW} Kredit)`}
+                      : `Mulai AI CV Review (-${liveCvReviewCost} Kredit)`}
                 </span>
               </Button>
             </form>
@@ -1597,6 +1678,7 @@ export function CvReviewStudio({
                           setIsEditingProfile((prev) => !prev);
                           setProfileSaveError(null);
                           setProfileSaveSuccess(null);
+                          setProfileSaveWarning(null);
                         }}
                         className="min-h-[44px] sm:min-h-[36px]"
                       >
@@ -1611,6 +1693,16 @@ export function CvReviewStudio({
                   <div className="mt-4 flex items-start gap-2 rounded-xl border border-[#86EFAC] bg-[#DCFCE7] p-3 text-xs font-medium text-[#15803D]">
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>{profileSaveSuccess}</span>
+                  </div>
+                ) : null}
+
+                {profileSaveWarning ? (
+                  <div
+                    role="status"
+                    className="mt-4 flex items-start gap-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs font-medium text-[#B45309]"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{profileSaveWarning}</span>
                   </div>
                 ) : null}
 
@@ -2202,10 +2294,10 @@ export function CvReviewStudio({
         open={confirmNewOpen}
         title="Konfirmasi AI CV Review"
         description={`File CV "${selectedFile?.name ?? "CV.pdf"}" akan diekstrak, dievaluasi 4 bagian oleh AI, dan langsung dicocokkan ke katalog lowongan aktif.`}
-        costCredits={CREDIT_COSTS.CV_REVIEW}
+        costCredits={liveCvReviewCost}
         currentBalance={creditBalance}
         isSubmitting={isAnalyzing}
-        confirmLabel={`Mulai Analisis (-${CREDIT_COSTS.CV_REVIEW} Kredit)`}
+        confirmLabel={`Mulai Analisis (-${liveCvReviewCost} Kredit)`}
         onClose={() => {
           if (!isAnalyzing) {
             setConfirmNewOpen(false);
@@ -2269,7 +2361,7 @@ export function CvReviewStudio({
                 <p className="mt-1.5 text-[11px] text-[#B45309]">
                   Target pekerjaan yang kamu ketik saat ini berbeda. Kamu tetap bisa membuka hasil
                   lama secara gratis, atau menjalankan analisis ulang untuk target baru (-
-                  <span className="tnum-strict">{CREDIT_COSTS.CV_REVIEW}</span> kredit).
+                  <span className="tnum-strict">{liveCvReviewCost}</span> kredit).
                 </p>
               ) : null}
             </div>
@@ -2298,7 +2390,8 @@ export function CvReviewStudio({
                 disabled={
                   isActivatingExisting ||
                   isAnalyzing ||
-                  (typeof creditBalance === "number" && creditBalance < CREDIT_COSTS.CV_REVIEW)
+                  Boolean(liveAiDisabledMessage) ||
+                  (typeof creditBalance === "number" && creditBalance < liveCvReviewCost)
                 }
                 onClick={() =>
                   void executeAnalyzeCv(
@@ -2310,10 +2403,10 @@ export function CvReviewStudio({
                 className="min-h-[44px] w-full"
               >
                 <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                <span>Analisis Ulang Sekarang (-{CREDIT_COSTS.CV_REVIEW} Kredit)</span>
+                <span>Analisis Ulang Sekarang (-{liveCvReviewCost} Kredit)</span>
               </Button>
 
-              {typeof creditBalance === "number" && creditBalance < CREDIT_COSTS.CV_REVIEW ? (
+              {typeof creditBalance === "number" && creditBalance < liveCvReviewCost ? (
                 <p className="text-center text-[11px] text-[#B45309]">
                   Saldo kreditmu (<span className="tnum-strict">{creditBalance}</span>) belum cukup
                   untuk analisis ulang berbayar.{" "}

@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Konfirmasi Tautan Autentikasi | LamarIn",
   description: "Konfirmasi tautan verifikasi atau pemulihan kata sandi akun LamarIn kamu.",
+  robots: { index: false, follow: false },
 };
 
 export default async function ConfirmAuthPage() {

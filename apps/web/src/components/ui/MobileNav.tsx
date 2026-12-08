@@ -287,16 +287,17 @@ export function MobileNav({ session, creditBalance = null }: MobileNavProps) {
 
                   {session.role === "admin" ? (
                     <Link
-                      href="/admin/scraper"
+                      href="/admin"
                       onClick={() => setOpen(false)}
+                      aria-current={pathname.startsWith("/admin") ? "page" : undefined}
                       className={buttonVariants({
-                        variant: "soft",
+                        variant: pathname.startsWith("/admin") ? "primary" : "soft",
                         size: "lg",
                         className: "min-h-[44px] w-full",
                       })}
                     >
                       <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                      <span>Admin Kurasi</span>
+                      <span>Panel Admin</span>
                     </Link>
                   ) : null}
 

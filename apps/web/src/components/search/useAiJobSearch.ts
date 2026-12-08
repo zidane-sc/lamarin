@@ -117,6 +117,7 @@ export interface UseAiJobSearchOptions {
   initialQuery?: string;
   initialQuota?: AiQuotaStatus | null;
   initialCreditBalance?: number | null;
+  costPerQuery?: number;
   autoSearchOnMount?: boolean;
   onQueryCommitted?: (query: string) => void;
   onReset?: () => void;
@@ -127,6 +128,7 @@ export function useAiJobSearch({
   initialQuery = "",
   initialQuota = null,
   initialCreditBalance = null,
+  costPerQuery = CREDIT_COSTS.NL_SEARCH,
   autoSearchOnMount = false,
   onQueryCommitted,
   onReset,
@@ -451,7 +453,7 @@ export function useAiJobSearch({
 
     didAutoSearchRef.current = true;
     const balance = creditBalanceRef.current;
-    const hasEnough = balance === null || balance >= CREDIT_COSTS.NL_SEARCH;
+    const hasEnough = balance === null || balance >= costPerQuery;
     if (getAiSearchConfirmSkipped() && hasEnough) {
       const controller = new AbortController();
       void executeSearch(cleanInitial, undefined, { controller });
@@ -461,7 +463,7 @@ export function useAiJobSearch({
     }
 
     setPendingConfirmSearch({ query: cleanInitial, overrides: undefined });
-  }, [autoSearchOnMount, executeSearch, initialQuery, isVerifiedUser]);
+  }, [autoSearchOnMount, costPerQuery, executeSearch, initialQuery, isVerifiedUser]);
 
   useEffect(() => {
     return () => {
@@ -511,7 +513,7 @@ export function useAiJobSearch({
     }
 
     const balance = creditBalanceRef.current;
-    const hasEnough = balance === null || balance >= CREDIT_COSTS.NL_SEARCH;
+    const hasEnough = balance === null || balance >= costPerQuery;
     if (getAiSearchConfirmSkipped() && hasEnough) {
       void executeSearch(clean, overrides);
       return;

@@ -223,12 +223,42 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  let user: { email?: string | null; email_confirmed_at?: string | null } | null = null;
+  let user: {
+    email?: string | null;
+    email_confirmed_at?: string | null;
+    banned_until?: string | null;
+  } | null = null;
+  let isBanned = false;
   try {
-    const { data } = await supabase.auth.getUser();
+    const { data, error } = await supabase.auth.getUser();
     user = data.user;
+    if (error) {
+      const errCode = typeof error.code === "string" ? error.code.toLowerCase() : "";
+      const errMsg = typeof error.message === "string" ? error.message.toLowerCase() : "";
+      if (errCode === "user_banned" || errMsg.includes("banned")) {
+        isBanned = true;
+      }
+    }
+    if (user?.banned_until) {
+      const bannedUntilMs = Date.parse(user.banned_until);
+      if (Number.isFinite(bannedUntilMs) && bannedUntilMs > Date.now()) {
+        isBanned = true;
+      }
+    }
   } catch {
     user = null;
+  }
+
+  if (isBanned) {
+    await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+    if (isProtectedPage) {
+      return buildProtectedRedirectResponse(request, "/login", cspHeader, {
+        searchParams: {
+          error: "account_suspended",
+        },
+        sourceResponse: response,
+      });
+    }
   }
 
   if (isProtectedPage) {

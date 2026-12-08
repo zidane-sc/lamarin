@@ -108,8 +108,7 @@ export function RegisterForm({
         return;
       }
 
-      router.replace(safeNext);
-      router.refresh();
+      window.location.assign(safeNext);
     } catch {
       onError("Terjadi gangguan jaringan saat mendaftar. Silakan coba lagi.");
       setIsSubmitting(false);

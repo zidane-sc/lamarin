@@ -18,7 +18,8 @@
     "db:generate": "pnpm --filter @lamarin/db db:generate",
     "db:migrate": "pnpm --filter @lamarin/db db:migrate",
     "scraper:run": "pnpm --filter @lamarin/scraper scrape",
-    "scraper:reembed": "pnpm --filter @lamarin/scraper reembed"
+    "scraper:reembed": "pnpm --filter @lamarin/scraper reembed",
+    "scraper:housekeeping": "pnpm --filter @lamarin/scraper housekeeping"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",

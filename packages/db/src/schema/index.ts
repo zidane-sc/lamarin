@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   date,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -54,6 +55,51 @@ export type ApplicationStatus = "saved" | "applied" | "interview" | "offer" | "r
 export type AiActionType = "cv_review" | "nl_search" | "deep_match";
 export type AiUsageStatus = "success" | "fallback" | "rate_limited" | "error";
 export type GeminiKeyEventType = "ok" | "429_daily" | "429_rate" | "auth_error" | "error";
+
+export const ADMIN_AUDIT_ACTIONS = [
+  "job.create",
+  "job.update",
+  "job.delete",
+  "job.bulk_update",
+  "job.bulk_delete",
+  "job.reembed",
+  "user.credit_adjust",
+  "user.role_change",
+  "user.auth_moderate",
+  "mission.approve",
+  "mission.reject",
+  "credit.order_sync",
+  "feedback.delete",
+  "scraper.trigger",
+  "admin.csv_export",
+  "ai.config_update",
+  "ai.cache_cleanup",
+  "ai.cache_delete",
+  "ai.key_events_cleanup",
+  "ai.logs_cleanup",
+  "ai.cv_reembed",
+  "ai.cv_unlock_share",
+  "ai.cv_delete",
+  "ai.deep_match_reset",
+] as const;
+
+export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];
+
+export const ADMIN_AUDIT_TARGET_TYPES = [
+  "job",
+  "user",
+  "mission_submission",
+  "credit_order",
+  "feedback",
+  "scraper",
+  "export",
+  "ai_config",
+  "ai_cache",
+  "cv_profile",
+  "job_match_review",
+] as const;
+
+export type AdminAuditTargetType = (typeof ADMIN_AUDIT_TARGET_TYPES)[number];
 
 export type JobRequirementsJson = Record<string, unknown>;
 
@@ -604,7 +650,7 @@ export const creditTransactions = pgTable(
   (table) => [
     check(
       "chk_credit_transactions_type",
-      sql`${table.txType} IN ('mission_reward', 'daily_checkin', 'referral_inviter', 'referral_invitee', 'topup_purchase', 'ai_spend', 'ai_refund', 'admin_adjustment')`,
+      sql`${table.txType} IN ('mission_reward', 'daily_checkin', 'referral_inviter', 'referral_invitee', 'topup_purchase', 'topup_refund', 'ai_spend', 'ai_refund', 'admin_adjustment')`,
     ),
     check("chk_credit_transactions_amount", sql`${table.amount} <> 0`),
     check("chk_credit_transactions_balance_after", sql`${table.balanceAfter} >= 0`),
@@ -769,6 +815,81 @@ export const creditOrders = pgTable(
   ],
 );
 
+export const aiFeatureConfigs = pgTable(
+  "ai_feature_configs",
+  {
+    featureKey: text("feature_key").$type<AiActionType>().primaryKey().notNull(),
+    isEnabled: boolean("is_enabled").notNull().default(true),
+    creditCost: integer("credit_cost").notNull(),
+    geminiModel: text("gemini_model"),
+    temperature: doublePrecision("temperature"),
+    maxOutputTokens: integer("max_output_tokens"),
+    burstLimitPerMin: integer("burst_limit_per_min").notNull(),
+    dailyQuotaLimit: integer("daily_quota_limit"),
+    maintenanceMessage: text("maintenance_message"),
+    customGuidance: text("custom_guidance"),
+    updatedByUserId: uuid("updated_by_user_id").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "chk_ai_feature_configs_key",
+      sql`${table.featureKey} IN ('cv_review', 'deep_match', 'nl_search')`,
+    ),
+    check("chk_ai_feature_configs_credit_cost", sql`${table.creditCost} BETWEEN 0 AND 1000`),
+    check(
+      "chk_ai_feature_configs_temperature",
+      sql`${table.temperature} IS NULL OR (${table.temperature} >= 0 AND ${table.temperature} <= 2)`,
+    ),
+    check(
+      "chk_ai_feature_configs_max_tokens",
+      sql`${table.maxOutputTokens} IS NULL OR (${table.maxOutputTokens} BETWEEN 256 AND 8192)`,
+    ),
+    check("chk_ai_feature_configs_burst_limit", sql`${table.burstLimitPerMin} BETWEEN 1 AND 120`),
+    check(
+      "chk_ai_feature_configs_daily_limit",
+      sql`${table.dailyQuotaLimit} IS NULL OR (${table.dailyQuotaLimit} BETWEEN 1 AND 5000)`,
+    ),
+  ],
+);
+
+export const adminAuditLogs = pgTable(
+  "admin_audit_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    adminUserId: uuid("admin_user_id").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    adminEmail: text("admin_email").notNull(),
+    action: text("action").$type<AdminAuditAction>().notNull(),
+    targetType: text("target_type").$type<AdminAuditTargetType>().notNull(),
+    targetId: text("target_id").notNull(),
+    targetLabel: text("target_label").notNull(),
+    summary: text("summary").notNull(),
+    metadataJson: jsonb("metadata_json").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "chk_admin_audit_logs_action",
+      sql`${table.action} IN ('job.create', 'job.update', 'job.delete', 'job.bulk_update', 'job.bulk_delete', 'job.reembed', 'user.credit_adjust', 'user.role_change', 'user.auth_moderate', 'mission.approve', 'mission.reject', 'feedback.delete', 'scraper.trigger', 'ai.config_update', 'ai.cache_cleanup', 'ai.cache_delete', 'ai.key_events_cleanup', 'ai.cv_reembed', 'ai.cv_unlock_share', 'ai.cv_delete', 'ai.deep_match_reset')`,
+    ),
+    check(
+      "chk_admin_audit_logs_target_type",
+      sql`${table.targetType} IN ('job', 'user', 'mission_submission', 'feedback', 'scraper', 'ai_config', 'ai_cache', 'cv_profile', 'job_match_review')`,
+    ),
+    index("idx_admin_audit_logs_created").on(table.createdAt.desc(), table.id.desc()),
+    index("idx_admin_audit_logs_action_created").on(table.action, table.createdAt.desc()),
+    index("idx_admin_audit_logs_target").on(
+      table.targetType,
+      table.targetId,
+      table.createdAt.desc(),
+    ),
+  ],
+);
+
 export const schema = {
   profiles,
   jobs,
@@ -788,6 +909,8 @@ export const schema = {
   missionSubmissions,
   creditReferrals,
   creditOrders,
+  aiFeatureConfigs,
+  adminAuditLogs,
 };
 
 export type Profile = typeof profiles.$inferSelect;
@@ -826,3 +949,7 @@ export type CreditReferral = typeof creditReferrals.$inferSelect;
 export type NewCreditReferral = typeof creditReferrals.$inferInsert;
 export type CreditOrder = typeof creditOrders.$inferSelect;
 export type NewCreditOrder = typeof creditOrders.$inferInsert;
+export type AiFeatureConfig = typeof aiFeatureConfigs.$inferSelect;
+export type NewAiFeatureConfig = typeof aiFeatureConfigs.$inferInsert;
+export type AdminAuditLog = typeof adminAuditLogs.$inferSelect;
+export type NewAdminAuditLog = typeof adminAuditLogs.$inferInsert;

@@ -175,7 +175,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
 
               {session.role === "admin" ? (
                 <Link
-                  href="/admin/scraper"
+                  href="/admin"
                   aria-current={isAdminRoute ? "page" : undefined}
                   className={buttonVariants({
                     variant: isAdminRoute ? "primary" : "soft",

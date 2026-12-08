@@ -8,6 +8,17 @@ export const metadata: Metadata = {
   title: "Beri Masukan — LamarIn",
   description:
     "Nilai kemudahan penggunaan, kejelasan tampilan, dan manfaat LamarIn untuk karir mahasiswa Indonesia melalui formulir masukan pengunjung.",
+  alternates: { canonical: "/feedback" },
+  openGraph: {
+    title: "Beri Masukan — LamarIn",
+    description: "Bantu tingkatkan pengalaman LamarIn melalui formulir masukan pengguna.",
+    url: "/feedback",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Beri Masukan — LamarIn",
+    description: "Bantu tingkatkan pengalaman LamarIn melalui formulir masukan pengguna.",
+  },
 };
 
 const EVALUATION_HIGHLIGHTS = [

@@ -1,4 +1,4 @@
-import { isValidUuid, reviewMissionSubmissionByAdmin } from "@lamarin/db";
+import { isValidUuid, recordAdminAuditLog, reviewMissionSubmissionByAdmin } from "@lamarin/db";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth";
 import {
@@ -121,6 +121,29 @@ export async function POST(req: Request, context: RouteContext) {
           "Cache-Control": "private, no-store",
         },
       });
+    }
+
+    try {
+      await recordAdminAuditLog({
+        adminUserId: auth.user.userId,
+        adminEmail: auth.user.email,
+        action: bodyResult.data.decision === "approve" ? "mission.approve" : "mission.reject",
+        targetType: "mission_submission",
+        targetId: result.submission.id,
+        targetLabel: `${result.submission.userEmail} (${result.submission.missionKey})`,
+        summary:
+          bodyResult.data.decision === "approve"
+            ? `Menyetujui misi ${result.submission.missionKey} untuk ${result.submission.userEmail} (+${result.submission.creditsAwarded} kredit).`
+            : `Menolak bukti misi ${result.submission.missionKey} milik ${result.submission.userEmail}${bodyResult.data.rejectionReason ? `: ${bodyResult.data.rejectionReason}` : "."}`,
+        metadataJson: {
+          decision: bodyResult.data.decision,
+          missionKey: result.submission.missionKey,
+          creditsAwarded: result.submission.creditsAwarded,
+          rejectionReason: bodyResult.data.rejectionReason ?? null,
+        },
+      });
+    } catch {
+      // Best-effort audit logging
     }
 
     return apiSuccess(

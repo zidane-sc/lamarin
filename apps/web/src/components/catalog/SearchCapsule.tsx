@@ -76,6 +76,8 @@ export interface SearchCapsuleProps {
   relaxedFilters?: readonly RelaxedFilterKey[];
   aiQuota?: AiQuotaStatus | null;
   creditBalance?: number | null;
+  nlSearchCost?: number;
+  aiDisabledMessage?: string | null;
   isAiLoading?: boolean;
   aiValidationError?: string | null;
   hasAiError?: boolean;
@@ -103,6 +105,8 @@ export function SearchCapsule({
   relaxedFilters = [],
   aiQuota = null,
   creditBalance = null,
+  nlSearchCost = CREDIT_COSTS.NL_SEARCH,
+  aiDisabledMessage = null,
   isAiLoading = false,
   aiValidationError = null,
   hasAiError = false,
@@ -263,10 +267,15 @@ export function SearchCapsule({
             ) : null
           ) : isVerifiedUser ? (
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-[#5B6779]">
+              {aiDisabledMessage ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-0.5 font-semibold text-[#B45309]">
+                  Pemeliharaan Sementara
+                </span>
+              ) : null}
               <span className="inline-flex items-center gap-1 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-2.5 py-0.5 font-semibold text-[#0F766E]">
                 <Coins className="h-3 w-3" aria-hidden="true" />
                 <span>
-                  <span className="tnum-strict">{CREDIT_COSTS.NL_SEARCH}</span> Kredit / kueri baru
+                  <span className="tnum-strict">{nlSearchCost}</span> Kredit / kueri baru
                 </span>
               </span>
               {typeof creditBalance === "number" ? (
@@ -276,7 +285,7 @@ export function SearchCapsule({
                     href="/credits"
                     className={cn(
                       "font-bold hover:underline",
-                      creditBalance < CREDIT_COSTS.NL_SEARCH ? "text-[#BE123C]" : "text-[#0F766E]",
+                      creditBalance < nlSearchCost ? "text-[#BE123C]" : "text-[#0F766E]",
                     )}
                   >
                     <span className="tnum-strict">{creditBalance}</span> kredit
@@ -373,7 +382,7 @@ export function SearchCapsule({
               type="submit"
               variant="primary"
               size="lg"
-              disabled={isAiTab && isAiLoading}
+              disabled={isAiTab && (isAiLoading || Boolean(aiDisabledMessage))}
               className="min-h-[44px] w-full shrink-0 sm:w-auto"
             >
               <span>Temukan Loker</span>
@@ -381,6 +390,15 @@ export function SearchCapsule({
             </Button>
           )}
         </form>
+
+        {isAiTab && aiDisabledMessage ? (
+          <p
+            role="status"
+            className="mt-2.5 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#B45309]"
+          >
+            {aiDisabledMessage}
+          </p>
+        ) : null}
 
         {isAiTab && aiValidationError ? (
           <p role="alert" className="mt-2 text-xs font-medium text-[#BE123C]">

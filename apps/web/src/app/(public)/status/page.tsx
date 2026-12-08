@@ -24,6 +24,19 @@ export const metadata: Metadata = {
   title: "Status Portal & Kesehatan Katalog — LamarIn",
   description:
     "Pantau kesehatan 6 portal lowongan kerja Indonesia, sebaran bidang karier aktif, dan riwayat sinkronisasi terbaru di LamarIn.",
+  alternates: { canonical: "/status" },
+  openGraph: {
+    title: "Status Portal & Kesehatan Katalog — LamarIn",
+    description:
+      "Pantau kesehatan 6 portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.",
+    url: "/status",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Status Portal & Kesehatan Katalog — LamarIn",
+    description:
+      "Pantau kesehatan 6 portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.",
+  },
 };
 
 const EMPTY_STATUS_SUMMARY: PublicPortalStatusSummaryDto = {

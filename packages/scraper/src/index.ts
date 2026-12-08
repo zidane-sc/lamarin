@@ -39,6 +39,7 @@ export {
 } from "./normalizer/index";
 export {
   cleanupOrphanCvFiles,
+  cleanupOrphanMissionProofs,
   computeArchiveThreshold,
   createPgPipelineStore,
   createRevalidateSignatureHeaders,

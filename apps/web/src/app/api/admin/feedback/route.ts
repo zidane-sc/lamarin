@@ -5,6 +5,7 @@ import {
   type ListAdminFeedbackResult,
   listAdminFeedback,
   MAX_ADMIN_FEEDBACK_LIMIT,
+  recordAdminAuditLog,
 } from "@lamarin/db";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -176,6 +177,21 @@ export async function GET(req: Request) {
         }
       },
     });
+
+    await recordAdminAuditLog({
+      adminUserId: auth.user.userId,
+      adminEmail: auth.user.email,
+      action: "admin.csv_export",
+      targetType: "export",
+      targetId: "feedback",
+      targetLabel: "Ekspor CSV Masukan Pameran",
+      summary: "Mengekspor data masukan pameran ke CSV.",
+      metadataJson: {
+        dataset: "feedback",
+        firstBatchCount: firstPage.items.length,
+        hasMore: firstPage.hasNextPage,
+      },
+    }).catch(() => undefined);
 
     const headers = new Headers({
       "Content-Type": "text/csv; charset=utf-8",

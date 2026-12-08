@@ -212,6 +212,51 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("TO service_role;");
   });
 
+  it("0006_admin_suite.sql locks admin_audit_logs with server-only RLS and adds admin indexes", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(currentDir, "../../drizzle/0006_admin_suite.sql");
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS public.admin_audit_logs");
+    expect(sqlText).toContain("ALTER TABLE public.admin_audit_logs ENABLE ROW LEVEL SECURITY;");
+    expect(sqlText).toContain("REVOKE ALL ON public.admin_audit_logs FROM PUBLIC;");
+    expect(sqlText).toContain("REVOKE ALL ON public.admin_audit_logs FROM anon;");
+    expect(sqlText).toContain("REVOKE ALL ON public.admin_audit_logs FROM authenticated;");
+    expect(sqlText).toContain("GRANT ALL ON public.admin_audit_logs TO service_role;");
+    expect(sqlText).toContain("idx_profiles_created_at_id");
+    expect(sqlText).toContain("idx_jobs_admin_last_seen_id");
+  });
+
+  it("0007_ai_control_center.sql locks ai_feature_configs with RLS, seeds defaults, and expands audit checks", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(currentDir, "../../drizzle/0007_ai_control_center.sql");
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS public.ai_feature_configs");
+    expect(sqlText).toContain("ALTER TABLE public.ai_feature_configs ENABLE ROW LEVEL SECURITY;");
+    expect(sqlText).toContain("REVOKE ALL ON public.ai_feature_configs FROM PUBLIC;");
+    expect(sqlText).toContain("REVOKE ALL ON public.ai_feature_configs FROM anon;");
+    expect(sqlText).toContain("REVOKE ALL ON public.ai_feature_configs FROM authenticated;");
+    expect(sqlText).toContain("GRANT ALL ON public.ai_feature_configs TO service_role;");
+    expect(sqlText).toContain("'ai.config_update'");
+    expect(sqlText).toContain("'ai.deep_match_reset'");
+    expect(sqlText).toContain("idx_cv_profiles_created_id");
+    expect(sqlText).toContain("idx_job_match_reviews_deep_created");
+  });
+
+  it("0008_admin_polish_ops.sql adds topup_refund tx_type and expands audit log checks", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(currentDir, "../../drizzle/0008_admin_polish_ops.sql");
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("'topup_refund'");
+    expect(sqlText).toContain("'credit.order_sync'");
+    expect(sqlText).toContain("'admin.csv_export'");
+    expect(sqlText).toContain("'ai.logs_cleanup'");
+    expect(sqlText).toContain("'credit_order'");
+    expect(sqlText).toContain("'export'");
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -222,6 +267,9 @@ describe("security hardening migration & migration runner", () => {
       "0003_query_cache_and_key_monitoring.sql",
       "0004_profile_job_preferences.sql",
       "0005_credit_system.sql",
+      "0006_admin_suite.sql",
+      "0007_ai_control_center.sql",
+      "0008_admin_polish_ops.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

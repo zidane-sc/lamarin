@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   title: "Pelacak Lamaran Kerja | LamarIn",
   description:
     "Pantau progres setiap lamaran kerjamu dari tersimpan, dilamar, wawancara, hingga penawaran masuk di satu papan terpadu.",
+  robots: { index: false, follow: false },
 };
 
 export default async function VerifiedTrackerPage() {

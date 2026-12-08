@@ -63,7 +63,7 @@ export function LoginForm({
           router.replace(`/verify-email?email=${encodeURIComponent(normalizedEmail)}&sent=1`);
           return;
         }
-        onError(formatSupabaseAuthError(error.message, "login"));
+        onError(formatSupabaseAuthError(error.message, "login", error.code));
         setIsSubmitting(false);
         onSubmittingChange(false);
         return;
@@ -74,8 +74,7 @@ export function LoginForm({
         return;
       }
 
-      router.replace(safeNext);
-      router.refresh();
+      window.location.assign(safeNext);
     } catch {
       onError("Terjadi gangguan jaringan saat mencoba masuk. Silakan coba lagi.");
       setIsSubmitting(false);

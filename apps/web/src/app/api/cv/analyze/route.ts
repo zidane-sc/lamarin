@@ -15,7 +15,6 @@ import {
 import {
   type AiQuotaStatus,
   activateCvProfileByIdForUser,
-  CREDIT_COSTS,
   type CvProfileClientDto,
   findExistingCvDuplicateForUser,
   getAiUsageQuotaStatus,
@@ -26,6 +25,7 @@ import {
   saveAnalyzedCvProfile,
   tryCompleteReferralAfterCvReview,
 } from "@lamarin/db";
+import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import {
@@ -297,12 +297,19 @@ export async function POST(req: Request) {
     });
   }
 
+  const runtimeConfig = await timing.measure("ai.config", () =>
+    resolveAiFeatureConfig("cv_review"),
+  );
+  const cvCreditCost = runtimeConfig.creditCost;
+  const effectiveBurstLimit = runtimeConfig.burstLimitPerMin || CV_REVIEW_BURST_LIMIT;
+  const effectiveDailyAttemptLimit = runtimeConfig.dailyQuotaLimit ?? CV_REVIEW_DAILY_ATTEMPT_LIMIT;
+
   let burstRl: CheckRateLimitResult;
   try {
     burstRl = await timing.measure("ratelimit", () =>
       checkRateLimit({
         bucketKey: `api:cv:analyze:burst:${userId}`,
-        limit: CV_REVIEW_BURST_LIMIT,
+        limit: effectiveBurstLimit,
         windowSeconds: CV_REVIEW_BURST_WINDOW_SECONDS,
       }),
     );
@@ -385,11 +392,23 @@ export async function POST(req: Request) {
       }
     }
 
+    if (!runtimeConfig.isEnabled) {
+      return apiError({
+        code: "AI_UNAVAILABLE",
+        status: 503,
+        message:
+          runtimeConfig.maintenanceMessage ??
+          "Layanan AI CV Review sedang dalam pemeliharaan sementara. Silakan coba lagi sebentar lagi.",
+        requestId,
+        timing,
+      });
+    }
+
     const attemptQuota = await timing.measure("db.cv.attemptQuota", () =>
       getAiUsageQuotaStatus({
         userId,
         actionType: "cv_review",
-        limit: CV_REVIEW_DAILY_ATTEMPT_LIMIT,
+        limit: effectiveDailyAttemptLimit,
         windowSeconds: CV_REVIEW_WINDOW_SECONDS,
         includeStatuses: ["error"],
       }),
@@ -411,24 +430,32 @@ export async function POST(req: Request) {
     }
 
     const spendIdempotencyKey = `ai:cv_review:${userId}:${requestId}`;
-    const reservation = await timing.measure("db.credits.reserve", () =>
-      reserveCreditsForAiAction({
-        userId,
-        amount: CREDIT_COSTS.CV_REVIEW,
-        actionType: "cv_review",
-        description: targetRole
-          ? `AI CV Review · Target ${targetRole}`
-          : "AI CV Review (Upload PDF)",
-        idempotencyKey: spendIdempotencyKey,
-        referenceId: fileSha256,
-        metadataJson: {
-          fileSha256,
-          forceReanalyze,
-          targetRole: targetRole ?? null,
-        },
-        assumeVerified: true,
-      }),
-    );
+    const reservation =
+      cvCreditCost > 0
+        ? await timing.measure("db.credits.reserve", () =>
+            reserveCreditsForAiAction({
+              userId,
+              amount: cvCreditCost,
+              actionType: "cv_review",
+              description: targetRole
+                ? `AI CV Review · Target ${targetRole}`
+                : "AI CV Review (Upload PDF)",
+              idempotencyKey: spendIdempotencyKey,
+              referenceId: fileSha256,
+              metadataJson: {
+                fileSha256,
+                forceReanalyze,
+                targetRole: targetRole ?? null,
+              },
+              assumeVerified: true,
+            }),
+          )
+        : {
+            ok: true as const,
+            alreadyReserved: false,
+            balance: await getCreditBalanceForUser(userId, { assumeVerified: true }).catch(() => 0),
+            transactionId: "free-config",
+          };
 
     if (!reservation.ok) {
       return apiError({
@@ -445,10 +472,13 @@ export async function POST(req: Request) {
     }
 
     const refundReservedCredits = async (reason: string): Promise<number> => {
+      if (cvCreditCost <= 0) {
+        return reservation.balance;
+      }
       try {
         const refunded = await refundCreditsForAiAction({
           userId,
-          amount: CREDIT_COSTS.CV_REVIEW,
+          amount: cvCreditCost,
           actionType: "cv_review",
           originalIdempotencyKey: spendIdempotencyKey,
           description: `Refund otomatis AI CV Review (${reason})`,
@@ -461,6 +491,9 @@ export async function POST(req: Request) {
       }
     };
 
+    const refundNoteSuffix =
+      cvCreditCost > 0 ? ` ${cvCreditCost} kredit telah dikembalikan otomatis.` : "";
+
     const startedAt = Date.now();
 
     let extracted: ExtractedPdfTextResult;
@@ -470,6 +503,7 @@ export async function POST(req: Request) {
           allowGeminiOcr: Boolean(
             process.env.GEMINI_API_KEY?.trim() || process.env.GEMINI_API_KEYS?.trim(),
           ),
+          ...(runtimeConfig.geminiModel ? { geminiModel: runtimeConfig.geminiModel } : {}),
         }),
       );
     } catch (err) {
@@ -478,10 +512,10 @@ export async function POST(req: Request) {
         return apiError({
           code: "VALIDATION_ERROR",
           status: 400,
-          message: `${err instanceof Error && err.message ? err.message : "Dokumen PDF tidak valid."} ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis.`,
+          message: `${err instanceof Error && err.message ? err.message : "Dokumen PDF tidak valid."}${refundNoteSuffix}`,
           requestId,
           timing,
-          details: { refunded: true, creditBalance: refundedBalance },
+          details: { refunded: cvCreditCost > 0, creditBalance: refundedBalance },
         });
       }
       if (err instanceof UnreadablePdfError || isNamedError(err, "UnreadablePdfError")) {
@@ -506,10 +540,10 @@ export async function POST(req: Request) {
         return apiError({
           code: "VALIDATION_ERROR",
           status: 422,
-          message: `${err instanceof Error && err.message ? err.message : "Teks PDF tidak dapat dibaca. Pastikan PDF tidak terkunci atau terlalu buram."} ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis.`,
+          message: `${err instanceof Error && err.message ? err.message : "Teks PDF tidak dapat dibaca. Pastikan PDF tidak terkunci atau terlalu buram."}${refundNoteSuffix}`,
           requestId,
           timing,
-          details: { refunded: true, creditBalance: refundedBalance },
+          details: { refunded: cvCreditCost > 0, creditBalance: refundedBalance },
         });
       }
       if (err instanceof PdfOcrUnavailableError || isNamedError(err, "PdfOcrUnavailableError")) {
@@ -531,10 +565,10 @@ export async function POST(req: Request) {
         return apiError({
           code: "AI_UNAVAILABLE",
           status: 503,
-          message: `${err instanceof Error && err.message ? err.message : "Layanan AI untuk membaca PDF hasil pindai sedang tidak tersedia."} ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis.`,
+          message: `${err instanceof Error && err.message ? err.message : "Layanan AI untuk membaca PDF hasil pindai sedang tidak tersedia."}${refundNoteSuffix}`,
           requestId,
           timing,
-          details: { refunded: true, creditBalance: refundedBalance },
+          details: { refunded: cvCreditCost > 0, creditBalance: refundedBalance },
         });
       }
 
@@ -549,6 +583,12 @@ export async function POST(req: Request) {
           rawText: extracted.rawText,
           targetRole,
           allowFallback: false,
+          ...(runtimeConfig.geminiModel ? { model: runtimeConfig.geminiModel } : {}),
+          ...(runtimeConfig.temperature !== null ? { temperature: runtimeConfig.temperature } : {}),
+          ...(runtimeConfig.maxOutputTokens !== null
+            ? { maxOutputTokens: runtimeConfig.maxOutputTokens }
+            : {}),
+          ...(runtimeConfig.customGuidance ? { customGuidance: runtimeConfig.customGuidance } : {}),
         }),
       );
       if (analysis.usedFallback) {
@@ -574,10 +614,10 @@ export async function POST(req: Request) {
       return apiError({
         code: "AI_UNAVAILABLE",
         status: 503,
-        message: `Layanan AI CV Review sedang sibuk sementara. ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis ke saldomu.`,
+        message: `Layanan AI CV Review sedang sibuk sementara.${refundNoteSuffix}`,
         requestId,
         timing,
-        details: { refunded: true, creditBalance: refundedBalance },
+        details: { refunded: cvCreditCost > 0, creditBalance: refundedBalance },
       });
     }
 
@@ -617,10 +657,10 @@ export async function POST(req: Request) {
       return apiError({
         code: "AI_UNAVAILABLE",
         status: 503,
-        message: `Layanan AI pencocokan CV sedang sibuk sementara. ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis ke saldomu.`,
+        message: `Layanan AI pencocokan CV sedang sibuk sementara.${refundNoteSuffix}`,
         requestId,
         timing,
-        details: { refunded: true, creditBalance: refundedBalance },
+        details: { refunded: cvCreditCost > 0, creditBalance: refundedBalance },
       });
     }
 
@@ -687,10 +727,10 @@ export async function POST(req: Request) {
       return apiError({
         code: "INTERNAL_ERROR",
         status: 500,
-        message: `Gagal menyimpan hasil analisis CV. ${CREDIT_COSTS.CV_REVIEW} kredit telah dikembalikan otomatis.`,
+        message: `Gagal menyimpan hasil analisis CV.${refundNoteSuffix}`,
         requestId,
         timing,
-        details: { refunded: true, creditBalance: refundedBalance },
+        details: { refunded: cvCreditCost > 0, creditBalance: refundedBalance },
       });
     }
 
@@ -728,7 +768,7 @@ export async function POST(req: Request) {
         cv: saved,
         cached: false,
         usedOcrFallback: extracted.usedOcrFallback,
-        creditsCharged: CREDIT_COSTS.CV_REVIEW,
+        creditsCharged: cvCreditCost,
         creditBalance: finalBalance,
         referralRewarded: referralRes.completed,
         referralBonusCredits: referralRes.inviteeCreditsAwarded,

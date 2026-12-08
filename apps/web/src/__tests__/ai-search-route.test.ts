@@ -30,6 +30,7 @@ const {
   refundCreditsForAiActionMock,
   recordAiUsageLogMock,
   getActiveCvRefForUserMock,
+  getAiFeatureRuntimeConfigMock,
   checkDbHealthMock,
   hybridSearchJobsMock,
   parseNaturalLanguageQueryMock,
@@ -48,6 +49,7 @@ const {
   refundCreditsForAiActionMock: vi.fn(),
   recordAiUsageLogMock: vi.fn(),
   getActiveCvRefForUserMock: vi.fn(),
+  getAiFeatureRuntimeConfigMock: vi.fn(),
   checkDbHealthMock: vi.fn(),
   hybridSearchJobsMock: vi.fn(),
   parseNaturalLanguageQueryMock: vi.fn(),
@@ -92,6 +94,7 @@ vi.mock("@lamarin/db", async (importOriginal) => {
     refundCreditsForAiAction: refundCreditsForAiActionMock,
     recordAiUsageLog: recordAiUsageLogMock,
     getActiveCvRefForUser: getActiveCvRefForUserMock,
+    getAiFeatureRuntimeConfig: getAiFeatureRuntimeConfigMock,
     checkDbHealth: checkDbHealthMock,
     hybridSearchJobs: hybridSearchJobsMock,
   };
@@ -236,6 +239,20 @@ describe("GET & POST /api/search/ai", () => {
       shareUnlockedAt: new Date("2026-12-02T08:00:00.000Z"),
       targetRole: "Backend Engineer",
     } satisfies ActiveUnlockedCvRef);
+    getAiFeatureRuntimeConfigMock.mockResolvedValue({
+      featureKey: "nl_search",
+      isEnabled: true,
+      creditCost: 5,
+      geminiModel: null,
+      temperature: null,
+      maxOutputTokens: null,
+      burstLimitPerMin: 6,
+      dailyQuotaLimit: null,
+      maintenanceMessage: null,
+      customGuidance: null,
+      updatedByUserId: null,
+      updatedAt: new Date(0),
+    });
     checkDbHealthMock.mockResolvedValue({
       ok: true,
       pgvectorVersion: "0.8.0",
@@ -302,7 +319,12 @@ describe("GET & POST /api/search/ai", () => {
       expect(res.headers.get("Server-Timing")).toContain("db_credits_balance");
 
       const json = await res.json();
-      expect(json.data).toEqual({ creditBalance: 20, costPerQuery: 5 });
+      expect(json.data).toEqual({
+        creditBalance: 20,
+        costPerQuery: 5,
+        isEnabled: true,
+        maintenanceMessage: null,
+      });
       expect(getCreditBalanceForUserMock).toHaveBeenCalledWith(TEST_USER_ID, {
         assumeVerified: true,
       });
@@ -909,6 +931,88 @@ describe("GET & POST /api/search/ai", () => {
         }),
       );
       expect(expiredSessionRes.status).toBe(402);
+    });
+
+    it("honors dynamic AI Control Center runtime config (maintenance 503 and custom creditCost)", async () => {
+      getAiFeatureRuntimeConfigMock.mockResolvedValueOnce({
+        featureKey: "nl_search",
+        isEnabled: false,
+        creditCost: 8,
+        geminiModel: null,
+        temperature: null,
+        maxOutputTokens: null,
+        burstLimitPerMin: 4,
+        dailyQuotaLimit: null,
+        maintenanceMessage: "AI Search sedang dioptimasi indeks vektornya.",
+        customGuidance: null,
+        updatedByUserId: TEST_USER_ID,
+        updatedAt: new Date("2026-12-08T10:00:00.000Z"),
+      });
+
+      const getMaintenance = await GET();
+      expect(getMaintenance.status).toBe(200);
+      expect((await getMaintenance.json()).data).toEqual({
+        creditBalance: 20,
+        costPerQuery: 8,
+        isEnabled: false,
+        maintenanceMessage: "AI Search sedang dioptimasi indeks vektornya.",
+      });
+
+      getAiFeatureRuntimeConfigMock.mockResolvedValueOnce({
+        featureKey: "nl_search",
+        isEnabled: false,
+        creditCost: 8,
+        geminiModel: null,
+        temperature: null,
+        maxOutputTokens: null,
+        burstLimitPerMin: 4,
+        dailyQuotaLimit: null,
+        maintenanceMessage: "AI Search sedang dioptimasi indeks vektornya.",
+        customGuidance: null,
+        updatedByUserId: TEST_USER_ID,
+        updatedAt: new Date("2026-12-08T10:00:00.000Z"),
+      });
+      const postMaintenance = await POST(
+        makePostRequest({
+          query: "magang backend golang remote di Jakarta",
+        }),
+      );
+      expect(postMaintenance.status).toBe(503);
+      const maintJson = await postMaintenance.json();
+      expect(maintJson.error.code).toBe("AI_UNAVAILABLE");
+      expect(maintJson.error.message).toBe("AI Search sedang dioptimasi indeks vektornya.");
+      expect(reserveCreditsForAiActionMock).not.toHaveBeenCalled();
+
+      getAiFeatureRuntimeConfigMock.mockResolvedValueOnce({
+        featureKey: "nl_search",
+        isEnabled: true,
+        creditCost: 2,
+        geminiModel: null,
+        temperature: null,
+        maxOutputTokens: null,
+        burstLimitPerMin: 10,
+        dailyQuotaLimit: null,
+        maintenanceMessage: null,
+        customGuidance: null,
+        updatedByUserId: TEST_USER_ID,
+        updatedAt: new Date("2026-12-08T10:00:00.000Z"),
+      });
+      reserveCreditsForAiActionMock.mockResolvedValueOnce({
+        ok: true,
+        balance: 18,
+        required: 2,
+        alreadyProcessed: false,
+      });
+      const dynamicCostRes = await POST(
+        makePostRequest({
+          query: "magang backend golang remote di Jakarta",
+        }),
+      );
+      expect(dynamicCostRes.status).toBe(200);
+      expect(reserveCreditsForAiActionMock).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 2, actionType: "nl_search" }),
+      );
+      expect(checkRateLimitMock).toHaveBeenCalledWith(expect.objectContaining({ limit: 10 }));
     });
   });
 });

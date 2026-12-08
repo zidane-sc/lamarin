@@ -116,6 +116,7 @@ export type CreditTxType =
   | "referral_inviter"
   | "referral_invitee"
   | "topup_purchase"
+  | "topup_refund"
   | "ai_spend"
   | "ai_refund"
   | "admin_adjustment";

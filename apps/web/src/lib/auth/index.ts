@@ -34,6 +34,13 @@ export async function getAuthSessionContext(): Promise<AuthSessionContext | null
     }
 
     const user = data.user;
+    if (typeof user.banned_until === "string" && user.banned_until.trim().length > 0) {
+      const bannedUntilMs = Date.parse(user.banned_until);
+      if (Number.isFinite(bannedUntilMs) && bannedUntilMs > Date.now()) {
+        return null;
+      }
+    }
+
     let role: ProfileRole = "user";
     let profileFullName: string | null | undefined;
     try {

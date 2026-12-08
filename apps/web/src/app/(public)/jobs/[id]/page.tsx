@@ -65,9 +65,24 @@ export async function generateMetadata({ params }: JobDetailPageProps): Promise<
 
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
   const metaFallback = `Lowongan ${job.title} di ${job.companyName} dari ${portalLabel}. Cek ringkasan peran, kualifikasi, dan kecocokan CV di LamarIn.`;
+  const pageTitle = `${job.title} — ${job.companyName} | LamarIn`;
+  const pageDescription = sanitizeSummaryShortDisplay(job.summaryShort, metaFallback);
+  const canonicalUrl = `/jobs/${id}`;
   return {
-    title: `${job.title} — ${job.companyName} | LamarIn`,
-    description: sanitizeSummaryShortDisplay(job.summaryShort, metaFallback),
+    title: pageTitle,
+    description: pageDescription,
+    alternates: { canonical: canonicalUrl },
+    openGraph: {
+      type: "article",
+      title: pageTitle,
+      description: pageDescription,
+      url: canonicalUrl,
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: pageTitle,
+      description: pageDescription,
+    },
   };
 }
 
@@ -135,9 +150,12 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
   const postedAge = job.postedAt ? formatRelativeAgeId(job.postedAt, nowMs) : null;
   const locationDisplay = job.city?.trim() || job.locationRaw?.trim() || "Indonesia";
   const safeApplyUrl = safeExternalUrl(job.sourceUrl);
+  const isInternalDirectJob = job.sourcePortal === "manual" || job.sourcePortal === "partner";
   const summaryDisplay = sanitizeSummaryShortDisplay(
     job.summaryShort,
-    `Posisi ${job.title} di ${job.companyName} dengan sistem kerja ${workModeLabel.toLowerCase()} (${employmentLabel}) pada bidang ${clusterMeta?.label ?? job.categoryCluster}. Tautan lamaran resmi mengarah langsung ke ${portalLabel}.`,
+    safeApplyUrl
+      ? `Posisi ${job.title} di ${job.companyName} dengan sistem kerja ${workModeLabel.toLowerCase()} (${employmentLabel}) pada bidang ${clusterMeta?.label ?? job.categoryCluster}. Tautan lamaran resmi mengarah langsung ke ${portalLabel}.`
+      : `Posisi ${job.title} di ${job.companyName} dengan sistem kerja ${workModeLabel.toLowerCase()} (${employmentLabel}) pada bidang ${clusterMeta?.label ?? job.categoryCluster}.`,
   );
   const rawDescriptionBlocks = parsePlainTextDescription(
     formatJobDescriptionDisplay(job.descriptionRaw),
@@ -271,7 +289,9 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                 </a>
               ) : (
                 <span className="inline-flex min-h-[44px] items-center rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-4 text-sm font-medium text-[#5B6779]">
-                  Tautan portal eksternal tidak tersedia
+                  {isInternalDirectJob
+                    ? "Lowongan kurasi langsung — ikuti instruksi lamaran di deskripsi"
+                    : "Tautan portal eksternal tidak tersedia"}
                 </span>
               )}
 

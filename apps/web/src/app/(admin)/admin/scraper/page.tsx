@@ -11,7 +11,7 @@ import {
 } from "@lamarin/db";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { AdminScraperWorkspace } from "@/components/admin/AdminScraperWorkspace";
+import { AdminScraperWorkspace, type AdminTabKey } from "@/components/admin/AdminScraperWorkspace";
 import {
   type AdminPaginatedFeedbackData,
   type AdminScraperDashboardData,
@@ -59,7 +59,15 @@ const EMPTY_FEEDBACK_SUMMARY = {
   roleBreakdown: [],
 };
 
-export default async function AdminScraperPage() {
+const VALID_SCRAPER_TABS: Record<AdminTabKey, true> = {
+  runs: true,
+  curation: true,
+  feedback: true,
+};
+
+export default async function AdminScraperPage(props: {
+  searchParams?: Promise<{ tab?: string }>;
+}) {
   const session = await getAuthSessionContext();
 
   if (!session) {
@@ -73,6 +81,12 @@ export default async function AdminScraperPage() {
   if (session.role !== "admin") {
     redirect("/");
   }
+
+  const resolvedParams = props.searchParams ? await props.searchParams : undefined;
+  const rawTab = resolvedParams?.tab?.trim() ?? "";
+  const initialTab: AdminTabKey = Object.hasOwn(VALID_SCRAPER_TABS, rawTab)
+    ? (rawTab as AdminTabKey)
+    : "runs";
 
   let initialDashboard: AdminScraperDashboardData = {
     statusSummary: EMPTY_STATUS_SUMMARY,
@@ -134,6 +148,7 @@ export default async function AdminScraperPage() {
       initialDashboard={initialDashboard}
       initialFeedbackList={initialFeedbackList}
       initialNowMs={Date.now()}
+      initialTab={initialTab}
       initialLoadError={initialLoadError}
     />
   );

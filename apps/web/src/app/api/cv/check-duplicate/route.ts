@@ -1,5 +1,6 @@
-import { CREDIT_COSTS, findExistingCvDuplicateForUser, getCreditBalanceForUser } from "@lamarin/db";
+import { findExistingCvDuplicateForUser, getCreditBalanceForUser } from "@lamarin/db";
 import { z } from "zod";
+import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import {
   apiError,
@@ -81,7 +82,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const [duplicate, creditBalance] = await Promise.all([
+    const [duplicate, creditBalance, runtimeConfig] = await Promise.all([
       timing.measure("db.cv.checkDuplicate", () =>
         findExistingCvDuplicateForUser(
           auth.user.userId,
@@ -92,6 +93,7 @@ export async function POST(req: Request) {
       timing.measure("db.credits.balance", () =>
         getCreditBalanceForUser(auth.user.userId, { assumeVerified: true }),
       ),
+      timing.measure("ai.config", () => resolveAiFeatureConfig("cv_review")),
     ]);
 
     return apiSuccess(
@@ -99,7 +101,9 @@ export async function POST(req: Request) {
         exactMatch: duplicate.exactMatch,
         anySameFileMatch: duplicate.anySameFileMatch,
         creditBalance,
-        requiredCredits: CREDIT_COSTS.CV_REVIEW,
+        requiredCredits: runtimeConfig.creditCost,
+        isEnabled: runtimeConfig.isEnabled,
+        maintenanceMessage: runtimeConfig.maintenanceMessage,
       },
       {
         requestId,

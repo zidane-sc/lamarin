@@ -23,6 +23,7 @@ import {
   Search,
   Sparkles,
   Star,
+  Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { type SyntheticEvent, useEffect, useRef, useState } from "react";
@@ -45,7 +46,7 @@ import {
 } from "@/lib/admin/types";
 import { CLUSTER_META, formatRelativeAgeId, getPortalDisplayLabel } from "@/lib/catalog/format";
 
-type AdminTabKey = "runs" | "curation" | "feedback";
+export type AdminTabKey = "runs" | "curation" | "feedback";
 
 const ADMIN_FEATURED_FILTER_VALUES = ["all", "true", "false"] as const;
 type AdminFeaturedFilter = (typeof ADMIN_FEATURED_FILTER_VALUES)[number];
@@ -72,6 +73,7 @@ export interface AdminScraperWorkspaceProps {
   initialDashboard: AdminScraperDashboardData;
   initialFeedbackList: AdminPaginatedFeedbackData;
   initialNowMs: number;
+  initialTab?: AdminTabKey;
   initialLoadError?: boolean;
 }
 
@@ -221,11 +223,12 @@ export function AdminScraperWorkspace({
   initialDashboard,
   initialFeedbackList,
   initialNowMs,
+  initialTab = "runs",
   initialLoadError = false,
 }: AdminScraperWorkspaceProps) {
   const [dashboard, setDashboard] = useState<AdminScraperDashboardData>(initialDashboard);
   const [feedbackList, setFeedbackList] = useState<AdminPaginatedFeedbackData>(initialFeedbackList);
-  const [activeTab, setActiveTab] = useState<AdminTabKey>("runs");
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(initialTab);
   const [nowMs, setNowMs] = useState<number>(initialNowMs);
 
   // Trigger manual sync state
@@ -260,10 +263,12 @@ export function AdminScraperWorkspace({
   const [curationNotice, setCurationNotice] = useState<string | null>(null);
   const [curationError, setCurationError] = useState<string | null>(null);
 
-  // Tab 3: Feedback pagination state
+  // Tab 3: Feedback pagination & moderation state
   const [isLoadingMoreFeedback, setIsLoadingMoreFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [feedbackRetryMode, setFeedbackRetryMode] = useState<"refresh" | "more">("refresh");
+  const [confirmDeleteFeedbackId, setConfirmDeleteFeedbackId] = useState<string | null>(null);
+  const [deletingFeedbackId, setDeletingFeedbackId] = useState<string | null>(null);
 
   const runsAbortRef = useRef<AbortController | null>(null);
   const jobsAbortRef = useRef<AbortController | null>(null);
@@ -1001,6 +1006,29 @@ export function AdminScraperWorkspace({
     }
   }
 
+  async function handleDeleteFeedback(feedbackId: string) {
+    if (deletingFeedbackId) {
+      return;
+    }
+    setDeletingFeedbackId(feedbackId);
+    setFeedbackError(null);
+    try {
+      const res = await fetch(`/api/admin/feedback/${encodeURIComponent(feedbackId)}`, {
+        method: "DELETE",
+      });
+      const payload: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(extractErrorMessage(payload, "Gagal menghapus masukan."));
+      }
+      setConfirmDeleteFeedbackId(null);
+      await handleRefreshFeedbackFirstPage();
+    } catch (err) {
+      setFeedbackError(err instanceof Error ? err.message : "Gagal menghapus masukan.");
+    } finally {
+      setDeletingFeedbackId(null);
+    }
+  }
+
   const statusSummary: PortalStatusSummaryDto = dashboard.statusSummary;
   const feedbackSummary: AdminFeedbackSummaryDto =
     feedbackList.summary ?? dashboard.feedbackSummary;
@@ -1024,7 +1052,6 @@ export function AdminScraperWorkspace({
                 Pantau kesehatan 6 portal lowongan, picu sinkronisasi manual, kurasi lowongan
                 unggulan maupun arsip, dan unduh hasil masukan pameran.
               </p>
-              <AdminSubnav />
             </div>
 
             <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
@@ -1092,6 +1119,8 @@ export function AdminScraperWorkspace({
               </Button>
             </div>
           </div>
+
+          <AdminSubnav />
 
           {triggerNotice ? (
             <div
@@ -1603,6 +1632,24 @@ export function AdminScraperWorkspace({
               aria-labelledby="tab-curation"
               className="p-4 sm:p-6"
             >
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] px-4 py-3 text-xs text-[#115E59]">
+                <span>
+                  Butuh tambah lowongan manual/partner, edit deskripsi &amp; gaji lengkap, aksi
+                  massal, atau re-index vektor AI?
+                </span>
+                <Link
+                  href="/admin/jobs"
+                  className={buttonVariants({
+                    variant: "primary",
+                    size: "sm",
+                    className: "min-h-[36px]",
+                  })}
+                >
+                  <span>Buka Kelola Loker Lengkap</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </div>
+
               <form
                 onSubmit={handleJobSearchFormSubmit}
                 className="flex flex-col gap-3 lg:flex-row lg:items-center"
@@ -2059,7 +2106,43 @@ export function AdminScraperWorkspace({
                                   </p>
                                 </div>
                               </div>
-                              <Chip variant="neutral">{item.visitorRole}</Chip>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Chip variant="neutral">{item.visitorRole}</Chip>
+                                {confirmDeleteFeedbackId === item.id ? (
+                                  <>
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="sm"
+                                      disabled={deletingFeedbackId === item.id}
+                                      onClick={() => setConfirmDeleteFeedbackId(null)}
+                                      className="min-h-[34px]"
+                                    >
+                                      Batal
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="danger"
+                                      size="sm"
+                                      disabled={deletingFeedbackId === item.id}
+                                      onClick={() => void handleDeleteFeedback(item.id)}
+                                      className="min-h-[34px]"
+                                    >
+                                      {deletingFeedbackId === item.id ? "Menghapus..." : "Hapus"}
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    title="Hapus masukan"
+                                    aria-label={`Hapus masukan dari ${item.visitorName}`}
+                                    onClick={() => setConfirmDeleteFeedbackId(item.id)}
+                                    className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[#FECDD3] bg-[#FFF1F2] text-[#BE123C] hover:bg-[#FFE4E6]"
+                                  >
+                                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
 
                             <div className="mt-3 flex flex-wrap gap-2">

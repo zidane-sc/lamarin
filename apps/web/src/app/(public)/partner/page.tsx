@@ -18,6 +18,17 @@ export const metadata: Metadata = {
   title: "Untuk Perusahaan & Kampus — LamarIn",
   description:
     "Kolaborasi pusat karier kampus dan mitra perekrut bersama LamarIn: kurasi lowongan magang terverifikasi, sorotan Partner Unggulan, dan standar agregasi etis.",
+  alternates: { canonical: "/partner" },
+  openGraph: {
+    title: "Untuk Perusahaan & Kampus — LamarIn",
+    description: "Kolaborasi pusat karier kampus dan mitra perekrut bersama LamarIn.",
+    url: "/partner",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Untuk Perusahaan & Kampus — LamarIn",
+    description: "Kolaborasi pusat karier kampus dan mitra perekrut bersama LamarIn.",
+  },
 };
 
 const CAMPUS_BENEFITS = [

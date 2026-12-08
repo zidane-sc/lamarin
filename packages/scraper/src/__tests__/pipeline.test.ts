@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { normalizeJob } from "../normalizer/index";
 import {
   cleanupOrphanCvFiles,
+  cleanupOrphanMissionProofs,
   computeArchiveThreshold,
   createPgPipelineStore,
   createRevalidateSignatureHeaders,
@@ -841,6 +842,74 @@ describe("scraper pipeline & deduplication", () => {
 
     expect(deletedCount).toBe(1);
     expect(deletedBodies).toEqual([{ prefixes: ["user-1/delete-orphan.pdf"] }]);
+  });
+
+  it("cleans up orphan mission-proofs older than 24h via runHousekeeping", async () => {
+    const nowMs = Date.parse("2026-12-03T12:00:00.000Z");
+    const cleanupAiCacheAndTelemetryMock = vi.fn(async () => ({
+      expiredCacheDeleted: 2,
+      lruCacheEvicted: 0,
+      keyEventsDeleted: 4,
+      aiUsageLogsDeleted: 9,
+    }));
+    const store = createMockStore({
+      cleanupExpiredRateLimits: vi.fn(async () => 3),
+      listReferencedCvPaths: vi.fn(async () => []),
+      listReferencedMissionProofPaths: vi.fn(async () => ["user-1/valid-proof.png"]),
+      cleanupAiCacheAndTelemetry: cleanupAiCacheAndTelemetryMock,
+    });
+
+    const deletedProofBodies: unknown[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      if (target.endsWith("/object/list/cv-files")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (target.endsWith("/object/list/mission-proofs")) {
+        const parsed = JSON.parse(String(init?.body)) as { prefix: string };
+        if (parsed.prefix === "") {
+          return new Response(JSON.stringify([{ name: "user-1", id: null }]), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify([
+            {
+              name: "valid-proof.png",
+              id: "proof-1",
+              created_at: "2026-12-01T00:00:00.000Z",
+            },
+            {
+              name: "orphan-proof.png",
+              id: "proof-2",
+              created_at: "2026-12-01T00:00:00.000Z",
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (target.endsWith("/object/mission-proofs") && init?.method === "DELETE") {
+        deletedProofBodies.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ deleted: 1 }), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    const proofDeleted = await cleanupOrphanMissionProofs({
+      store,
+      supabaseUrl: "https://abcxyz.supabase.co",
+      serviceRoleKey: "service-role-test-key",
+      fetchImpl: fetchMock,
+      nowMs,
+      logger: NOOP_LOGGER,
+    });
+    expect(proofDeleted).toBe(1);
+    expect(deletedProofBodies).toEqual([{ prefixes: ["user-1/orphan-proof.png"] }]);
+
+    const res = await runHousekeeping(
+      { logger: NOOP_LOGGER },
+      { store, fetchImpl: fetchMock, now: () => new Date(nowMs) },
+    );
+    expect(res).toEqual({ rateLimitsCleaned: 3, orphanCvsDeleted: 0, dryRun: false });
+    expect(cleanupAiCacheAndTelemetryMock).toHaveBeenCalledTimes(1);
   });
 
   it("generates HMAC headers compatible with verifyHmacSignature and dispatches revalidate POST", async () => {

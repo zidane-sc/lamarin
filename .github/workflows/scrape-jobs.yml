@@ -17,7 +17,7 @@ on:
         default: "6500"
         type: string
       command:
-        description: "Pipeline command: scrape (default, includes unindexed backfill) or reembed"
+        description: "Pipeline command: scrape (default, includes unindexed backfill + housekeeping), reembed, or housekeeping"
         required: false
         default: "scrape"
         type: string
@@ -75,7 +75,9 @@ jobs:
           fi
           CMD_VAL="$(printf '%s' "${INPUT_COMMAND:-scrape}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
           PORTAL_VAL="$(printf '%s' "${INPUT_PORTAL:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-          if [ "$CMD_VAL" = "reembed" ]; then
+          if [ "$CMD_VAL" = "housekeeping" ]; then
+            pnpm --filter @lamarin/scraper housekeeping
+          elif [ "$CMD_VAL" = "reembed" ]; then
             if [ -n "$PORTAL_VAL" ] && [ "$PORTAL_VAL" != "all" ]; then
               pnpm --filter @lamarin/scraper reembed "--limit=$LIMIT_VAL" "--portal=$PORTAL_VAL"
             else
@@ -88,4 +90,5 @@ jobs:
               pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY"
             fi
             pnpm --filter @lamarin/scraper reembed --limit=5000
+            pnpm --filter @lamarin/scraper housekeeping
           fi

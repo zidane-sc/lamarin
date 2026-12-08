@@ -14,6 +14,7 @@ export const metadata: Metadata = {
   title: "Bagikan Kartu Skor CV | LamarIn",
   description:
     "Buat kartu skor AI CV Review beresolusi tinggi dengan kontrol privasi, lalu bagikan untuk membuka ulasan lengkap dan 30 lowongan paling cocok.",
+  robots: { index: false, follow: false },
 };
 
 export default async function ShareCvPage() {

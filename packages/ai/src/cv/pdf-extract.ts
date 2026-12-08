@@ -77,6 +77,7 @@ export interface ExtractPdfTextOptions {
   allowGeminiOcr?: boolean;
   geminiClient?: GeminiClientLike;
   geminiApiKey?: string;
+  geminiModel?: string;
   maxChars?: number;
   parseTimeoutMs?: number;
 }
@@ -309,7 +310,11 @@ export async function extractTextFromPdfBuffer(
         const client =
           options.geminiClient ??
           (options.geminiApiKey ? createGeminiClient(options.geminiApiKey) : undefined);
-        return extractPdfTextViaGeminiOcr(base64, client);
+        return extractPdfTextViaGeminiOcr(
+          base64,
+          client,
+          options.geminiModel ? { model: options.geminiModel } : undefined,
+        );
       });
 
     ocrAttempted = true;

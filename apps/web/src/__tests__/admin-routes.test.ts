@@ -30,6 +30,7 @@ const {
   listAdminFeedbackMock,
   getAdminFeedbackSummaryMock,
   recordManualQueuedScrapeRunMock,
+  recordAdminAuditLogMock,
   getAdminAiUsageSummaryMock,
 } = vi.hoisted(() => ({
   getSupabaseUserMock: vi.fn(),
@@ -44,6 +45,7 @@ const {
   listAdminFeedbackMock: vi.fn(),
   getAdminFeedbackSummaryMock: vi.fn(),
   recordManualQueuedScrapeRunMock: vi.fn(),
+  recordAdminAuditLogMock: vi.fn(),
   getAdminAiUsageSummaryMock: vi.fn(),
 }));
 
@@ -81,6 +83,7 @@ vi.mock("@lamarin/db", async (importOriginal) => {
     listAdminFeedback: listAdminFeedbackMock,
     getAdminFeedbackSummary: getAdminFeedbackSummaryMock,
     recordManualQueuedScrapeRun: recordManualQueuedScrapeRunMock,
+    recordAdminAuditLog: recordAdminAuditLogMock,
     getAdminAiUsageSummary: getAdminAiUsageSummaryMock,
   };
 });
@@ -265,6 +268,7 @@ describe("M6 Admin CSV Guard & Admin API Routes", () => {
     checkRateLimitMock.mockResolvedValue(ALLOWED_DISPATCH_RL);
     deleteRateLimitBucketMock.mockResolvedValue(undefined);
     recordManualQueuedScrapeRunMock.mockResolvedValue(TEST_RUN_ID);
+    recordAdminAuditLogMock.mockResolvedValue("audit-1");
     getPortalStatusSummaryMock.mockResolvedValue(SAMPLE_STATUS_SUMMARY);
     listAdminScrapeRunsMock.mockResolvedValue({
       items: [SAMPLE_SCRAPE_RUN],
@@ -582,6 +586,7 @@ describe("M6 Admin CSV Guard & Admin API Routes", () => {
         portal: "kalibrr",
         triggeredByUserId: ADMIN_USER_ID,
       });
+      expect(revalidateTagMock).toHaveBeenCalledWith("portal-status", { expire: 0 });
 
       const [calledUrl, calledInit] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(calledUrl).toBe(

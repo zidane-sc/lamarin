@@ -28,6 +28,8 @@ export interface DeepAdviceClientCardProps {
   hasCv: boolean;
   isShareUnlocked?: boolean;
   initialCreditBalance?: number | null;
+  deepMatchCost?: number;
+  aiDisabledMessage?: string | null;
   loginHref?: string;
 }
 
@@ -51,6 +53,8 @@ export function DeepAdviceClientCard({
   initialAdvice,
   hasCv,
   initialCreditBalance = null,
+  deepMatchCost = CREDIT_COSTS.DEEP_MATCH,
+  aiDisabledMessage = null,
   loginHref,
 }: DeepAdviceClientCardProps) {
   const router = useRouter();
@@ -109,7 +113,7 @@ export function DeepAdviceClientCard({
           setIsInsufficientCredits(true);
           setErrorMessage(
             json?.error?.message ??
-              `Kredit kamu belum mencukupi untuk Saran Taktis AI (${CREDIT_COSTS.DEEP_MATCH} kredit).`,
+              `Kredit kamu belum mencukupi untuk Saran Taktis AI (${deepMatchCost} kredit).`,
           );
           return;
         }
@@ -216,7 +220,7 @@ export function DeepAdviceClientCard({
           <Chip variant="teal">
             <Coins className="h-3 w-3" aria-hidden="true" />
             <span>
-              <span className="tnum-strict">{CREDIT_COSTS.DEEP_MATCH}</span> Kredit
+              <span className="tnum-strict">{deepMatchCost}</span> Kredit
             </span>
           </Chip>
         )}
@@ -258,6 +262,16 @@ export function DeepAdviceClientCard({
             dibuka kapan saja.
           </div>
 
+          {aiDisabledMessage ? (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs font-medium text-[#B45309]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{aiDisabledMessage}</span>
+            </div>
+          ) : null}
+
           {errorMessage ? (
             <div
               role="alert"
@@ -297,11 +311,12 @@ export function DeepAdviceClientCard({
           <Button
             variant="primary"
             size="lg"
+            disabled={Boolean(aiDisabledMessage)}
             onClick={() => setConfirmOpen(true)}
             className="min-h-[44px] w-full sm:w-auto"
           >
             <Sparkles className="h-4 w-4" aria-hidden="true" />
-            <span>Buat Saran Taktis AI (-{CREDIT_COSTS.DEEP_MATCH} Kredit)</span>
+            <span>Buat Saran Taktis AI (-{deepMatchCost} Kredit)</span>
           </Button>
         </div>
       ) : null}
@@ -379,9 +394,9 @@ export function DeepAdviceClientCard({
         open={confirmOpen}
         title="Buat Saran Taktis AI"
         description="Analisis strategi melamar, celah keahlian, dan prediksi pertanyaan wawancara khusus posisi ini akan dibuat untukmu dan tersimpan permanen."
-        costCredits={CREDIT_COSTS.DEEP_MATCH}
+        costCredits={deepMatchCost}
         currentBalance={creditBalance}
-        confirmLabel={`Buat Saran (-${CREDIT_COSTS.DEEP_MATCH} Kredit)`}
+        confirmLabel={`Buat Saran (-${deepMatchCost} Kredit)`}
         isSubmitting={isGenerating}
         onConfirm={() => void executeGenerate()}
         onClose={() => setConfirmOpen(false)}

@@ -65,6 +65,11 @@ export interface ProfileWorkspaceProps {
   initialOverview: ProfileOverviewDto;
   initialTab?: ProfileTab;
   initialEmailChangeStatus?: EmailChangeQueryStatus;
+  costs?: {
+    CV_REVIEW: number;
+    NL_SEARCH: number;
+    DEEP_MATCH: number;
+  };
 }
 
 interface ApiErrorPayload {
@@ -258,6 +263,7 @@ export function ProfileWorkspace({
   initialOverview,
   initialTab = "profil",
   initialEmailChangeStatus = null,
+  costs = CREDIT_COSTS,
 }: ProfileWorkspaceProps) {
   const router = useRouter();
   const [overview, setOverview] = useState<ProfileOverviewDto>(initialOverview);
@@ -1032,10 +1038,10 @@ export function ProfileWorkspace({
                 <Chip variant="match">Email Terverifikasi</Chip>
                 {overview.profile.role === "admin" ? (
                   <Link
-                    href="/admin/scraper"
+                    href="/admin"
                     className="inline-flex items-center rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F766E] hover:bg-[#CCFBF1]"
                   >
-                    Admin Kurasi
+                    Panel Admin
                   </Link>
                 ) : null}
               </div>
@@ -2398,21 +2404,15 @@ export function ProfileWorkspace({
               <ul className="mt-3 space-y-1.5 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-xs">
                 <li className="flex items-center justify-between text-[#334155]">
                   <span>AI CV Review (PDF)</span>
-                  <strong className="tnum-strict text-[#111827]">
-                    {CREDIT_COSTS.CV_REVIEW} kredit
-                  </strong>
+                  <strong className="tnum-strict text-[#111827]">{costs.CV_REVIEW} kredit</strong>
                 </li>
                 <li className="flex items-center justify-between text-[#334155]">
                   <span>Pencarian Pintar AI</span>
-                  <strong className="tnum-strict text-[#111827]">
-                    {CREDIT_COSTS.NL_SEARCH} kredit
-                  </strong>
+                  <strong className="tnum-strict text-[#111827]">{costs.NL_SEARCH} kredit</strong>
                 </li>
                 <li className="flex items-center justify-between text-[#334155]">
                   <span>Saran Taktis AI</span>
-                  <strong className="tnum-strict text-[#111827]">
-                    {CREDIT_COSTS.DEEP_MATCH} kredit
-                  </strong>
+                  <strong className="tnum-strict text-[#111827]">{costs.DEEP_MATCH} kredit</strong>
                 </li>
               </ul>
 

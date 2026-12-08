@@ -1,4 +1,5 @@
-import { recordManualQueuedScrapeRun } from "@lamarin/db";
+import { recordAdminAuditLog, recordManualQueuedScrapeRun } from "@lamarin/db";
+import { revalidateTag } from "next/cache";
 import { z } from "zod";
 import { ADMIN_PORTAL_VALUES } from "@/lib/admin/types";
 import { requireAdmin } from "@/lib/auth";
@@ -171,6 +172,23 @@ export async function POST(req: Request) {
     });
   } catch {
     // Best-effort tracking: workflow dispatch already succeeded
+  }
+
+  revalidateTag("portal-status", { expire: 0 });
+
+  try {
+    await recordAdminAuditLog({
+      adminUserId: auth.user.userId,
+      adminEmail: auth.user.email,
+      action: "scraper.trigger",
+      targetType: "scraper",
+      targetId: queuedRunId ?? portal,
+      targetLabel: `Portal: ${portal}`,
+      summary: `Memicu sinkronisasi scraper GitHub Actions secara manual untuk portal "${portal}".`,
+      metadataJson: { portal, queuedRunId },
+    });
+  } catch {
+    // Best-effort audit logging
   }
 
   return apiSuccess(

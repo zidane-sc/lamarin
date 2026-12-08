@@ -11,7 +11,8 @@
     "test": "vitest run",
     "scrape": "tsx src/cli.ts run",
     "run": "tsx src/cli.ts run",
-    "reembed": "tsx src/cli.ts reembed"
+    "reembed": "tsx src/cli.ts reembed",
+    "housekeeping": "tsx src/cli.ts housekeeping"
   },
   "dependencies": {
     "@lamarin/ai": "workspace:*",

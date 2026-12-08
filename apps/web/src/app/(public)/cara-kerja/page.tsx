@@ -1,4 +1,4 @@
-import { CREDIT_COSTS, CREDIT_MISSIONS } from "@lamarin/db";
+import { CREDIT_MISSIONS } from "@lamarin/db";
 import {
   ArrowRight,
   CheckCircle2,
@@ -20,12 +20,28 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Monogram } from "@/components/ui/Monogram";
+import { resolveEffectiveAiCreditCosts } from "@/lib/ai/runtime-config";
 import { PORTAL_KEYS, PORTAL_LABELS } from "@/lib/catalog/format";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Cara Kerja AI & Pencocokan — LamarIn",
   description:
     "Pelajari alur 3 tahap AI CV Review, formula transparan kecocokan lowongan 45 / 35 / 20, integrasi 6 portal karier Indonesia, dan komitmen privasi LamarIn.",
+  alternates: { canonical: "/cara-kerja" },
+  openGraph: {
+    title: "Cara Kerja AI & Pencocokan — LamarIn",
+    description:
+      "Pelajari alur 3 tahap AI CV Review, formula transparan kecocokan lowongan 45 / 35 / 20, dan sistem kredit AI LamarIn.",
+    url: "/cara-kerja",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Cara Kerja AI & Pencocokan — LamarIn",
+    description:
+      "Alur 3 tahap AI CV Review, formula kecocokan 45 / 35 / 20, dan sistem kredit transparan LamarIn.",
+  },
 };
 
 const CV_REVIEW_STAGES = [
@@ -145,7 +161,9 @@ const PRIVACY_COMMITMENTS = [
   },
 ] as const;
 
-export default function CaraKerjaPage() {
+export default async function CaraKerjaPage() {
+  const costs = await resolveEffectiveAiCreditCosts();
+
   return (
     <div className="bg-[#F5F7FA]">
       {/* Hero Section */}
@@ -515,23 +533,17 @@ export default function CaraKerjaPage() {
               <ul className="mt-2 space-y-1.5 text-sm text-[#5B6779]">
                 <li>
                   <strong className="text-[#111827]">AI CV Review:</strong>{" "}
-                  <span className="tnum-strict font-bold text-[#0F766E]">
-                    {CREDIT_COSTS.CV_REVIEW}
-                  </span>{" "}
+                  <span className="tnum-strict font-bold text-[#0F766E]">{costs.CV_REVIEW}</span>{" "}
                   kredit (re-aktivasi PDF lama gratis)
                 </li>
                 <li>
                   <strong className="text-[#111827]">Pencarian Pintar AI:</strong>{" "}
-                  <span className="tnum-strict font-bold text-[#0F766E]">
-                    {CREDIT_COSTS.NL_SEARCH}
-                  </span>{" "}
+                  <span className="tnum-strict font-bold text-[#0F766E]">{costs.NL_SEARCH}</span>{" "}
                   kredit (pagination &amp; chip edit 2 jam gratis)
                 </li>
                 <li>
                   <strong className="text-[#111827]">Saran Taktis AI:</strong>{" "}
-                  <span className="tnum-strict font-bold text-[#0F766E]">
-                    {CREDIT_COSTS.DEEP_MATCH}
-                  </span>{" "}
+                  <span className="tnum-strict font-bold text-[#0F766E]">{costs.DEEP_MATCH}</span>{" "}
                   kredit (buka ulang cache gratis selamanya)
                 </li>
               </ul>

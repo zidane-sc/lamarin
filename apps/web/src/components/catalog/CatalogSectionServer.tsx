@@ -12,6 +12,7 @@ import {
   type UserJobPreferencesRecord,
 } from "@lamarin/db";
 import type { JobsSearchTab } from "@/components/catalog/SearchCapsule";
+import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { getAuthSessionContext } from "@/lib/auth";
 import {
   getCachedCatalogFacets,
@@ -106,7 +107,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
     : [null, null, null, null];
   const activeCvId = activeCvRef?.id ?? null;
 
-  const [jobsResult, facetsResult] = await Promise.allSettled([
+  const [jobsResult, facetsResult, nlSearchConfig] = await Promise.allSettled([
     listActiveJobs({
       q: parsedQuery.q,
       roles: parsedQuery.roles,
@@ -126,6 +127,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
     }),
     getCachedCatalogFacets(),
+    resolveAiFeatureConfig("nl_search"),
   ]);
 
   const initialJobs = jobsResult.status === "fulfilled" ? jobsResult.value.items : [];
@@ -138,6 +140,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       : null;
 
   const facets = facetsResult.status === "fulfilled" ? facetsResult.value : EMPTY_FACETS;
+  const resolvedNlConfig = nlSearchConfig.status === "fulfilled" ? nlSearchConfig.value : null;
 
   const initialSavedJobMap =
     session?.isVerified && initialJobs.length > 0
@@ -158,6 +161,13 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       initialAiQuery={initialAiQuery}
       initialAiQuota={initialAiQuota}
       initialCreditBalance={initialCreditBalance}
+      nlSearchCost={resolvedNlConfig?.creditCost}
+      aiDisabledMessage={
+        resolvedNlConfig && !resolvedNlConfig.isEnabled
+          ? (resolvedNlConfig.maintenanceMessage ??
+            "Layanan Pencarian Pintar AI sedang dalam pemeliharaan sementara.")
+          : null
+      }
       isAuthenticated={Boolean(session)}
       isVerifiedUser={Boolean(session?.isVerified)}
       userEmail={session?.email ?? null}

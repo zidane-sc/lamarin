@@ -338,4 +338,52 @@ describe("Security Hardening Routes & CSP Nonce Proxy", () => {
     expect(cookieDetailRes.headers.get("Vary")).toBe("Cookie");
     expect(cookieDetailRes.headers.get("Cache-Control")).toBe("private, no-store");
   });
+
+  it("proxy redirects both user_banned errors and future banned_until users on protected routes to /login?error=account_suspended", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.lamarin.id");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://proj.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "anon-key");
+
+    const signOutMock = vi.fn().mockResolvedValue({ error: null });
+    createServerClientMock.mockReturnValueOnce({
+      auth: {
+        getUser: vi.fn().mockResolvedValue({
+          data: { user: null },
+          error: { status: 403, code: "user_banned", message: "User is banned" },
+        }),
+        signOut: signOutMock,
+      },
+    });
+
+    const errorBannedRes = await proxy(new NextRequest("https://app.lamarin.id/cv"));
+    expect(errorBannedRes.status).toBe(307);
+    expect(errorBannedRes.headers.get("location")).toBe(
+      "https://app.lamarin.id/login?error=account_suspended",
+    );
+    expect(signOutMock).toHaveBeenCalledWith({ scope: "local" });
+
+    const signOutMock2 = vi.fn().mockResolvedValue({ error: null });
+    createServerClientMock.mockReturnValueOnce({
+      auth: {
+        getUser: vi.fn().mockResolvedValue({
+          data: {
+            user: {
+              email: "banned@example.com",
+              email_confirmed_at: "2026-12-01T00:00:00.000Z",
+              banned_until: new Date(Date.now() + 3_600_000).toISOString(),
+            },
+          },
+          error: null,
+        }),
+        signOut: signOutMock2,
+      },
+    });
+
+    const untilBannedRes = await proxy(new NextRequest("https://app.lamarin.id/admin"));
+    expect(untilBannedRes.status).toBe(307);
+    expect(untilBannedRes.headers.get("location")).toBe(
+      "https://app.lamarin.id/login?error=account_suspended",
+    );
+    expect(signOutMock2).toHaveBeenCalledWith({ scope: "local" });
+  });
 });

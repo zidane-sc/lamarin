@@ -20,14 +20,14 @@ export default function AdminCreditsError({
           Coba Lagi
         </Button>
         <Link
-          href="/admin/scraper"
+          href="/admin"
           className={buttonVariants({
             variant: "secondary",
             size: "md",
             className: "min-h-[44px]",
           })}
         >
-          Kembali ke Admin Scraper
+          Kembali ke Overview Admin
         </Link>
       </div>
     </div>

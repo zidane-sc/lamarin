@@ -10,6 +10,7 @@ export const metadata: Metadata = {
   title: "Masuk & Daftar | LamarIn",
   description:
     "Masuk atau buat akun LamarIn untuk mengakses AI CV Review, pencarian lowongan berbasis bahasa alami, dan pelacak lamaran kerja.",
+  robots: { index: false, follow: false },
 };
 
 interface LoginPageProps {

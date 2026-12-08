@@ -9,6 +9,7 @@ export const metadata: Metadata = {
   title: "Verifikasi Email | LamarIn",
   description:
     "Konfirmasi alamat email kamu untuk mengaktifkan akses AI CV Review dan fitur pencari kerja LamarIn.",
+  robots: { index: false, follow: false },
 };
 
 interface VerifyEmailPageProps {

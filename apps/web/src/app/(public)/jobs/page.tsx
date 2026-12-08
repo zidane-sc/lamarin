@@ -13,6 +13,19 @@ export const metadata: Metadata = {
   title: "Katalog Lowongan — LamarIn",
   description:
     "Jelajahi lowongan magang dan kerja pemula dari Glints, Karirhub, Tech in Asia, Kalibrr, Dealls, dan Remotive.",
+  alternates: { canonical: "/jobs" },
+  openGraph: {
+    title: "Katalog Lowongan Magang & Kerja Pemula — LamarIn",
+    description:
+      "Filter ribuan lowongan aktif atau gunakan Pencarian Pintar AI dari 6 portal karier Indonesia.",
+    url: "/jobs",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Katalog Lowongan Magang & Kerja Pemula — LamarIn",
+    description:
+      "Filter lowongan aktif atau gunakan Pencarian Pintar AI dari 6 portal karier Indonesia.",
+  },
 };
 
 export interface JobsCatalogPageProps {

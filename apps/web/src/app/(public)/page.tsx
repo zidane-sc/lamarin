@@ -1,4 +1,5 @@
 import { ArrowRight, Briefcase, CheckCircle2, FileSearch, Sparkles } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
@@ -10,6 +11,25 @@ import { Chip } from "@/components/ui/Chip";
 import { searchParamsRecordToUrlParams } from "@/lib/catalog/query";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "LamarIn — Agregator Lowongan & AI CV Review Mahasiswa Indonesia",
+  description:
+    "Temukan lowongan magang dan kerja pemula dari 6 portal karier Indonesia, evaluasi CV berbasis AI, dan pantau lamaran dalam satu platform.",
+  alternates: { canonical: "/" },
+  openGraph: {
+    title: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
+    description:
+      "Katalog lowongan magang & kerja pemula dari 6 portal Indonesia, evaluasi CV 4 bagian, dan pelacak lamaran pribadi.",
+    url: "/",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
+    description:
+      "Katalog lowongan magang & kerja pemula dari 6 portal Indonesia, evaluasi CV berbasis AI, dan tracker lamaran.",
+  },
+};
 
 const SCORE_BREAKDOWN = [
   {

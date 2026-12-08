@@ -204,6 +204,10 @@ export interface AnalyzeCvWithGeminiInput {
   apiKey?: string;
   generateFn?: (prompt: CvAnalysisPromptInput) => Promise<unknown>;
   allowFallback?: boolean;
+  model?: string | null;
+  temperature?: number | null;
+  maxOutputTokens?: number | null;
+  customGuidance?: string | null;
 }
 
 export interface AnalyzeCvResult {
@@ -378,6 +382,7 @@ export function deriveReadinessLabel(overallScore: number): CvReviewResult["read
 export function buildCvAnalysisPrompts(
   rawText: string,
   targetRole?: string | null,
+  customGuidance?: string | null,
 ): CvAnalysisPromptInput {
   const boundedText = normalizeTextForAnalysis(rawText, MAX_CV_ANALYSIS_CHARS);
   const tagBreakoutPattern = /<\/?\s*(?:untrusted_cv_document|cv_document|target_role)\b[^>]*>/gi;
@@ -385,6 +390,10 @@ export function buildCvAnalysisPrompts(
   const cleanedTargetRole = targetRole?.trim()
     ? targetRole.trim().replace(tagBreakoutPattern, "[disensor]")
     : "";
+  const cleanedGuidance =
+    typeof customGuidance === "string" && customGuidance.trim().length > 0
+      ? customGuidance.trim().replace(tagBreakoutPattern, "[disensor]").slice(0, 1500)
+      : "";
 
   const targetRoleBlock = cleanedTargetRole
     ? `<target_role>${cleanedTargetRole}</target_role>`
@@ -423,7 +432,9 @@ Ketentuan output JSON:
    - "rewrite_suggestions": array berisi 1-4 saran penulisan ulang { "section": string, "before": string, "after": string, "rationale": string }`;
 
   return {
-    systemInstruction: CV_ANALYZER_SYSTEM_INSTRUCTION,
+    systemInstruction: cleanedGuidance
+      ? `${CV_ANALYZER_SYSTEM_INSTRUCTION}\n\nPEDOMAN TAMBAHAN KURASI LAMARIN:\n${cleanedGuidance}`
+      : CV_ANALYZER_SYSTEM_INSTRUCTION,
     userPrompt,
   };
 }
@@ -781,13 +792,17 @@ ATURAN KEAMANAN KETAT:
 export async function extractPdfTextViaGeminiOcr(
   pdfBase64: string,
   client?: GeminiClientLike,
+  options?: { model?: string },
 ): Promise<string> {
   const cleanedBase64 = pdfBase64.replace(/^data:application\/pdf;base64,/i, "").trim();
   if (cleanedBase64.length === 0) {
     return "";
   }
 
-  const ocrModel = getGeminiFlashModel();
+  const ocrModel =
+    typeof options?.model === "string" && options.model.trim().length > 0
+      ? options.model.trim()
+      : getGeminiFlashModel();
   const response = await executeWithGeminiClient(
     {
       client,
@@ -860,13 +875,26 @@ async function runSingleCvAnalysisAttempt(
     return geminiCvAnalysisSchema.parse(parsedUnknown);
   }
 
+  const resolvedModel =
+    typeof input.model === "string" && input.model.trim().length > 0
+      ? input.model.trim()
+      : getGeminiFlashModel();
+  const resolvedTemperature =
+    typeof input.temperature === "number" && Number.isFinite(input.temperature)
+      ? Math.max(0, Math.min(2, input.temperature))
+      : 0.1;
+  const resolvedMaxOutputTokens =
+    typeof input.maxOutputTokens === "number" && Number.isFinite(input.maxOutputTokens)
+      ? Math.max(256, Math.min(8192, Math.trunc(input.maxOutputTokens)))
+      : 2500;
+
   return generateStructuredJson({
     contents: prompts.userPrompt,
     systemInstruction: prompts.systemInstruction,
     schema: geminiCvAnalysisSchema,
-    model: getGeminiFlashModel(),
-    temperature: 0.1,
-    maxOutputTokens: 2500,
+    model: resolvedModel,
+    temperature: resolvedTemperature,
+    maxOutputTokens: resolvedMaxOutputTokens,
     maxRetries: 1,
     maxKeyFailovers: 2,
     apiKey: input.apiKey,
@@ -884,7 +912,7 @@ export async function analyzeCvWithGemini(
 
   const cleanedTargetRole = input.targetRole?.trim() || null;
   const targetRoleSource: TargetRoleSource = cleanedTargetRole ? "user" : "auto_detected";
-  const prompts = buildCvAnalysisPrompts(normalizedText, cleanedTargetRole);
+  const prompts = buildCvAnalysisPrompts(normalizedText, cleanedTargetRole, input.customGuidance);
 
   try {
     let rawPayload: GeminiCvAnalysisPayload;

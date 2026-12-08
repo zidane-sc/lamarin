@@ -315,6 +315,7 @@ export type SettleCreditOrderResult =
       amountMismatch: false;
       order: CreditOrderDto;
       creditsGranted: number;
+      creditsReversed?: number;
       alreadyPaid: boolean;
       walletBalance: number;
     };
@@ -2173,6 +2174,7 @@ export async function settleCreditOrderFromMidtrans(
         amountMismatch: false,
         order: mapOrderDto(order),
         creditsGranted: 0,
+        creditsReversed: 0,
         alreadyPaid: true,
         walletBalance: wallet.balance,
       };
@@ -2180,6 +2182,55 @@ export async function settleCreditOrderFromMidtrans(
 
     if (order.status === "paid") {
       if (isRefund) {
+        const now = new Date();
+        const refundIdempotencyKey = `refund:${order.orderId}`;
+        const existingRefundTx = await tx
+          .select({ id: creditTransactions.id })
+          .from(creditTransactions)
+          .where(eq(creditTransactions.idempotencyKey, refundIdempotencyKey))
+          .limit(1);
+
+        let finalBalance = wallet.balance;
+        let creditsReversed = 0;
+
+        if (!existingRefundTx[0]) {
+          const clawbackAmount = Math.min(wallet.balance, order.creditsAmount);
+          if (clawbackAmount > 0) {
+            finalBalance = wallet.balance - clawbackAmount;
+            creditsReversed = clawbackAmount;
+
+            await tx
+              .update(creditWallets)
+              .set({
+                balance: finalBalance,
+                lifetimeEarned: Math.max(0, wallet.lifetimeEarned - clawbackAmount),
+                updatedAt: now,
+              })
+              .where(eq(creditWallets.userId, order.userId));
+
+            const pkg = CREDIT_PACKAGES[order.packageKey];
+            await tx.insert(creditTransactions).values({
+              userId: order.userId,
+              txType: "topup_refund",
+              amount: -clawbackAmount,
+              balanceAfter: finalBalance,
+              description: `Refund Top Up ${pkg?.name ?? order.packageKey} (-${clawbackAmount} kredit)`,
+              idempotencyKey: refundIdempotencyKey,
+              referenceType: "credit_order",
+              referenceId: order.orderId,
+              metadataJson: {
+                packageKey: order.packageKey,
+                transactionStatus: txStatus,
+                requestedClawback: order.creditsAmount,
+                actualClawback: clawbackAmount,
+                unrecoveredCredits: order.creditsAmount - clawbackAmount,
+                paymentType: input.paymentType ?? null,
+                midtransTransactionId: input.midtransTransactionId ?? null,
+              },
+            });
+          }
+        }
+
         const refundedRows = await tx
           .update(creditOrders)
           .set({
@@ -2187,7 +2238,7 @@ export async function settleCreditOrderFromMidtrans(
             midtransTransactionId: input.midtransTransactionId ?? order.midtransTransactionId,
             paymentType: input.paymentType ?? order.paymentType,
             rawNotificationJson: input.rawNotification ?? order.rawNotificationJson,
-            updatedAt: new Date(),
+            updatedAt: now,
           })
           .where(eq(creditOrders.id, order.id))
           .returning();
@@ -2198,8 +2249,9 @@ export async function settleCreditOrderFromMidtrans(
           amountMismatch: false,
           order: mapOrderDto(updated),
           creditsGranted: 0,
+          creditsReversed,
           alreadyPaid: true,
-          walletBalance: wallet.balance,
+          walletBalance: finalBalance,
         };
       }
 
@@ -2209,6 +2261,7 @@ export async function settleCreditOrderFromMidtrans(
         amountMismatch: false,
         order: mapOrderDto(order),
         creditsGranted: 0,
+        creditsReversed: 0,
         alreadyPaid: true,
         walletBalance: wallet.balance,
       };

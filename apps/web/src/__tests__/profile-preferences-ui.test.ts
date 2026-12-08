@@ -296,4 +296,22 @@ describe("Expanded Job Preferences UI integration", () => {
     expect(personalizedHtml).toContain('value="match_desc"');
     expect(personalizedHtml).toContain("Skor Cocok Tertinggi");
   });
+
+  it("renders dynamic AI credit costs in ProfileWorkspace credit wallet card", () => {
+    const html = renderToStaticMarkup(
+      createElement(ProfileWorkspace, {
+        initialOverview: makeOverview(),
+        initialTab: "profil",
+        costs: {
+          CV_REVIEW: 33,
+          NL_SEARCH: 9,
+          DEEP_MATCH: 7,
+        },
+      }),
+    );
+
+    expect(html).toContain("33 kredit");
+    expect(html).toContain("9 kredit");
+    expect(html).toContain("7 kredit");
+  });
 });

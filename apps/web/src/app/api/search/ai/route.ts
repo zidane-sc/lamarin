@@ -6,7 +6,6 @@ import {
 } from "@lamarin/ai";
 import {
   type ActiveUnlockedCvRef,
-  CREDIT_COSTS,
   checkDbHealth,
   DEFAULT_AI_SEARCH_LIMIT,
   getActiveCvRefForUser,
@@ -19,6 +18,7 @@ import {
   refundCreditsForAiAction,
   reserveCreditsForAiAction,
 } from "@lamarin/db";
+import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import {
   apiError,
@@ -48,8 +48,10 @@ const IN_FLIGHT_LOCK_TTL_SECONDS = 30;
 const ITERATIVE_SCAN_CACHE_TTL_MS = 5 * 60 * 1000;
 const DEGRADED_NOTICE_BASE =
   "Pencarian semantik sedang dalam mode cadangan — hasil tetap diurutkan berdasarkan keahlian & kata kunci relevan.";
-const DEGRADED_NOTICE_REFUNDED =
-  "Pencarian semantik sedang dalam mode cadangan — 5 kredit dikembalikan otomatis dan hasil tetap diurutkan berdasarkan keahlian & kata kunci relevan.";
+
+function buildDegradedRefundNotice(credits: number): string {
+  return `Pencarian semantik sedang dalam mode cadangan — ${credits} kredit dikembalikan otomatis dan hasil tetap diurutkan berdasarkan keahlian & kata kunci relevan.`;
+}
 
 let cachedIterativeScanSupport: { supported: boolean; expiresAt: number } | null = null;
 
@@ -90,14 +92,19 @@ export async function GET() {
   }
 
   try {
-    const creditBalance = await timing.measure("db.credits.balance", () =>
-      getCreditBalanceForUser(auth.user.userId, { assumeVerified: true }),
-    );
+    const [creditBalance, runtimeConfig] = await Promise.all([
+      timing.measure("db.credits.balance", () =>
+        getCreditBalanceForUser(auth.user.userId, { assumeVerified: true }),
+      ),
+      timing.measure("ai.config", () => resolveAiFeatureConfig("nl_search")),
+    ]);
 
     return apiSuccess(
       {
         creditBalance,
-        costPerQuery: CREDIT_COSTS.NL_SEARCH,
+        costPerQuery: runtimeConfig.creditCost,
+        isEnabled: runtimeConfig.isEnabled,
+        maintenanceMessage: runtimeConfig.maintenanceMessage,
       },
       {
         requestId,
@@ -150,11 +157,28 @@ export async function POST(req: Request) {
   const remainingBudget = Math.max(1, MAX_AI_SEARCH_LIMIT - offset);
   const limit = Math.min(body.limit ?? DEFAULT_AI_SEARCH_LIMIT, remainingBudget);
 
-  // Step 4: Burst rate limit check (6 req/min per user)
+  const runtimeConfig = await timing.measure("ai.config", () =>
+    resolveAiFeatureConfig("nl_search"),
+  );
+  if (!runtimeConfig.isEnabled) {
+    return apiError({
+      code: "AI_UNAVAILABLE",
+      status: 503,
+      message:
+        runtimeConfig.maintenanceMessage ??
+        "Layanan Pencarian Pintar AI sedang dalam pemeliharaan sementara. Gunakan filter katalog atau coba lagi sebentar lagi.",
+      requestId,
+      timing,
+    });
+  }
+  const nlSearchCost = runtimeConfig.creditCost;
+  const effectiveBurstLimit = runtimeConfig.burstLimitPerMin || BURST_RATE_LIMIT;
+
+  // Step 4: Burst rate limit check (configurable req/min per user)
   const burstRate = await timing.measure("ratelimit", () =>
     checkRateLimit({
       bucketKey: `api:search:ai:burst:${userId}`,
-      limit: BURST_RATE_LIMIT,
+      limit: effectiveBurstLimit,
       windowSeconds: BURST_WINDOW_SECONDS,
     }),
   );
@@ -200,7 +224,7 @@ export async function POST(req: Request) {
     try {
       const refunded = await refundCreditsForAiAction({
         userId,
-        amount: CREDIT_COSTS.NL_SEARCH,
+        amount: nlSearchCost,
         actionType: "nl_search",
         originalIdempotencyKey: spendIdempotencyKey,
         description: `Refund otomatis Pencarian Pintar AI (${reason})`,
@@ -233,11 +257,11 @@ export async function POST(req: Request) {
           .catch(() => false)
       : false;
 
-    if (!isFreeSessionAction) {
+    if (!isFreeSessionAction && nlSearchCost > 0) {
       const reservation = await timing.measure("db.credits.reserve", () =>
         reserveCreditsForAiAction({
           userId,
-          amount: CREDIT_COSTS.NL_SEARCH,
+          amount: nlSearchCost,
           actionType: "nl_search",
           description: `Pencarian Pintar AI · "${body.query.slice(0, 60)}"`,
           idempotencyKey: spendIdempotencyKey,
@@ -336,14 +360,14 @@ export async function POST(req: Request) {
       throw searchError;
     }
 
-    let creditsCharged = reservedCredits ? CREDIT_COSTS.NL_SEARCH : 0;
+    let creditsCharged = reservedCredits ? nlSearchCost : 0;
     let creditsRefunded = 0;
 
     // If we reserved credits for AI semantic search, but Gemini embedding failed completely, auto-refund!
     if (reservedCredits && !embedRes.usedVectorSearch) {
       await refundReservedSearch(embedRes.degradedReason ?? "embedding_unavailable");
       creditsCharged = 0;
-      creditsRefunded = CREDIT_COSTS.NL_SEARCH;
+      creditsRefunded = nlSearchCost;
     } else if (!isFreeSessionAction && embedRes.usedVectorSearch) {
       // Unlock 2h free pagination & filter-chip adjustments for this paid query
       await setSessionBucket(sessionBucketKey, PAID_SEARCH_SESSION_TTL_SECONDS).catch(
@@ -414,7 +438,7 @@ export async function POST(req: Request) {
         degradedNotice: searchResult.usedVectorSearch
           ? null
           : creditsRefunded > 0
-            ? DEGRADED_NOTICE_REFUNDED
+            ? buildDegradedRefundNotice(creditsRefunded)
             : DEGRADED_NOTICE_BASE,
         creditsCharged,
         creditsRefunded,
@@ -438,7 +462,7 @@ export async function POST(req: Request) {
       return apiError({
         code: "INTERNAL_ERROR",
         status: 500,
-        message: `Gagal menjalankan Pencarian Pintar AI. ${CREDIT_COSTS.NL_SEARCH} kredit telah dikembalikan otomatis.`,
+        message: `Gagal menjalankan Pencarian Pintar AI. ${nlSearchCost} kredit telah dikembalikan otomatis.`,
         requestId,
         timing,
         details: refundedInfo,

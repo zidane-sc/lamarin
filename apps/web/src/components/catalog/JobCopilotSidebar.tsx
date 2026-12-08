@@ -9,6 +9,7 @@ import Link from "next/link";
 import { DeepAdviceClientCard } from "@/components/cv/DeepAdviceClientCard";
 import { CoverLetterCard } from "@/components/tracker/CoverLetterCard";
 import { SaveJobButton } from "@/components/tracker/SaveJobButton";
+import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { getAuthSessionContext } from "@/lib/auth";
 import { getPortalDisplayLabel } from "@/lib/catalog/format";
 
@@ -19,12 +20,13 @@ export interface JobCopilotSidebarProps {
 export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
   const session = await getAuthSessionContext().catch(() => null);
-  const [activeCvRef, initialCreditBalance] = session?.isVerified
+  const [activeCvRef, initialCreditBalance, deepConfig] = session?.isVerified
     ? await Promise.all([
         getActiveCvRefForUser(session.userId).catch(() => null),
         getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null),
+        resolveAiFeatureConfig("deep_match"),
       ])
-    : [null, null];
+    : [null, null, null];
 
   const userDetail = session?.isVerified
     ? await getJobDetailById(job.id, {
@@ -276,6 +278,13 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
         hasCv={Boolean(activeCvRef)}
         isShareUnlocked
         initialCreditBalance={initialCreditBalance}
+        deepMatchCost={deepConfig?.creditCost}
+        aiDisabledMessage={
+          deepConfig && !deepConfig.isEnabled
+            ? (deepConfig.maintenanceMessage ??
+              "Layanan Saran Taktis AI sedang dalam pemeliharaan sementara.")
+            : null
+        }
         loginHref={authActionHref}
       />
 

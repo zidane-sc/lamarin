@@ -164,6 +164,8 @@ export const PORTAL_LABELS: Readonly<Record<string, string>> = {
   kalibrr: "Kalibrr",
   dealls: "Dealls",
   remotive: "Remotive",
+  manual: "Kurasi LamarIn",
+  partner: "Partner LamarIn",
 };
 
 export const SORT_LABELS: Readonly<Record<CatalogSortOption, string>> = {

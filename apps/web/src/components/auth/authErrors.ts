@@ -1,5 +1,8 @@
 import { MIN_PASSWORD_LENGTH } from "@/lib/validation/auth";
 
+const ACCOUNT_SUSPENDED_MESSAGE =
+  "Akun kamu sedang dinonaktifkan sementara oleh administrator. Hubungi tim LamarIn jika butuh bantuan.";
+
 const INITIAL_ERROR_MAP: Record<string, string> = {
   auth_callback_failed: "Masuk dengan Google gagal atau dibatalkan. Silakan coba lagi.",
   oauth_failed: "Masuk dengan Google gagal atau dibatalkan. Silakan coba lagi.",
@@ -21,6 +24,7 @@ const INITIAL_ERROR_MAP: Record<string, string> = {
   missing_token: "Tautan konfirmasi tidak lengkap. Silakan kirim ulang email verifikasi.",
   missing_code: "Respons masuk belum lengkap. Silakan coba masuk kembali.",
   email_not_verified: "Email kamu belum terverifikasi. Cek inbox untuk mengaktifkan akun.",
+  account_suspended: ACCOUNT_SUSPENDED_MESSAGE,
   rate_limited: "Terlalu banyak percobaan dalam waktu singkat. Tunggu sebentar lalu coba lagi.",
 };
 
@@ -48,12 +52,29 @@ export function isUnconfirmedEmailError(message: string, code?: string): boolean
   );
 }
 
-export function formatSupabaseAuthError(message: string, mode: "login" | "register"): string {
+export function isBannedAuthError(message: string, code?: string): boolean {
+  const loweredMessage = message.toLowerCase();
+  const loweredCode = code?.toLowerCase() ?? "";
+  return (
+    loweredCode === "user_banned" ||
+    loweredMessage.includes("user is banned") ||
+    loweredMessage.includes("banned")
+  );
+}
+
+export function formatSupabaseAuthError(
+  message: string,
+  mode: "login" | "register",
+  code?: string,
+): string {
   const lowered = message.toLowerCase();
   if (lowered.includes("too many requests") || lowered.includes("rate limit")) {
     return "Terlalu banyak percobaan dalam waktu singkat. Tunggu sebentar lalu coba lagi.";
   }
   if (mode === "login") {
+    if (isBannedAuthError(message, code)) {
+      return ACCOUNT_SUSPENDED_MESSAGE;
+    }
     if (lowered.includes("invalid login credentials") || lowered.includes("invalid_credentials")) {
       return "Email atau kata sandi belum cocok. Periksa kembali atau klik Lupa sandi.";
     }

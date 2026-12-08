@@ -3,6 +3,7 @@ import { buildJobEmbeddingText, DEFAULT_EMBEDDING_MODEL, embedTexts } from "@lam
 import {
   type CategoryCluster,
   cleanupExpiredRateLimits,
+  cleanupOldAiUsageLogs,
   cleanupOldGeminiKeyEvents,
   cleanupQueryEmbeddingCache,
   closeDbClients,
@@ -117,8 +118,10 @@ export interface PipelineStore {
     expiredCacheDeleted: number;
     lruCacheEvicted: number;
     keyEventsDeleted: number;
+    aiUsageLogsDeleted?: number;
   }>;
   listReferencedCvPaths(): Promise<string[]>;
+  listReferencedMissionProofPaths?: () => Promise<string[]>;
   queryJobsToReembed(options: {
     limit: number;
     force: boolean;
@@ -880,14 +883,16 @@ export function createPgPipelineStore(): PipelineStore {
     },
 
     async cleanupAiCacheAndTelemetry() {
-      const [cacheCleanup, keyEventsDeleted] = await Promise.all([
+      const [cacheCleanup, keyEventsDeleted, aiUsageLogsDeleted] = await Promise.all([
         cleanupQueryEmbeddingCache(),
         cleanupOldGeminiKeyEvents(),
+        cleanupOldAiUsageLogs().catch(() => 0),
       ]);
       return {
         expiredCacheDeleted: cacheCleanup.expiredDeleted,
         lruCacheEvicted: cacheCleanup.lruEvicted,
         keyEventsDeleted,
+        aiUsageLogsDeleted,
       };
     },
 
@@ -899,6 +904,16 @@ export function createPgPipelineStore(): PipelineStore {
         WHERE storage_path IS NOT NULL
       `;
       return rows.map((row) => row.storagePath);
+    },
+
+    async listReferencedMissionProofPaths() {
+      const sql = getPgClient("direct");
+      const rows = await sql<{ proofStoragePath: string }[]>`
+        SELECT proof_storage_path AS "proofStoragePath"
+        FROM public.mission_submissions
+        WHERE proof_storage_path IS NOT NULL
+      `;
+      return rows.map((row) => row.proofStoragePath);
     },
 
     async queryJobsToReembed(options) {
@@ -1223,8 +1238,9 @@ function isConfiguredSupabaseEnv(url: string | undefined, key: string | undefine
   }
 }
 
-export async function cleanupOrphanCvFiles(options: {
-  store: Pick<PipelineStore, "listReferencedCvPaths">;
+async function cleanupOrphanStorageBucketFiles(options: {
+  bucket: "cv-files" | "mission-proofs";
+  listReferencedPaths: () => Promise<string[]>;
   supabaseUrl?: string;
   serviceRoleKey?: string;
   fetchImpl?: typeof fetch;
@@ -1251,8 +1267,8 @@ export async function cleanupOrphanCvFiles(options: {
 
   async function listPrefix(prefix: string): Promise<SupabaseStorageObject[]> {
     const collected: SupabaseStorageObject[] = [];
-    for (let offset = 0; offset < 1000; offset += 100) {
-      const response = await fetchFn(`${baseUrl}/storage/v1/object/list/cv-files`, {
+    for (let offset = 0; offset < 50_000; offset += 100) {
+      const response = await fetchFn(`${baseUrl}/storage/v1/object/list/${options.bucket}`, {
         method: "POST",
         redirect: "manual",
         signal: AbortSignal.timeout(10_000),
@@ -1264,7 +1280,7 @@ export async function cleanupOrphanCvFiles(options: {
         }),
       });
       if (!response.ok) {
-        throw new Error(`Storage list failed with HTTP ${response.status}`);
+        throw new Error(`Storage list failed for ${options.bucket} with HTTP ${response.status}`);
       }
       const items = (await response.json()) as SupabaseStorageObject[];
       if (!Array.isArray(items) || items.length === 0) {
@@ -1280,7 +1296,7 @@ export async function cleanupOrphanCvFiles(options: {
 
   try {
     const referencedPaths = new Set(
-      (await options.store.listReferencedCvPaths()).map((path) =>
+      (await options.listReferencedPaths()).map((path) =>
         trimChar(path, "/", { start: true, end: false }),
       ),
     );
@@ -1326,27 +1342,76 @@ export async function cleanupOrphanCvFiles(options: {
       return 0;
     }
 
-    const deleteResponse = await fetchFn(`${baseUrl}/storage/v1/object/cv-files`, {
-      method: "DELETE",
-      redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
-      headers,
-      body: JSON.stringify({ prefixes: orphanPaths }),
-    });
-    if (!deleteResponse.ok) {
-      logger.warn("Orphan CV delete returned non-OK status", {
-        status: deleteResponse.status,
+    let deletedTotal = 0;
+    for (let i = 0; i < orphanPaths.length; i += 100) {
+      const chunk = orphanPaths.slice(i, i + 100);
+      const deleteResponse = await fetchFn(`${baseUrl}/storage/v1/object/${options.bucket}`, {
+        method: "DELETE",
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000),
+        headers,
+        body: JSON.stringify({ prefixes: chunk }),
       });
-      return 0;
+      if (!deleteResponse.ok) {
+        logger.warn("Orphan storage delete returned non-OK status", {
+          bucket: options.bucket,
+          status: deleteResponse.status,
+        });
+        continue;
+      }
+      deletedTotal += chunk.length;
     }
 
-    return orphanPaths.length;
+    return deletedTotal;
   } catch (error) {
-    logger.warn("Orphan CV cleanup skipped due to error", {
+    logger.warn("Orphan storage cleanup skipped due to error", {
+      bucket: options.bucket,
       error: redactScraperErrorMessage(error),
     });
     return 0;
   }
+}
+
+export async function cleanupOrphanCvFiles(options: {
+  store: Pick<PipelineStore, "listReferencedCvPaths">;
+  supabaseUrl?: string;
+  serviceRoleKey?: string;
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+  logger?: Logger;
+}): Promise<number> {
+  return cleanupOrphanStorageBucketFiles({
+    bucket: "cv-files",
+    listReferencedPaths: () => options.store.listReferencedCvPaths(),
+    supabaseUrl: options.supabaseUrl,
+    serviceRoleKey: options.serviceRoleKey,
+    fetchImpl: options.fetchImpl,
+    nowMs: options.nowMs,
+    logger: options.logger,
+  });
+}
+
+export async function cleanupOrphanMissionProofs(options: {
+  store: Pick<PipelineStore, "listReferencedMissionProofPaths">;
+  supabaseUrl?: string;
+  serviceRoleKey?: string;
+  fetchImpl?: typeof fetch;
+  nowMs?: number;
+  logger?: Logger;
+}): Promise<number> {
+  const listPaths = options.store.listReferencedMissionProofPaths;
+  if (!listPaths) {
+    return 0;
+  }
+  return cleanupOrphanStorageBucketFiles({
+    bucket: "mission-proofs",
+    listReferencedPaths: () => listPaths(),
+    supabaseUrl: options.supabaseUrl,
+    serviceRoleKey: options.serviceRoleKey,
+    fetchImpl: options.fetchImpl,
+    nowMs: options.nowMs,
+    logger: options.logger,
+  });
 }
 
 export async function runScraperPipeline(
@@ -1768,7 +1833,12 @@ export interface HousekeepingOptions {
 
 export interface HousekeepingDependencies {
   store?: Pick<PipelineStore, "cleanupExpiredRateLimits" | "listReferencedCvPaths"> &
-    Partial<Pick<PipelineStore, "cleanupLegacyActiveJobs">>;
+    Partial<
+      Pick<
+        PipelineStore,
+        "cleanupLegacyActiveJobs" | "cleanupAiCacheAndTelemetry" | "listReferencedMissionProofPaths"
+      >
+    >;
   fetchImpl?: typeof fetch;
   now?: () => Date;
 }
@@ -1816,6 +1886,17 @@ export async function runHousekeeping(
       });
     }
 
+    let aiTelemetryCleaned: Record<string, number> | null = null;
+    if (store.cleanupAiCacheAndTelemetry) {
+      try {
+        aiTelemetryCleaned = await store.cleanupAiCacheAndTelemetry();
+      } catch (err) {
+        logger.warn("AI cache and telemetry cleanup failed", {
+          error: redactScraperErrorMessage(err),
+        });
+      }
+    }
+
     const orphanCvsDeleted = await cleanupOrphanCvFiles({
       store,
       fetchImpl: deps.fetchImpl,
@@ -1823,9 +1904,20 @@ export async function runHousekeeping(
       logger,
     });
 
+    const orphanMissionProofsDeleted = store.listReferencedMissionProofPaths
+      ? await cleanupOrphanMissionProofs({
+          store,
+          fetchImpl: deps.fetchImpl,
+          nowMs: now().getTime(),
+          logger,
+        })
+      : 0;
+
     logger.info("Housekeeping completed", {
       rateLimitsCleaned,
       orphanCvsDeleted,
+      orphanMissionProofsDeleted,
+      ...(aiTelemetryCleaned ? { aiTelemetryCleaned } : {}),
     });
 
     return {

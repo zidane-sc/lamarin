@@ -1684,7 +1684,7 @@ describe("M4 CV & Job Matches API routes", () => {
       "lock-token-1",
     );
 
-    // Successful re-embed logs cv_reembed usage into ai_usage_logs
+    // Successful re-embed logs cv_reembed usage into ai_usage_logs and returns reembed meta
     const okRes = await patchCvById(
       new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
         method: "PATCH",
@@ -1694,6 +1694,12 @@ describe("M4 CV & Job Matches API routes", () => {
       { params: Promise.resolve({ id: CV_ID }) },
     );
     expect(okRes.status).toBe(200);
+    const okJson = (await okRes.json()) as {
+      meta?: { reembedAttempted?: boolean; embeddingUpdated?: boolean; embeddingWarning?: string };
+    };
+    expect(okJson.meta?.reembedAttempted).toBe(true);
+    expect(okJson.meta?.embeddingUpdated).toBe(true);
+    expect(okJson.meta?.embeddingWarning).toBeUndefined();
     expect(mocks.getAiUsageQuotaStatus).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: USER_ID,
@@ -1711,6 +1717,24 @@ describe("M4 CV & Job Matches API routes", () => {
         metadataJson: expect.objectContaining({ operation: "cv_reembed", cvId: CV_ID }),
       }),
     );
+
+    // When Gemini fails during re-embed, profile still saves with warning meta
+    mocks.embedSingleText.mockRejectedValueOnce(new Error("503 Gemini busy"));
+    const warnRes = await patchCvById(
+      new Request(`http://localhost:3000/api/cv/${CV_ID}`, {
+        method: "PATCH",
+        headers: makeSameOriginHeaders({ "content-type": "application/json" }),
+        body: JSON.stringify({ targetRole: "Platform Engineer" }),
+      }),
+      { params: Promise.resolve({ id: CV_ID }) },
+    );
+    expect(warnRes.status).toBe(200);
+    const warnJson = (await warnRes.json()) as {
+      meta?: { reembedAttempted?: boolean; embeddingUpdated?: boolean; embeddingWarning?: string };
+    };
+    expect(warnJson.meta?.reembedAttempted).toBe(true);
+    expect(warnJson.meta?.embeddingUpdated).toBe(false);
+    expect(warnJson.meta?.embeddingWarning).toBeTruthy();
   });
 
   it("POST /api/cv/analyze rejects oversized Content-Length (413), prototype MIME names (400), and sanitizes fileName", async () => {

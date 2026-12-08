@@ -1,5 +1,10 @@
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  formatSupabaseAuthError,
+  isBannedAuthError,
+  mapInitialAuthError,
+} from "@/components/auth/authErrors";
 import { safeRedirectPath } from "@/lib/security/url";
 import { EMAIL_REGEX, isValidEmail, MIN_PASSWORD_LENGTH } from "@/lib/validation/auth";
 import { proxy } from "@/proxy";
@@ -98,5 +103,16 @@ describe("proxy fail-closed protection when Supabase env is missing", () => {
     const publicReq = new NextRequest("http://127.0.0.1:3000/");
     const publicRes = await proxy(publicReq);
     expect(publicRes.status).toBe(200);
+  });
+});
+
+describe("authErrors banned user handling", () => {
+  it("recognizes user_banned error code and message and surfaces suspended message", () => {
+    expect(isBannedAuthError("User is banned", "user_banned")).toBe(true);
+    expect(isBannedAuthError("Invalid login credentials", "invalid_credentials")).toBe(false);
+
+    const mappedFromApi = formatSupabaseAuthError("User is banned", "login", "user_banned");
+    expect(mappedFromApi).toBe(mapInitialAuthError("account_suspended"));
+    expect(mappedFromApi).toContain("dinonaktifkan sementara");
   });
 });

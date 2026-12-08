@@ -36,6 +36,10 @@ export interface GenerateDeepMatchAdviceInput {
   apiKey?: string;
   generateFn?: (prompt: DeepMatchPromptInput) => Promise<unknown>;
   allowFallback?: boolean;
+  model?: string | null;
+  temperature?: number | null;
+  maxOutputTokens?: number | null;
+  customGuidance?: string | null;
 }
 
 const adviceStringListSchema = z
@@ -226,8 +230,15 @@ Kembalikan satu objek JSON valid:
 - "cv_highlights": WAJIB array JSON ["...", "..."] berisi 2-3 saran bagian atau poin CV yang paling layak ditonjolkan/disesuaikan sebelum melamar
 - "interview_questions": WAJIB array JSON ["...", "..."] berisi 2-3 contoh pertanyaan wawancara yang kemungkinan besar ditanyakan untuk posisi ini`;
 
+  const cleanedGuidance =
+    typeof input.customGuidance === "string" && input.customGuidance.trim().length > 0
+      ? stripXmlBreakouts(input.customGuidance.trim()).slice(0, 1500)
+      : "";
+
   return {
-    systemInstruction: DEEP_ADVICE_SYSTEM_INSTRUCTION,
+    systemInstruction: cleanedGuidance
+      ? `${DEEP_ADVICE_SYSTEM_INSTRUCTION}\n\nPEDOMAN TAMBAHAN KURASI LAMARIN:\n${cleanedGuidance}`
+      : DEEP_ADVICE_SYSTEM_INSTRUCTION,
     userPrompt,
   };
 }
@@ -323,13 +334,26 @@ async function runSingleDeepAdviceAttempt(
     return deepMatchAdviceSchema.parse(parsedUnknown);
   }
 
+  const resolvedModel =
+    typeof input.model === "string" && input.model.trim().length > 0
+      ? input.model.trim()
+      : getGeminiFlashModel();
+  const resolvedTemperature =
+    typeof input.temperature === "number" && Number.isFinite(input.temperature)
+      ? Math.max(0, Math.min(2, input.temperature))
+      : 0.25;
+  const resolvedMaxOutputTokens =
+    typeof input.maxOutputTokens === "number" && Number.isFinite(input.maxOutputTokens)
+      ? Math.max(256, Math.min(8192, Math.trunc(input.maxOutputTokens)))
+      : 1200;
+
   return generateStructuredJson({
     contents: prompts.userPrompt,
     systemInstruction: prompts.systemInstruction,
     schema: deepMatchAdviceSchema,
-    model: getGeminiFlashModel(),
-    temperature: 0.25,
-    maxOutputTokens: 1200,
+    model: resolvedModel,
+    temperature: resolvedTemperature,
+    maxOutputTokens: resolvedMaxOutputTokens,
     apiKey: input.apiKey,
     client: input.client,
   });

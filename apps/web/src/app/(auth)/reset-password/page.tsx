@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Buat Kata Sandi Baru | LamarIn",
   description: "Atur kata sandi baru untuk mengamankan akun LamarIn kamu.",
+  robots: { index: false, follow: false },
 };
 
 export default async function ResetPasswordPage() {

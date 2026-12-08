@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { CreditsWorkspace } from "@/components/credits/CreditsWorkspace";
+import { resolveEffectiveAiCreditCosts } from "@/lib/ai/runtime-config";
 import { getAuthSessionContext } from "@/lib/auth";
 import { getMidtransPublicConfig } from "@/lib/payments/midtrans";
 
@@ -12,6 +13,7 @@ export const metadata: Metadata = {
   title: "Kredit AI, Misi Gratis & Top Up | LamarIn",
   description:
     "Kelola saldo kredit AI LamarIn, klaim misi harian dan referral gratis, unggah bukti video YouTube, atau top up instan melalui Midtrans.",
+  robots: { index: false, follow: false },
 };
 
 export default async function VerifiedCreditsPage() {
@@ -25,9 +27,10 @@ export default async function VerifiedCreditsPage() {
     redirect(`/verify-email?email=${encodeURIComponent(session.email)}`);
   }
 
-  const [overview, headerStore] = await Promise.all([
+  const [overview, headerStore, costs] = await Promise.all([
     getCreditOverviewForUser(session.userId, { assumeVerified: true }),
     headers(),
+    resolveEffectiveAiCreditCosts(),
   ]);
   const youtubeIntroUrl = process.env.NEXT_PUBLIC_YOUTUBE_INTRO_URL?.trim() || null;
   const midtrans = getMidtransPublicConfig();
@@ -37,6 +40,7 @@ export default async function VerifiedCreditsPage() {
     <CreditsWorkspace
       initialOverview={overview}
       packages={CREDIT_PACKAGE_LIST}
+      costs={costs}
       youtubeIntroUrl={youtubeIntroUrl}
       midtrans={midtrans}
       cspNonce={cspNonce}

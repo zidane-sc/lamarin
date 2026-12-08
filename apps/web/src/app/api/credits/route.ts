@@ -1,9 +1,5 @@
-import {
-  CREDIT_COSTS,
-  CREDIT_MISSIONS,
-  CREDIT_PACKAGE_LIST,
-  getCreditOverviewForUser,
-} from "@lamarin/db";
+import { CREDIT_MISSIONS, CREDIT_PACKAGE_LIST, getCreditOverviewForUser } from "@lamarin/db";
+import { resolveEffectiveAiCreditCosts } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import { getMidtransPublicConfig } from "@/lib/payments/midtrans";
@@ -55,15 +51,18 @@ export async function GET() {
   }
 
   try {
-    const overview = await timing.measure("db.credits.overview", () =>
-      getCreditOverviewForUser(auth.user.userId, { assumeVerified: true }),
-    );
+    const [overview, costs] = await Promise.all([
+      timing.measure("db.credits.overview", () =>
+        getCreditOverviewForUser(auth.user.userId, { assumeVerified: true }),
+      ),
+      timing.measure("ai.costs", () => resolveEffectiveAiCreditCosts()),
+    ]);
 
     return apiSuccess(
       {
         overview,
         packages: CREDIT_PACKAGE_LIST,
-        costs: CREDIT_COSTS,
+        costs,
         missionsConfig: CREDIT_MISSIONS,
         youtubeIntroUrl: process.env.NEXT_PUBLIC_YOUTUBE_INTRO_URL?.trim() || null,
         midtrans: getMidtransPublicConfig(),

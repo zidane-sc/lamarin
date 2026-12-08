@@ -12,6 +12,7 @@ import {
   updateCvParsedProfileForUser,
 } from "@lamarin/db";
 import { z } from "zod";
+import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import {
   apiError,
@@ -255,112 +256,142 @@ export async function PATCH(req: Request, context: RouteContext) {
       (hasParsedChange || hasTargetRoleChange) && nextEmbeddingText !== previousEmbeddingText;
 
     let updatedEmbedding: number[] | undefined;
+    let embeddingUpdated = false;
+    let embeddingWarning: string | null = null;
 
     if (needsReembed) {
-      const lockBucketKey = `inflight:cv-patch:${userId}`;
-      let lockToken: string | null;
-      try {
-        lockToken = await acquireInFlightLock(lockBucketKey, CV_PATCH_LOCK_SECONDS);
-      } catch {
-        return apiError({
-          code: "INTERNAL_ERROR",
-          status: 503,
-          message: "Layanan pembaruan profil CV sementara tidak tersedia. Silakan coba lagi.",
-          requestId,
-          timing,
-        });
-      }
+      const runtimeConfig = await timing.measure("ai.config", () =>
+        resolveAiFeatureConfig("cv_review"),
+      );
 
-      if (!lockToken) {
-        return apiError({
-          code: "ANALYSIS_IN_PROGRESS",
-          status: 409,
-          message:
-            "Pembaruan embedding profil CV sebelumnya masih diproses. Mohon tunggu sebentar.",
-          requestId,
-          timing,
-        });
-      }
-
-      try {
-        let hourlyQuota: AiQuotaStatus;
-        let dailyQuota: AiQuotaStatus;
+      if (!runtimeConfig.isEnabled) {
+        embeddingWarning =
+          runtimeConfig.maintenanceMessage ??
+          "Perubahan profil tersimpan, tetapi pembaruan vektor AI sementara dijeda karena mode pemeliharaan.";
+      } else {
+        const lockBucketKey = `inflight:cv-patch:${userId}`;
+        let lockToken: string | null;
         try {
-          hourlyQuota = await timing.measure("db.cv.reembedHourlyQuota", () =>
-            getAiUsageQuotaStatus({
-              userId,
-              actionType: "cv_review",
-              operation: "cv_reembed",
-              limit: CV_REEMBED_HOURLY_LIMIT,
-              windowSeconds: CV_REEMBED_HOURLY_WINDOW_SECONDS,
-              includeStatuses: ["success", "error"],
-            }),
-          );
-          dailyQuota = await timing.measure("db.cv.reembedDailyQuota", () =>
-            getAiUsageQuotaStatus({
-              userId,
-              actionType: "cv_review",
-              operation: "cv_reembed",
-              limit: CV_REEMBED_DAILY_LIMIT,
-              windowSeconds: CV_REEMBED_DAILY_WINDOW_SECONDS,
-              includeStatuses: ["success", "error"],
-            }),
-          );
+          lockToken = await acquireInFlightLock(lockBucketKey, CV_PATCH_LOCK_SECONDS);
         } catch {
           return apiError({
             code: "INTERNAL_ERROR",
             status: 503,
-            message: "Layanan kuota pembaruan CV sementara tidak tersedia. Silakan coba lagi.",
+            message: "Layanan pembaruan profil CV sementara tidak tersedia. Silakan coba lagi.",
             requestId,
             timing,
           });
         }
 
-        if (hourlyQuota.remaining <= 0) {
+        if (!lockToken) {
           return apiError({
-            code: "RATE_LIMITED",
-            status: 429,
+            code: "ANALYSIS_IN_PROGRESS",
+            status: 409,
             message:
-              "Batas pembaruan embedding CV per jam tercapai (maksimal 15 kali/jam). Coba lagi sebentar.",
+              "Pembaruan embedding profil CV sebelumnya masih diproses. Mohon tunggu sebentar.",
             requestId,
             timing,
-            headers: buildQuotaExceededHeaders(hourlyQuota, CV_REEMBED_HOURLY_WINDOW_SECONDS),
           });
         }
 
-        if (dailyQuota.remaining <= 0) {
-          return apiError({
-            code: "RATE_LIMITED",
-            status: 429,
-            message:
-              "Batas pembaruan embedding CV harian tercapai (maksimal 30 kali/hari). Coba lagi besok.",
-            requestId,
-            timing,
-            headers: buildQuotaExceededHeaders(dailyQuota, CV_REEMBED_DAILY_WINDOW_SECONDS),
-          });
-        }
-
-        const embedStartedAt = Date.now();
         try {
-          const vector = await timing.measure("ai.cv.reembed", () =>
-            embedSingleText(nextEmbeddingText, {
-              taskType: "RETRIEVAL_QUERY",
-            }),
-          );
-          const embedLatencyMs = Math.max(0, Date.now() - embedStartedAt);
-          if (Array.isArray(vector) && vector.length > 0 && !vector.every((val) => val === 0)) {
-            updatedEmbedding = vector;
-            await recordAiUsageLog({
-              userId,
-              actionType: "cv_review",
-              status: "success",
-              latencyMs: embedLatencyMs,
-              metadataJson: {
+          let hourlyQuota: AiQuotaStatus;
+          let dailyQuota: AiQuotaStatus;
+          try {
+            hourlyQuota = await timing.measure("db.cv.reembedHourlyQuota", () =>
+              getAiUsageQuotaStatus({
+                userId,
+                actionType: "cv_review",
                 operation: "cv_reembed",
-                cvId: id,
-              },
-            }).catch(() => undefined);
-          } else {
+                limit: CV_REEMBED_HOURLY_LIMIT,
+                windowSeconds: CV_REEMBED_HOURLY_WINDOW_SECONDS,
+                includeStatuses: ["success", "error"],
+              }),
+            );
+            dailyQuota = await timing.measure("db.cv.reembedDailyQuota", () =>
+              getAiUsageQuotaStatus({
+                userId,
+                actionType: "cv_review",
+                operation: "cv_reembed",
+                limit: CV_REEMBED_DAILY_LIMIT,
+                windowSeconds: CV_REEMBED_DAILY_WINDOW_SECONDS,
+                includeStatuses: ["success", "error"],
+              }),
+            );
+          } catch {
+            return apiError({
+              code: "INTERNAL_ERROR",
+              status: 503,
+              message: "Layanan kuota pembaruan CV sementara tidak tersedia. Silakan coba lagi.",
+              requestId,
+              timing,
+            });
+          }
+
+          if (hourlyQuota.remaining <= 0) {
+            return apiError({
+              code: "RATE_LIMITED",
+              status: 429,
+              message:
+                "Batas pembaruan embedding CV per jam tercapai (maksimal 15 kali/jam). Coba lagi sebentar.",
+              requestId,
+              timing,
+              headers: buildQuotaExceededHeaders(hourlyQuota, CV_REEMBED_HOURLY_WINDOW_SECONDS),
+            });
+          }
+
+          if (dailyQuota.remaining <= 0) {
+            return apiError({
+              code: "RATE_LIMITED",
+              status: 429,
+              message:
+                "Batas pembaruan embedding CV harian tercapai (maksimal 30 kali/hari). Coba lagi besok.",
+              requestId,
+              timing,
+              headers: buildQuotaExceededHeaders(dailyQuota, CV_REEMBED_DAILY_WINDOW_SECONDS),
+            });
+          }
+
+          const embedStartedAt = Date.now();
+          try {
+            const vector = await timing.measure("ai.cv.reembed", () =>
+              embedSingleText(nextEmbeddingText, {
+                taskType: "RETRIEVAL_QUERY",
+              }),
+            );
+            const embedLatencyMs = Math.max(0, Date.now() - embedStartedAt);
+            if (Array.isArray(vector) && vector.length > 0 && !vector.every((val) => val === 0)) {
+              updatedEmbedding = vector;
+              embeddingUpdated = true;
+              await recordAiUsageLog({
+                userId,
+                actionType: "cv_review",
+                status: "success",
+                latencyMs: embedLatencyMs,
+                metadataJson: {
+                  operation: "cv_reembed",
+                  cvId: id,
+                },
+              }).catch(() => undefined);
+            } else {
+              embeddingWarning =
+                "Perubahan profil tersimpan, namun vektor AI gagal diperbarui. Skor kecocokan masih memakai profil sebelumnya.";
+              await recordAiUsageLog({
+                userId,
+                actionType: "cv_review",
+                status: "error",
+                latencyMs: embedLatencyMs,
+                metadataJson: {
+                  operation: "cv_reembed",
+                  cvId: id,
+                  reason: "invalid_vector",
+                },
+              }).catch(() => undefined);
+            }
+          } catch {
+            const embedLatencyMs = Math.max(0, Date.now() - embedStartedAt);
+            embeddingWarning =
+              "Perubahan profil tersimpan, namun layanan AI sementara sibuk sehingga vektor kecocokan belum diperbarui.";
             await recordAiUsageLog({
               userId,
               actionType: "cv_review",
@@ -369,26 +400,13 @@ export async function PATCH(req: Request, context: RouteContext) {
               metadataJson: {
                 operation: "cv_reembed",
                 cvId: id,
-                reason: "invalid_vector",
               },
             }).catch(() => undefined);
+            // Skip embedding update cleanly if Gemini is temporarily unavailable
           }
-        } catch {
-          const embedLatencyMs = Math.max(0, Date.now() - embedStartedAt);
-          await recordAiUsageLog({
-            userId,
-            actionType: "cv_review",
-            status: "error",
-            latencyMs: embedLatencyMs,
-            metadataJson: {
-              operation: "cv_reembed",
-              cvId: id,
-            },
-          }).catch(() => undefined);
-          // Skip embedding update cleanly if Gemini is temporarily unavailable
+        } finally {
+          await releaseInFlightLock(lockBucketKey, lockToken).catch(() => undefined);
         }
-      } finally {
-        await releaseInFlightLock(lockBucketKey, lockToken).catch(() => undefined);
       }
     }
 
@@ -417,6 +435,15 @@ export async function PATCH(req: Request, context: RouteContext) {
     return apiSuccess(updated, {
       requestId,
       timing,
+      ...(needsReembed
+        ? {
+            meta: {
+              reembedAttempted: true,
+              embeddingUpdated,
+              ...(embeddingWarning ? { embeddingWarning } : {}),
+            },
+          }
+        : {}),
       headers: {
         ...rl.headers,
         "Cache-Control": "no-store",
