@@ -58,6 +58,7 @@ export function buildContentSecurityPolicy(nonce: string): string {
   const connectSources = [
     "'self'",
     ...buildSupabaseConnectSources(),
+    "https://accounts.google.com/gsi/",
     "https://app.midtrans.com",
     "https://app.sandbox.midtrans.com",
     "https://api.midtrans.com",
@@ -72,12 +73,12 @@ export function buildContentSecurityPolicy(nonce: string): string {
     "default-src 'self'",
     "img-src 'self' data: blob: https:",
     "font-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
     isProd
-      ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://app.midtrans.com https://app.sandbox.midtrans.com`
-      : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' https://app.midtrans.com https://app.sandbox.midtrans.com`,
+      ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://accounts.google.com/gsi/client https://app.midtrans.com https://app.sandbox.midtrans.com`
+      : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' https://accounts.google.com/gsi/client https://app.midtrans.com https://app.sandbox.midtrans.com`,
     `connect-src ${connectSources.join(" ")}`,
-    "frame-src 'self' https://app.midtrans.com https://app.sandbox.midtrans.com https://*.midtrans.com",
+    "frame-src 'self' https://accounts.google.com/gsi/ https://app.midtrans.com https://app.sandbox.midtrans.com https://*.midtrans.com",
     "frame-ancestors 'none'",
     "object-src 'none'",
     "base-uri 'self'",

@@ -18,6 +18,7 @@ export interface AuthPanelProps {
   nextPath?: string;
   initialError?: string | null;
   initialReferralCode?: string | null;
+  cspNonce?: string | null;
 }
 
 const VALUE_HIGHLIGHTS = [
@@ -46,6 +47,7 @@ export function AuthPanel({
   nextPath = "/cv",
   initialError = null,
   initialReferralCode = null,
+  cspNonce = null,
 }: AuthPanelProps) {
   const safeNext = safeRedirectPath(nextPath, "/cv");
 
@@ -179,6 +181,7 @@ export function AuthPanel({
                 <GoogleOAuthButton
                   nextPath={safeNext}
                   disabled={isSubmitting}
+                  cspNonce={cspNonce}
                   onBeforeRedirect={() => setErrorMessage(null)}
                   onLoadingChange={setIsGoogleLoading}
                   onError={setErrorMessage}

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { AuthPanel } from "@/components/auth/AuthPanel";
 import { getAuthSessionContext } from "@/lib/auth";
@@ -31,9 +32,10 @@ export default async function RegisterPage({ searchParams }: RegisterPageProps) 
     redirect(`/verify-email?email=${encodeURIComponent(session.email)}`);
   }
 
-  const params = await searchParams;
+  const [params, headerStore] = await Promise.all([searchParams, headers()]);
   const nextPath = safeRedirectPath(params.next, "/cv");
   const initialReferralCode = params.ref?.trim().toUpperCase() || null;
+  const cspNonce = headerStore.get("x-nonce") ?? null;
 
   return (
     <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-5 lg:px-6">
@@ -41,6 +43,7 @@ export default async function RegisterPage({ searchParams }: RegisterPageProps) 
         initialTab="register"
         nextPath={nextPath}
         initialReferralCode={initialReferralCode}
+        cspNonce={cspNonce}
       />
     </section>
   );

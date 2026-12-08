@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { VerifyEmailPanel } from "@/components/auth/VerifyEmailPanel";
 import { getAuthSessionContext } from "@/lib/auth";
@@ -20,8 +21,11 @@ interface VerifyEmailPageProps {
 }
 
 export default async function VerifyEmailPage({ searchParams }: VerifyEmailPageProps) {
-  const params = await searchParams;
-  const session = await getAuthSessionContext();
+  const [params, session, headerStore] = await Promise.all([
+    searchParams,
+    getAuthSessionContext(),
+    headers(),
+  ]);
 
   if (session?.isVerified) {
     redirect("/cv");
@@ -29,10 +33,11 @@ export default async function VerifyEmailPage({ searchParams }: VerifyEmailPageP
 
   const email = params.email?.trim() || session?.email || "";
   const sent = params.sent === "1" || params.sent === "true";
+  const cspNonce = headerStore.get("x-nonce") ?? null;
 
   return (
     <section className="min-h-[calc(100vh-144px)] bg-[#F5F7FA] px-4 py-10 sm:px-5 lg:px-6">
-      <VerifyEmailPanel email={email} sent={sent} />
+      <VerifyEmailPanel email={email} sent={sent} cspNonce={cspNonce} />
     </section>
   );
 }

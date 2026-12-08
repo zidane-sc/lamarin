@@ -9,6 +9,11 @@ export function isGoogleOAuthEnabled(): boolean {
   return process.env.NEXT_PUBLIC_GOOGLE_LOGIN_ENABLED?.trim().toLowerCase() === "true";
 }
 
+export function getGoogleClientId(): string | null {
+  const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim();
+  return clientId && clientId.length > 0 ? clientId : null;
+}
+
 export function resolvePublicAppOrigin(): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
   if (configured) {

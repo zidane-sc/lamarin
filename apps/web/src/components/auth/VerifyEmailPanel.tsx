@@ -14,6 +14,7 @@ import { useCooldown } from "./useCooldown";
 export interface VerifyEmailPanelProps {
   email: string;
   sent?: boolean;
+  cspNonce?: string | null;
 }
 
 interface ResendApiResponse {
@@ -32,7 +33,7 @@ const VERIFICATION_STEPS = [
   "3. Kamu akan otomatis masuk ke AI CV Review",
 ] as const;
 
-export function VerifyEmailPanel({ email, sent = false }: VerifyEmailPanelProps) {
+export function VerifyEmailPanel({ email, sent = false, cspNonce = null }: VerifyEmailPanelProps) {
   const router = useRouter();
   const initialEmail = email.trim().toLowerCase();
   const [targetEmail, setTargetEmail] = useState(initialEmail);
@@ -273,6 +274,7 @@ export function VerifyEmailPanel({ email, sent = false }: VerifyEmailPanelProps)
           <GoogleOAuthButton
             nextPath="/cv"
             disabled={isResending || isNavigatingOut}
+            cspNonce={cspNonce}
             className="mt-3"
             onBeforeRedirect={() => setFeedback(null)}
             onLoadingChange={setIsGoogleLoading}

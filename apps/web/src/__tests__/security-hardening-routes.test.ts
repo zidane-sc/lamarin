@@ -223,9 +223,14 @@ describe("Security Hardening Routes & CSP Nonce Proxy", () => {
 
     const csp = buildContentSecurityPolicy("test-nonce-123");
     expect(csp).toContain("script-src 'self' 'nonce-test-nonce-123' 'strict-dynamic'");
+    expect(csp).toContain("https://accounts.google.com/gsi/client");
+    expect(csp).toContain("style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style");
     expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
     expect(csp).not.toContain("'unsafe-eval'");
-    expect(csp).toContain("connect-src 'self' https://proj.supabase.co wss://proj.supabase.co");
+    expect(csp).toContain(
+      "connect-src 'self' https://proj.supabase.co wss://proj.supabase.co https://accounts.google.com/gsi/",
+    );
+    expect(csp).toContain("frame-src 'self' https://accounts.google.com/gsi/");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("upgrade-insecure-requests");
   });
