@@ -14,7 +14,7 @@ export default function AdminScraperError({ error, reset }: AdminScraperErrorPro
       reset={reset}
       contextLabel="admin-scraper"
       title="Dasbor Admin Belum Dapat Dimuat"
-      description="Terjadi kendala sementara saat memuat data sinkronisasi dan kurasi lowongan. Silakan coba muat ulang halaman."
+      description="Terjadi kendala sementara saat memuat data status dan riwayat sinkronisasi scraper. Silakan coba muat ulang halaman."
     />
   );
 }

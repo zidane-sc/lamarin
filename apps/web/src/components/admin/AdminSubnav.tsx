@@ -41,7 +41,7 @@ const ADMIN_ROUTES = [
   },
   {
     href: "/admin/scraper",
-    label: "Scraper & Kurasi",
+    label: "Scraper",
     icon: Activity,
     exact: false,
   },

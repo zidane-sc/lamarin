@@ -1,22 +1,12 @@
 import {
-  DEFAULT_ADMIN_JOBS_LIMIT,
   DEFAULT_ADMIN_RUNS_LIMIT,
-  getAdminFeedbackSummary,
   getPortalStatusSummary,
   InvalidCursorError,
-  type JobStatus,
-  listAdminJobsForCuration,
   listAdminScrapeRuns,
-  MAX_ADMIN_JOBS_LIMIT,
   MAX_ADMIN_RUNS_LIMIT,
 } from "@lamarin/db";
 import { z } from "zod";
-import {
-  ADMIN_JOB_STATUS_FILTER_VALUES,
-  ADMIN_PORTAL_VALUES,
-  ADMIN_RUN_STATUS_FILTER_VALUES,
-  serializeAdminJobItem,
-} from "@/lib/admin/types";
+import { ADMIN_PORTAL_VALUES, ADMIN_RUN_STATUS_FILTER_VALUES } from "@/lib/admin/types";
 import { requireAdmin } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import {
@@ -33,16 +23,10 @@ const ADMIN_SCRAPER_GET_WINDOW_SECONDS = 60 as const;
 const scraperQuerySchema = z
   .object({
     runsCursor: z.string().trim().min(1).max(512).optional(),
-    jobsCursor: z.string().trim().min(1).max(512).optional(),
     portal: z.enum(ADMIN_PORTAL_VALUES).default("all"),
     runsPortal: z.enum(ADMIN_PORTAL_VALUES).optional(),
-    jobsPortal: z.enum(ADMIN_PORTAL_VALUES).optional(),
-    jobStatus: z.enum(ADMIN_JOB_STATUS_FILTER_VALUES).default("all"),
     runStatus: z.enum(ADMIN_RUN_STATUS_FILTER_VALUES).default("all"),
-    isFeatured: z.enum(["all", "true", "false"]).default("all"),
-    q: z.string().trim().max(120).optional(),
     runsLimit: z.coerce.number().int().min(1).max(MAX_ADMIN_RUNS_LIMIT).optional(),
-    jobsLimit: z.coerce.number().int().min(1).max(MAX_ADMIN_JOBS_LIMIT).optional(),
   })
   .strict();
 
@@ -86,7 +70,7 @@ export async function GET(req: Request) {
   if (!rl.allowed) {
     return rateLimitExceededResponse(
       rl,
-      "Terlalu banyak permintaan dasbor admin. Silakan tunggu sebentar.",
+      "Terlalu banyak permintaan dasbor scraper. Silakan tunggu sebentar.",
       requestId,
     );
   }
@@ -106,16 +90,10 @@ export async function GET(req: Request) {
 
   const parsedQuery = scraperQuerySchema.safeParse({
     runsCursor: getOptionalParam(searchParams, "runsCursor"),
-    jobsCursor: getOptionalParam(searchParams, "jobsCursor"),
     portal: getOptionalParam(searchParams, "portal"),
     runsPortal: getOptionalParam(searchParams, "runsPortal"),
-    jobsPortal: getOptionalParam(searchParams, "jobsPortal"),
-    jobStatus: getOptionalParam(searchParams, "jobStatus"),
     runStatus: getOptionalParam(searchParams, "runStatus"),
-    isFeatured: getOptionalParam(searchParams, "isFeatured"),
-    q: getOptionalParam(searchParams, "q"),
     runsLimit: getOptionalParam(searchParams, "runsLimit"),
-    jobsLimit: getOptionalParam(searchParams, "jobsLimit"),
   });
 
   if (!parsedQuery.success) {
@@ -135,46 +113,24 @@ export async function GET(req: Request) {
 
   const query = parsedQuery.data;
   const effectiveRunsPortal = query.runsPortal ?? query.portal;
-  const effectiveJobsPortal = query.jobsPortal ?? query.portal;
-  const normalizedJobStatus: JobStatus | "all" =
-    query.jobStatus === "expired" ? "archived" : query.jobStatus;
-  const parsedIsFeatured =
-    query.isFeatured === "true" ? true : query.isFeatured === "false" ? false : null;
 
   try {
-    const [statusSummary, scrapeRuns, curationJobsResult, feedbackSummary] = await timing.measure(
-      "db_admin_dashboard",
-      () =>
-        Promise.all([
-          getPortalStatusSummary(),
-          listAdminScrapeRuns({
-            portal: effectiveRunsPortal,
-            status: query.runStatus,
-            cursor: query.runsCursor ?? null,
-            limit: query.runsLimit ?? DEFAULT_ADMIN_RUNS_LIMIT,
-          }),
-          listAdminJobsForCuration({
-            q: query.q ?? null,
-            portal: effectiveJobsPortal,
-            status: normalizedJobStatus,
-            isFeatured: parsedIsFeatured,
-            cursor: query.jobsCursor ?? null,
-            limit: query.jobsLimit ?? DEFAULT_ADMIN_JOBS_LIMIT,
-          }),
-          getAdminFeedbackSummary(),
-        ]),
+    const [statusSummary, scrapeRuns] = await timing.measure("db_admin_dashboard", () =>
+      Promise.all([
+        getPortalStatusSummary(),
+        listAdminScrapeRuns({
+          portal: effectiveRunsPortal,
+          status: query.runStatus,
+          cursor: query.runsCursor ?? null,
+          limit: query.runsLimit ?? DEFAULT_ADMIN_RUNS_LIMIT,
+        }),
+      ]),
     );
 
     return apiSuccess(
       {
         statusSummary,
         scrapeRuns,
-        curationJobs: {
-          items: curationJobsResult.items.map(serializeAdminJobItem),
-          nextCursor: curationJobsResult.nextCursor,
-          hasNextPage: curationJobsResult.hasNextPage,
-        },
-        feedbackSummary,
       },
       {
         requestId,

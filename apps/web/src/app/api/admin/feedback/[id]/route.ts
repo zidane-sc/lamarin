@@ -72,7 +72,7 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
       return apiError({
         code: "NOT_FOUND",
         status: 404,
-        message: "Masukan pameran tidak ditemukan.",
+        message: "Masukan tidak ditemukan.",
         requestId,
         timing,
       });
@@ -86,7 +86,7 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
         targetType: "feedback",
         targetId: deleted.id,
         targetLabel: `${deleted.visitorName} (${deleted.visitorRole})`,
-        summary: `Menghapus masukan pameran dari ${deleted.visitorName} (${deleted.visitorRole}).`,
+        summary: `Menghapus masukan dari ${deleted.visitorName} (${deleted.visitorRole}).`,
         metadataJson: {
           visitorName: deleted.visitorName,
           visitorRole: deleted.visitorRole,
@@ -111,7 +111,7 @@ export async function DELETE(req: Request, context: { params: Promise<{ id: stri
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
-      message: "Gagal menghapus masukan pameran.",
+      message: "Gagal menghapus masukan.",
       requestId,
       timing,
     });

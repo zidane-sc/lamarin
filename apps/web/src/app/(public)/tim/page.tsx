@@ -400,7 +400,7 @@ export default function TimPage() {
                   className: "min-h-[44px]",
                 })}
               >
-                <span>Beri Masukan Pameran</span>
+                <span>Beri Masukan</span>
               </Link>
             </div>
           </div>

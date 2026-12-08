@@ -14,7 +14,7 @@ export default function AdminFeedbackError({ error, reset }: AdminFeedbackErrorP
       reset={reset}
       contextLabel="admin-feedback"
       title="Rekap Masukan Admin Belum Dapat Dimuat"
-      description="Terjadi gangguan sementara saat memuat daftar masukan pameran. Silakan muat ulang halaman."
+      description="Terjadi gangguan sementara saat memuat daftar masukan. Silakan muat ulang halaman."
     />
   );
 }

@@ -1360,12 +1360,12 @@ export function AdminOverviewWorkspace({
               </div>
             </div>
 
-            {/* Exhibition Feedback Summary Card */}
+            {/* Feedback Summary Card */}
             <div className="mt-5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <MessageSquareText className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
-                  <h3 className="text-sm font-bold text-[#111827]">Masukan Pengunjung Pameran</h3>
+                  <h3 className="text-sm font-bold text-[#111827]">Masukan Pengguna</h3>
                 </div>
                 <Link
                   href="/admin/feedback"

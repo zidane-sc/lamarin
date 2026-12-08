@@ -72,7 +72,7 @@ lamarin/
             │   ├── (public)/               # /, /jobs, /jobs/[id], /status, /cara-kerja, /partner, /tim, /feedback
             │   ├── (auth)/                 # /login, /forgot-password, /reset-password, /verify-email, /auth/confirm, /auth/callback
             │   ├── (verified)/             # /ai-search, /cv, /cv/share, /tracker
-            │   ├── (admin)/                # /admin/scraper
+            │   ├── (admin)/                # /admin, /admin/jobs, /admin/scraper, /admin/feedback, ...
             │   └── api/                    # Route Handlers tervalidasi Zod + server-timing
             ├── components/
             │   ├── ui/                     # Primitives + Skeletons (layout-matched)
@@ -197,7 +197,7 @@ CREATE INDEX idx_scrape_runs_portal_latest
 | `POST /api/search/ai` | **2 query** *(quota check + hybrid vector search)* | Quota check `COUNT(*)` di `ai_usage_logs` (pakai index #7), lalu 1 query hybrid SQL filter + `embedding <=> $queryVec` `LIMIT 30` (dengan fallback relaxation maks 2 tahap bila `0` baris). |
 | `GET /api/matches` | **2 query** *(1 fetch active CV embedding/skills + 1 HNSW top-60 + batch upsert)* | Stage 1: 1 query HNSW `ORDER BY embedding <=> $cvVec LIMIT 60` (`SET LOCAL hnsw.ef_search = 80`) hanya mengambil kolom scoring + card. Stage 2: hitung `45/35/20` di memori Node.js (<2ms). Cache batch via **1 multi-row `INSERT INTO job_match_reviews ... ON CONFLICT (cv_profile_id, job_id) DO UPDATE`** (bukan loop per job!). |
 | `GET /api/applications` (`/tracker`) | **1 query** | 1 query `saved_applications` `INNER JOIN jobs` (card columns only) `LEFT JOIN job_match_reviews` (berdasarkan `activeCvId`) + scalar subquery `EXISTS (SELECT 1 FROM cover_letters cl WHERE cl.user_id = sa.user_id AND cl.job_id = sa.job_id) AS has_cover_letter`. KPI 4 kartu dihitung via CTE/window atau agregasi in-memory dari hasil aktif. |
-| `GET /api/status` & `GET /api/admin/scraper` | **2–3 query paralel** (`Promise.all`) | CTE `DISTINCT ON (source_portal)` untuk status sync terakhir + `GROUP BY source_portal` untuk active job count; query cursor-paginated `scrape_runs`; agregasi `AVG` & `COUNT` `exhibition_feedback` dalam 1 query. |
+| `GET /api/status` & `GET /api/admin/scraper` | **2 query paralel** (`Promise.all`) | CTE `DISTINCT ON (source_portal)` untuk status sync terakhir + `GROUP BY source_portal` untuk active job count; query cursor-paginated `scrape_runs`. (Rekap & moderasi `exhibition_feedback` dilayani terpisah via `GET /api/admin/feedback`.) |
 | `GET /api/admin/feedback?format=csv` | **Chunked stream** (`LIMIT 500` per batch) | Stream `ReadableStream` pakai cursor `(created_at, id)` agar RAM tetap datar + sanitasi CSV formula injection (`=`, `+`, `-`, `@`). |
 
 ### 2.4 Strategi Pagination Industri (Tanpa `OFFSET` Lambat & Tanpa `COUNT(*)` Boros)
@@ -311,7 +311,7 @@ Bagian ini mengunci praktik produksi *vector search* agar hasil AI Search dan CV
 2. **Optimistic UI + Automatic Rollback:**
    - `/tracker`: memindahkan kartu antar tahap Kanban (`Disimpan → Dilamar → Wawancara → Penawaran → Ditolak`) dan menekan *"Simpan ke Tracker"* langsung memperbarui UI secara instan; jika `PATCH /api/applications/[id]` gagal, rollback state dan tampilkan toast error Bahasa Indonesia.
    - Catatan pribadi di `/tracker`: debounced autosave (`600ms`) dengan indikator halus `"Menyimpan..."` → `"Tersimpan"`.
-   - `/admin/scraper`: toggle `Unggulan ★` dan `Aktif/Diarsipkan` memakai optimistic state + rollback.
+   - `/admin/jobs`: toggle `Unggulan ★` dan `Aktif/Diarsipkan` memakai optimistic state + rollback.
 3. **Multi-Phase Progress untuk AI CV Review (`D14`/`M11`) & Safe Failure (`D15`/`M12`):**
    - Karena ekstraksi PDF + 1-call `gemini-2.5-flash` + embedding memakan `3–8 detik`, tampilkan progres 3 tahap yang jujur (*1. Membaca teks dari PDF → 2. Menilai 4 bagian CV & menyusun saran → 3. Mencocokkan dengan lowongan aktif*).
    - Jika gagal (PDF terenkripsi, scan terlalu buram, atau kuota AI padat), tampilkan state gagal yang actionable (*Unggah ulang PDF lain*, *Coba lagi*, atau *Lanjut jelajahi katalog lowongan*).
@@ -417,7 +417,7 @@ RETURNING hits, expires_at;
 |---|---|---|---|---|
 | `GET /api/jobs`, `/api/jobs/facets`, `/api/jobs/[id]`, `/api/status` | IP hash | `120 req` | `1 menit` | Cegah scraping balik agresif & DB exhaustion |
 | Auth (`POST /api/auth/resend-verification`, login/reset endpoints) | Email hash + IP hash | `1 req / 60s` per email; `10 req / 15 menit` per IP | Fixed | Anti email bombing & brute force |
-| `POST /api/feedback` | IP hash + honeypot field tersembunyi | `3 req` | `1 jam` | Anti spam form pameran publik |
+| `POST /api/feedback` | IP hash + honeypot field tersembunyi | `3 req` | `1 jam` | Anti spam form masukan publik |
 | `POST /api/search/ai` | `user_id` (`ai_usage_logs`) + burst guard | `30 req / jam` (`maks 6 / menit`) | Rolling 1 jam | Lindungi kuota embedding |
 | `POST /api/cv/upload-url` | `user_id` | `20 req` | `1 jam` | Anti orphan-file flooding di bucket `cv-files` |
 | `POST /api/cv/analyze` | `user_id` (`ai_usage_logs`) + in-flight lock | `10 req / hari` (`1 concurrent`) | Rolling 24 jam | SHA-256 cache hit & error upstream **tidak** memotong kuota |
@@ -534,9 +534,9 @@ RETURNING hits, expires_at;
 ### Fase M6 — Admin Scraper Panel, Halaman Informasi `0689`, & Exhibition Feedback
 | ID | Task Teknis | Target File / Modul | Kriteria Selesai (Technical DoD) |
 |---|---|---|---|
-| **T6.1** | API: `POST /api/feedback` (public + IP rate limit + Zod), `GET /api/admin/scraper` (CTE health + cursor `scrape_runs` + feedback summary), `POST /api/admin/scraper/trigger` (GitHub `workflow_dispatch` + cooldown guard 5 menit), `PATCH /api/admin/jobs/[id]` (toggle `is_featured`/`status` + `revalidateTag('jobs-catalog')`), `GET /api/admin/feedback?format=csv` (chunked `ReadableStream` + CSV formula-injection guard) | `apps/web/src/app/api/feedback/route.ts`, `apps/web/src/app/api/admin/*` | Non-admin menerima `403 FORBIDDEN`; CSV export aman terhadap sel berawalan `=`, `+`, `-`, `@`; `PATCH` langsung merefresh cache katalog. |
-| **T6.2** | UI `/admin/scraper` (`06-desktop-admin-scraper.png`, role `admin` only): 6 portal health chips, tabel `scrape_runs` ber-pagination, tombol `Sinkronkan Sekarang ✦`, panel kurasi `Unggulan ★`/`Aktif` dengan optimistic toggle, panel rekap rating 3 aspek + komentar + `Unduh CSV`, & skeletons | `apps/web/src/app/(admin)/admin/scraper/*` | Data 100% live dari DB; tanpa copy dummy usang terkait preset CV; non-admin di-redirect aman. |
-| **T6.3** | Halaman informasi & pameran (`D6`, `D9`, `D10`, `M7`): `/cara-kerja`, `/partner`, `/tim` (profil solo builder Zidane + kredit proporsional tim UBSI `0689`), dan `/feedback` (form rating 3 aspek + komentar + state sukses) | `apps/web/src/app/(public)/cara-kerja/*`, `partner/*`, `tim/*`, `feedback/*` | Copywriting 100% Bahasa Indonesia natural, tanpa jargon internal (`M0`, `pgvector`, `scrape_runs`), responsif `1440px` & `390px`. |
+| **T6.1** | API: `POST /api/feedback` (public + IP rate limit + Zod), `GET /api/admin/scraper` (CTE health + cursor `scrape_runs`), `POST /api/admin/scraper/trigger` (GitHub `workflow_dispatch` + cooldown guard 5 menit), `PATCH /api/admin/jobs/[id]` (toggle `is_featured`/`status` + `revalidateTag('jobs-catalog')`), `GET /api/admin/feedback?format=csv` (chunked `ReadableStream` + CSV formula-injection guard) | `apps/web/src/app/api/feedback/route.ts`, `apps/web/src/app/api/admin/*` | Non-admin menerima `403 FORBIDDEN`; CSV export aman terhadap sel berawalan `=`, `+`, `-`, `@`; `PATCH` langsung merefresh cache katalog. |
+| **T6.2** | UI `/admin/scraper` (`06-desktop-admin-scraper.png`, role `admin` only): 6 portal health chips, tabel `scrape_runs` ber-pagination, tombol `Jalankan Sinkronisasi`, & skeletons (kurasi loker dikelola di `/admin/jobs` & rekap masukan + `Unduh CSV` di `/admin/feedback`) | `apps/web/src/app/(admin)/admin/scraper/*`, `apps/web/src/app/(admin)/admin/feedback/*` | Data 100% live dari DB; tanpa copy dummy usang terkait preset CV; non-admin di-redirect aman. |
+| **T6.3** | Halaman informasi & masukan (`D6`, `D9`, `D10`, `M7`): `/cara-kerja`, `/partner`, `/tim` (profil solo builder Zidane + kredit proporsional tim UBSI `0689`), dan `/feedback` (form rating 3 aspek + komentar + state sukses) | `apps/web/src/app/(public)/cara-kerja/*`, `partner/*`, `tim/*`, `feedback/*` | Copywriting 100% Bahasa Indonesia natural, tanpa jargon internal (`M0`, `pgvector`, `scrape_runs`), responsif `1440px` & `390px`. |
 
 ---
 

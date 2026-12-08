@@ -184,8 +184,8 @@ export async function GET(req: Request) {
       action: "admin.csv_export",
       targetType: "export",
       targetId: "feedback",
-      targetLabel: "Ekspor CSV Masukan Pameran",
-      summary: "Mengekspor data masukan pameran ke CSV.",
+      targetLabel: "Ekspor CSV Masukan",
+      summary: "Mengekspor data masukan ke CSV.",
       metadataJson: {
         dataset: "feedback",
         firstBatchCount: firstPage.items.length,
@@ -252,7 +252,7 @@ export async function GET(req: Request) {
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
-      message: "Gagal memuat daftar masukan pameran.",
+      message: "Gagal memuat daftar masukan.",
       requestId,
       timing,
     });

@@ -20,7 +20,7 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 | **M3** | AI Natural Language & `pgvector` Hybrid Search | Vertical Slice (BE + FE) | `[x]` Done | `POST /api/search/ai` + chip `Filter terdeteksi:` + relaxation + HNSW `0.38ms` |
 | **M4** | AI CV Review (PDF-Only), OCR Fallback, Share-to-Unlock, & `45/35/20` Match Copilot | Vertical Slice (BE + FE) | `[x]` Done | Upload PDF/Scan, server-side share-to-unlock (`/cv`, `/cv/share`), `deep-review` cached |
 | **M5** | Smart Template Cover Letter (`0 LLM`) & Application Tracker | Vertical Slice (BE + FE) | `[x]` Done | Cover Letter `ID/EN` 3 tone + `/tracker` Kanban/List 1-query CTE persisten |
-| **M6** | Admin Scraper Panel, Halaman Informasi, & Exhibition Feedback | Vertical Slice (BE + FE) | `[x]` Done | `/admin/scraper`, `workflow_dispatch`, `/cara-kerja`, `/partner`, `/tim`, `/feedback` |
+| **M6** | Admin Panel, Halaman Informasi, & Masukan | Vertical Slice (BE + FE) | `[x]` Done | `/admin/scraper`, `/admin/jobs`, `/admin/feedback`, `workflow_dispatch`, `/cara-kerja`, `/partner`, `/tim`, `/feedback` |
 | **M7** | QA E2E (`1440px`/`390px`), Security Hardening, & Deploy Vercel | Final QA & Release | `[x]` Done | `352` unit test, full Playwright E2E live (`https://lamarin-drab.vercel.app`, `12/12` env, `workflow_dispatch`, Brevo SMTP & templates, admin login & QR) lulus |
 
 ---
@@ -136,10 +136,10 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 
 ---
 
-### M6 — Admin Scraper Dashboard, Halaman Informasi, & Exhibition Feedback *(Selesai & Terverifikasi Lokal)*
+### M6 — Admin Panel, Halaman Informasi, & Masukan *(Selesai & Terverifikasi Lokal)*
 - [x] API: `POST /api/feedback` (public + IP rate-limited), `GET /api/admin/scraper` (CTE health + cursor `scrape_runs`), `POST /api/admin/scraper/trigger` (`requireAdmin()` DB role + `workflow_dispatch` cooldown `300s` + rollback bucket on error + `recordManualQueuedScrapeRun`), `PATCH /api/admin/jobs/[id]` (`revalidateTag(..., { expire: 0 })`), `GET /api/admin/feedback` (`?format=csv` pre-stream batch-1 check + cursor + CSV formula-injection guard)
 - [x] UI sesuai `D5`, `D6`, `D9`, `D10`, `M7`:
-  - `/admin/scraper` (`role = 'admin'` only): health 6 portal, tabel `scrape_runs` ber-pagination, tombol sync manual, kurasi `Featured`/`Active` (optimistic toggle + `AbortController`), rekap feedback + ekspor CSV, & skeletons
+  - `/admin/scraper` (`role = 'admin'` only): health 6 portal, tabel `scrape_runs` ber-pagination, tombol sync manual, & skeletons *(kurasi loker ditangani di `/admin/jobs` & rekap/ekspor CSV masukan di `/admin/feedback`)*
   - `/cara-kerja` (termasuk *Human-in-the-Loop* disclaimer), `/partner`, `/tim` (profil kreator solo **Muhammad Zidane Sc** & kredit tim UBSI), `/feedback`
 - [x] Gate M6: Role guard check (`403` non-admin), feedback submit + CSV formula-injection neutralization (`'=SUM(1+1)`) & Playwright `/admin/scraper` + halaman info teruji
 
@@ -156,6 +156,9 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 ---
 
 ## Handoff Log Antar-Agent
+- **2026-12-09 (Pemisahan Fokus `/admin/scraper` & Penyelarasan Istilah "Masukan"):**
+  - Menghapus tab **Kurasi Lowongan** dan **Masukan Pameran** dari `/admin/scraper` (`AdminScraperWorkspace.tsx`, `app/(admin)/admin/scraper/page.tsx`, `GET /api/admin/scraper`), menambahkan redirect `?tab=curation` → `/admin/jobs` dan `?tab=feedback` → `/admin/feedback`, serta menyederhanakan label `AdminSubnav` menjadi **Scraper**.
+  - Mengubah seluruh penyebutan UI, error message, metadata, audit summary, dan dokumentasi terkait dari **"Masukan Pameran"** menjadi **"Masukan"** di `/admin/feedback`, `/admin`, `/feedback`, `/tim`, `docs/PRD.md`, `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/TECHNICAL_PLAN.md`, `docs/DEPLOYMENT.md`, `docs/DEV_LOG.md`, dan `.impeccable/surfaces/docs-design-lamarin-figcraft.md`.
 - **2026-12-08 (Penyelarasan Copywriting Umum Lintas Jenjang Karier):**
   - Mengubah seluruh copywriting UI, metadata SEO/OpenGraph/`site.webmanifest`, email templates (`docs/email-templates/*`), serta panduan produk (`AGENTS.md`, `docs/PRODUCT.md`, `docs/DESIGN.md`) dari framing khusus mahasiswa/*fresh graduate*/kerja pemula menjadi posisi umum untuk **pencari kerja Indonesia lintas jenjang** (magang, *fresh graduate*, junior, menengah, hingga profesional berpengalaman), termasuk menambah peran `"profesional"` (`Pencari Kerja / Profesional`) di `/feedback` & `/api/feedback` dan membersihkan label `"Fresh Graduate / Belum terdeteksi"` ketika lama pengalaman tidak terdeteksi di `/cv` dan `/cv/share`.
   - **Verifikasi:** `pnpm lint` (`365` file), `pnpm typecheck` (`4/4` paket), `pnpm test` (`48` file, `584` tests), dan `pnpm build` (Next.js `16.5.0`) lulus 0 error.

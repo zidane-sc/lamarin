@@ -146,5 +146,5 @@ GEMINI_API_KEY="<GEMINI_API_KEY>" \
    - [ ] Daftar email baru → akses `/cv` ditolak ke `/verify-email` sebelum konfirmasi → klik tautan email → masuk `/cv`
    - [ ] Upload CV PDF (dan PDF scan jika ada) → skor & review tampil → `/cv/share` Unduh PNG + Unlock → daftar 30 loker cocok & `Saran Taktis AI` terbuka
    - [ ] `/ai-search`, Draft Cover Letter di `/jobs/[id]`, `/tracker` persist setelah reload
-   - [ ] `/admin/scraper`: tombol **Sinkronkan Sekarang** memicu GitHub Actions `workflow_dispatch`, toggle `Unggulan` memperbarui katalog, dan ekspor CSV `/feedback` bekerja
+   - [ ] `/admin/scraper`, `/admin/jobs`, & `/admin/feedback`: tombol **Jalankan Sinkronisasi** memicu GitHub Actions `workflow_dispatch`, toggle `Unggulan` di `/admin/jobs` memperbarui katalog, dan ekspor CSV di `/admin/feedback` bekerja
    - [ ] Generate & scan **QR Code** URL produksi di HP (`390px`) untuk keperluan pameran `0689`, lalu centang item deploy pada `docs/task-queue.md`.

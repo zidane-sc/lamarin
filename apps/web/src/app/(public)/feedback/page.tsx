@@ -47,7 +47,7 @@ export default function FeedbackPage() {
       <section className="border-b border-[#E5E7EB] bg-white">
         <div className="mx-auto w-full max-w-[1640px] px-4 py-6 sm:px-5 sm:py-7 lg:px-6">
           <div className="max-w-2xl">
-            <Chip variant="teal">Evaluasi Pengunjung &amp; Pameran</Chip>
+            <Chip variant="teal">Masukan &amp; Evaluasi</Chip>
             <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
               Bagikan Masukan untuk LamarIn
             </h1>
@@ -65,7 +65,7 @@ export default function FeedbackPage() {
           <FeedbackForm />
         </div>
 
-        {/* Supporting Exhibition Context Sidebar */}
+        {/* Supporting Feedback Context Sidebar */}
         <aside className="min-w-0 space-y-5 lg:col-span-5">
           <div className="bg-midnight-petrol shadow-proof rounded-2xl border border-[#134E4A] p-6 text-white">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/30 bg-[#2DD4BF]/10 px-2.5 py-1 text-xs font-semibold text-[#2DD4BF]">

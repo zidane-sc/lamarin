@@ -13,7 +13,7 @@ Next.js App Router, TypeScript, Tailwind CSS, Drizzle ORM, Supabase (PostgreSQL 
 ## Users
 
 - **Primary (B2C — Katalog & Tracker 100% Gratis, Fitur AI Berbasis Kredit):** Indonesian job seekers across experience levels (internship seekers, fresh graduates, junior, mid-level, and senior professionals) across six career clusters: `software-it`, `data-analytics`, `uiux-design`, `digital-marketing`, `product-ops`, and `finance-admin`.
-- **Secondary (Ecosystem & Admin):** Internal curation/scraper & mission-verification administrators (`/admin/scraper`, `/admin/credits`, public `/status`), plus prospective UMKM/recruiter/campus career-center partners represented via ecosystem info (`/partner`) and curated `Featured Partner` labels without a full HR dashboard in MVP.
+- **Secondary (Ecosystem & Admin):** Internal operations, job curation, scraper monitoring, mission-verification, & feedback moderation administrators (`/admin`, `/admin/jobs`, `/admin/scraper`, `/admin/credits`, `/admin/feedback`, public `/status`), plus prospective UMKM/recruiter/campus career-center partners represented via ecosystem info (`/partner`) and curated `Featured Partner` labels without a full HR dashboard in MVP.
 - **Academic Evaluators & Exhibition Visitors (`0689`):** Lecturers (`YDK`) and peers testing LamarIn live across FlipHTML5 virtual exhibition and UBSI campus QR tryouts.
 
 ## Product Purpose

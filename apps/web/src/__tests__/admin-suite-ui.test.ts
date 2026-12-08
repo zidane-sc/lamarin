@@ -25,12 +25,15 @@ vi.mock("next/navigation", () => ({
   useSearchParams: useSearchParamsMock,
 }));
 
+import FeedbackPage from "@/app/(public)/feedback/page";
+import TimPage from "@/app/(public)/tim/page";
 import { AdminAiUsageWorkspace } from "@/components/admin/AdminAiUsageWorkspace";
 import { AdminAuditLogsWorkspace } from "@/components/admin/AdminAuditLogsWorkspace";
 import { AdminCreditsWorkspace } from "@/components/admin/AdminCreditsWorkspace";
 import { AdminFeedbackWorkspace } from "@/components/admin/AdminFeedbackWorkspace";
 import { AdminJobsWorkspace } from "@/components/admin/AdminJobsWorkspace";
 import { AdminOverviewWorkspace } from "@/components/admin/AdminOverviewWorkspace";
+import { AdminScraperWorkspace } from "@/components/admin/AdminScraperWorkspace";
 import { AdminSubnav } from "@/components/admin/AdminSubnav";
 import { AdminUsersWorkspace } from "@/components/admin/AdminUsersWorkspace";
 import { CreditsWorkspace } from "@/components/credits/CreditsWorkspace";
@@ -193,6 +196,9 @@ describe("Admin Suite UI Rendering & Navigation", () => {
     ]) {
       expect(rootMarkup).toContain(`href="${href}"`);
     }
+    expect(rootMarkup).toContain(">Scraper<");
+    expect(rootMarkup).toContain(">Masukan<");
+    expect(rootMarkup).not.toContain("Scraper &amp; Kurasi");
     expect(rootMarkup).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/admin">/);
 
     usePathnameMock.mockReturnValue("/admin/jobs");
@@ -221,6 +227,44 @@ describe("Admin Suite UI Rendering & Navigation", () => {
     expect(markup).toContain('href="/admin/users?verified=unverified"');
     expect(markup).toContain("Grafik Tren Harian LamarIn");
     expect(markup).toContain("Kurasi LamarIn");
+    expect(markup).toContain("Masukan Pengguna");
+    expect(markup).not.toContain("Masukan Pengunjung Pameran");
+  });
+
+  it("renders AdminScraperWorkspace focused on scraper health and sync runs without curation or feedback tabs", () => {
+    const markup = renderToStaticMarkup(
+      createElement(AdminScraperWorkspace, {
+        initialNowMs: NOW_MS,
+        initialDashboard: {
+          statusSummary: {
+            totalActiveJobs: 120,
+            totalVectorReadyJobs: 118,
+            lastGlobalSyncAt: "2026-12-08T09:00:00.000Z",
+            portals: [
+              {
+                portal: "glints",
+                displayName: "Glints",
+                activeJobsCount: 45,
+                lastJobSeenAt: "2026-12-08T09:00:00.000Z",
+                latestRun: null,
+              },
+            ],
+            clusters: [{ cluster: "software-it", count: 80 }],
+            recentRuns: [],
+          },
+          scrapeRuns: {
+            items: [],
+            nextCursor: null,
+            hasNextPage: false,
+          },
+        },
+      }),
+    );
+
+    expect(markup).toContain("Status &amp; Sinkronisasi Scraper");
+    expect(markup).toContain("Riwayat Proses Sinkronisasi");
+    expect(markup).not.toContain("Kurasi Lowongan");
+    expect(markup).not.toContain("Masukan Pameran");
   });
 
   it("renders Manage Jobs workspace with pre-populated initialFilters and manual portal badge", () => {
@@ -397,6 +441,17 @@ describe("Admin Suite UI Rendering & Navigation", () => {
     );
     expect(feedbackMarkup).toContain("Sari HR");
     expect(feedbackMarkup).toContain("Hapus masukan dari Sari HR");
+    expect(feedbackMarkup).toContain("Moderasi Masukan");
+    expect(feedbackMarkup).not.toContain("Masukan Pameran");
+    expect(feedbackMarkup).not.toContain("pengunjung pameran");
+
+    const publicFeedbackMarkup = renderToStaticMarkup(createElement(FeedbackPage));
+    expect(publicFeedbackMarkup).toContain("Masukan &amp; Evaluasi");
+    expect(publicFeedbackMarkup).not.toContain("Evaluasi Pengunjung &amp; Pameran");
+
+    const timMarkup = renderToStaticMarkup(createElement(TimPage));
+    expect(timMarkup).toContain("Beri Masukan");
+    expect(timMarkup).not.toContain("Beri Masukan Pameran");
 
     const auditMarkup = renderToStaticMarkup(
       createElement(AdminAuditLogsWorkspace, {

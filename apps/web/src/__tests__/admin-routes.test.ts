@@ -426,11 +426,9 @@ describe("M6 Admin CSV Guard & Admin API Routes", () => {
   });
 
   describe("GET /api/admin/scraper", () => {
-    it("fetches summary, scrapeRuns, curationJobs, and feedbackSummary concurrently with private no-store", async () => {
+    it("fetches statusSummary and scrapeRuns concurrently with private no-store", async () => {
       const res = await getAdminScraper(
-        buildSameOriginRequest(
-          "http://localhost:3000/api/admin/scraper?portal=glints&jobStatus=active&q=Backend",
-        ),
+        buildSameOriginRequest("http://localhost:3000/api/admin/scraper?portal=glints"),
       );
 
       expect(res.status).toBe(200);
@@ -444,20 +442,14 @@ describe("M6 Admin CSV Guard & Admin API Routes", () => {
           cursor: null,
         }),
       );
-      expect(listAdminJobsForCurationMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          q: "Backend",
-          portal: "glints",
-          status: "active",
-          cursor: null,
-        }),
-      );
+      expect(listAdminJobsForCurationMock).not.toHaveBeenCalled();
+      expect(getAdminFeedbackSummaryMock).not.toHaveBeenCalled();
 
       const body = await res.json();
       expect(body.data.statusSummary.totalActiveJobs).toBe(120);
       expect(body.data.scrapeRuns.items).toHaveLength(1);
-      expect(body.data.curationJobs.items).toHaveLength(1);
-      expect(body.data.feedbackSummary.totalCount).toBe(2);
+      expect(body.data.curationJobs).toBeUndefined();
+      expect(body.data.feedbackSummary).toBeUndefined();
     });
   });
 

@@ -133,7 +133,7 @@ components:
   cvReviewStudio: "3-step AI CV Review workspace (/cv): 384px left intake (PDF-only file dropzone <=3 MB, optional Target Pekerjaan yang Dilamar + quick chips, active file Lihat Teks PDF & Hapus Data RLS card); right column pairs Midnight Petrol 84/100 radial gauge + 4 section meters + general review, optional extracted profile grid (Identitas, YoE/Industri, Kerja, Pendidikan, Skill) + raw PDF text toggle, per-section bullet reviews, and Before vs After rewrite strip."
   shareReviewModal: "Privacy-safe social share modal/sheet (/cv/share, D11 & M8) supporting Feed 1:1 (LinkedIn/X) and Story 9:16 (IG/TikTok), default-on Sembunyikan Nama & Kontak toggle, Midnight Petrol shareable card + PNG/text copy export, paired with Tahap 1 PDF->Teks & Tahap 2 Extracted Profile transparency drawer."
   jobDetailCopilot: "Breadcrumb bar + 62/38 split: left elevated broadsheet with 58px monogram, 3 Otta-style quick fact tiles, dual CTAs, deterministic Ringkasan Peran, 5-vs-2 Matched/Gap skill matrix, and original requirements; right sticky Midnight Petrol Job Match Proof Card + permanently cached Saran Taktis AI + zero-LLM Smart Template Cover Letter drawer (Template Pintar · Instan, ID/EN, 3 tone switches + Variasi Kalimat)."
-  trackerAdminLedger: "5-column Kanban pipeline (/tracker) with 3px color-coded top accent strips, compact monogram cards, and dashed empty-column states; bottom 62/38 split with 6-portal sync health tiles + sync runs table and Pameran visual rating bars + CSV export."
+  trackerAdminLedger: "5-column Kanban pipeline (/tracker) with 3px color-coded top accent strips, compact monogram cards, and dashed empty-column states; admin operational views with 6-portal sync health tiles + sync runs table (/admin/scraper), job management (/admin/jobs), and Masukan visual rating bars + CSV export (/admin/feedback)."
   authEditorialSplit: "Centered 940px editorial split on Mist Ground (#F5F7FA) pairing a 444px airy feature list + D8_GuestCatalog escape tile with a focused 440px white form card (374px fields with #CBD5E1 borders, #F1F5F9 segmented tabs, 4-color Google OAuth button, Lupa sandi? recovery link, dedicated Daftar Gratis / Lupa Sandi / Verifikasi Email Wajib screens D12/D13/D17 & M9/M10/M14, and hairline privacy footer)."
 ---
 
@@ -205,12 +205,12 @@ Apply `font-variant-numeric: tabular-nums` (`tnum`) strictly to isolated numeric
    - `D2 — Desktop AI CV Review & Ekstraksi Profil (1440px)` → `03-desktop-cv-review.png` (`/cv`)
    - `D3 — Desktop Detail Lowongan & Asisten Karier AI (1440px)` → `04-desktop-job-detail-copilot.png` (`/jobs/[id]`, `/cover-letter`: breakdown skor `45/35/20`, `Saran Taktis AI` cache permanen, & `Draf Surat Lamaran` `Template Pintar · Instan` 0 LLM)
    - `D4 — Desktop Pelacak Lamaran Kerja (1440px)` → `05-desktop-tracker.png` (`/tracker`: 4 KPI cards, filter toolbar, 5-column Kanban, catatan & draf surat lamaran preview)
-   - `D5 — Desktop Panel Admin & Kurasi Loker (1440px)` → `06-desktop-admin-scraper.png` (`/admin/scraper`: 6-portal health, sync runs, kurasi Unggulan/Aktif, rekap masukan + CSV)
+   - `D5 — Desktop Panel Admin & Scraper (1440px)` → `06-desktop-admin-scraper.png` (`/admin/scraper`: 6-portal health & sync runs; kurasi loker di `/admin/jobs`; rekap masukan + CSV di `/admin/feedback`)
    - `D6 — Desktop Cara Kerja AI CV Review & Transparansi (1440px)` → `07-desktop-cara-kerja.png` (`/cara-kerja`: 3 tahap PDF→Teks & Target Opsional, Ekstraksi Profil Opsional, Review per Bagian & Bagikan ke Sosmed, 3 kriteria penilaian CV, privasi 1-klik, Human-in-the-Loop)
    - `D7 — Desktop Status Portal & Kesehatan Data (1440px)` → `08-desktop-status-portal.png` (`/status`: 4 KPI publik, kartu 6 portal, distribusi 6 klaster bidang)
    - `D8 — Desktop Masuk, Daftar & Gerbang AI (1440px)` → `09-desktop-auth.png` (`/login`: asymmetric editorial split, 440px form card / 374px fields, Google OAuth, email/password, `Lupa sandi?`, `D8_GuestCatalog` escape card)
    - `D9 — Desktop Partner B2B, Kampus & Pembuat (1440px)` → `10-desktop-partner-tim.png` (`/partner`, `/tim`: model kemitraan B2B/kampus, profil pembuat utama solo & kredit anggota kelompok mata kuliah UBSI)
-   - `D10 — Desktop Form Masukan Pameran (1440px)` → `11-desktop-feedback.png` (`/feedback`: form rating & saran pengunjung pameran tanpa blok state campuran)
+   - `D10 — Desktop Form Masukan (1440px)` → `11-desktop-feedback.png` (`/feedback`: form rating & saran pengguna tanpa blok state campuran)
    - `D11 — Desktop Bagikan Hasil CV Review & Teks PDF (1440px)` → `19-desktop-cv-review-share.png` (`/cv/share`: kartu ringkasan skor AI CV Review & ekspor teks PDF)
    - `D12 — Desktop Daftar Akun Gratis (1440px)` → `21-desktop-daftar-gratis.png` (`/login?tab=register`: pendaftaran akun gratis nama opsional, email, konfirmasi sandi, & pemberitahuan verifikasi email wajib)
    - `D13 — Desktop Lupa & Atur Ulang Kata Sandi (1440px)` → `22-desktop-lupa-sandi.png` (`/forgot-password`: form kirim tautan reset sandi 60 menit & state terkirim)
@@ -225,7 +225,7 @@ Apply `font-variant-numeric: tabular-nums` (`tnum`) strictly to isolated numeric
    - `M4 — Mobile Detail Lowongan & Copilot AI (390px)` → `15-mobile-detail-copilot.png`
    - `M5 — Mobile Pelacak Lamaran & Status Portal (390px)` → `16-mobile-tracker-status.png`
    - `M6 — Mobile Masuk & Daftar Akun (390px)` → `17-mobile-auth.png`
-   - `M7 — Mobile Cara Kerja AI & Masukan Pameran (390px)` → `18-mobile-cara-kerja-feedback.png`
+   - `M7 — Mobile Cara Kerja AI & Masukan (390px)` → `18-mobile-cara-kerja-feedback.png`
    - `M8 — Mobile Bagikan Hasil CV Review ke Sosmed (390px)` → `20-mobile-cv-review-share.png`
    - `M9 — Mobile Daftar Akun Gratis (390px)` → `26-mobile-daftar-gratis.png`
    - `M10 — Mobile Lupa Kata Sandi (390px)` → `27-mobile-lupa-sandi.png`

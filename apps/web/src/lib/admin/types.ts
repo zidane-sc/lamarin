@@ -85,12 +85,6 @@ export interface AdminPaginatedRunsData {
   hasNextPage: boolean;
 }
 
-export interface AdminPaginatedJobsData {
-  items: SerializedAdminJobCurationItem[];
-  nextCursor: string | null;
-  hasNextPage: boolean;
-}
-
 export interface AdminPaginatedFeedbackData {
   summary: AdminFeedbackSummaryDto;
   items: SerializedAdminFeedbackItem[];
@@ -101,8 +95,6 @@ export interface AdminPaginatedFeedbackData {
 export interface AdminScraperDashboardData {
   statusSummary: PortalStatusSummaryDto;
   scrapeRuns: AdminPaginatedRunsData;
-  curationJobs: AdminPaginatedJobsData;
-  feedbackSummary: AdminFeedbackSummaryDto;
 }
 
 export function serializeAdminJobItem(

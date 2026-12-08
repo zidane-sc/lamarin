@@ -19,12 +19,12 @@ related_targets: ["docs/design/previews","docs/DESIGN.md"]
 3. `D2 — Desktop AI CV Review & Ekstraksi Profil (1440px)` -> `03-desktop-cv-review.png`
 4. `D3 — Desktop Detail Lowongan & Asisten Karier AI (1440px)` -> `04-desktop-job-detail-copilot.png`
 5. `D4 — Desktop Pelacak Lamaran Kerja (1440px)` -> `05-desktop-tracker.png`
-6. `D5 — Desktop Panel Admin & Kurasi Loker (1440px)` -> `06-desktop-admin-scraper.png`
+6. `D5 — Desktop Panel Admin & Scraper (1440px)` -> `06-desktop-admin-scraper.png`
 7. `D6 — Desktop Cara Kerja AI CV Review & Transparansi (1440px)` -> `07-desktop-cara-kerja.png`
 8. `D7 — Desktop Status Portal & Kesehatan Data (1440px)` -> `08-desktop-status-portal.png`
 9. `D8 — Desktop Masuk, Daftar & Gerbang AI (1440px)` -> `09-desktop-auth.png`
 10. `D9 — Desktop Partner B2B, Kampus & Pembuat (1440px)` -> `10-desktop-partner-tim.png`
-11. `D10 — Desktop Form Masukan Pameran (1440px)` -> `11-desktop-feedback.png`
+11. `D10 — Desktop Form Masukan (1440px)` -> `11-desktop-feedback.png`
 12. `D11 — Desktop Bagikan Hasil CV Review & Teks PDF (1440px)` -> `19-desktop-cv-review-share.png`
 13. `D12 — Desktop Daftar Akun Gratis (1440px)` -> `21-desktop-daftar-gratis.png`
 14. `D13 — Desktop Lupa & Atur Ulang Kata Sandi (1440px)` -> `22-desktop-lupa-sandi.png`
@@ -38,7 +38,7 @@ related_targets: ["docs/design/previews","docs/DESIGN.md"]
 22. `M4 — Mobile Detail Lowongan & Copilot AI (390px)` -> `15-mobile-detail-copilot.png`
 23. `M5 — Mobile Pelacak Lamaran & Status Portal (390px)` -> `16-mobile-tracker-status.png`
 24. `M6 — Mobile Masuk & Daftar Akun (390px)` -> `17-mobile-auth.png`
-25. `M7 — Mobile Cara Kerja AI & Masukan Pameran (390px)` -> `18-mobile-cara-kerja-feedback.png`
+25. `M7 — Mobile Cara Kerja AI & Masukan (390px)` -> `18-mobile-cara-kerja-feedback.png`
 26. `M8 — Mobile Bagikan Hasil CV Review ke Sosmed (390px)` -> `20-mobile-cv-review-share.png`
 27. `M9 — Mobile Daftar Akun Gratis (390px)` -> `26-mobile-daftar-gratis.png`
 28. `M10 — Mobile Lupa Kata Sandi (390px)` -> `27-mobile-lupa-sandi.png`

@@ -90,7 +90,7 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 4. **Data, Learning, & Metrik Keberhasilan (`0689-P02` & `BAB IV`):**
    - **Efisiensi Waktu:** Waktu menemukan ≥3 lowongan relevan turun dari pencarian manual lintas 4+ portal (~30–60 menit) menjadi **< 2 menit** lewat CV Matching / AI Search.
    - **Kualitas Relevansi:** Minimal **≥ 80%** responden pengunjung pameran menilai rekomendasi kecocokan & *skill gap* membantu perbaikan CV mereka.
-   - **Pengalaman Pengguna:** Skor rata-rata kegunaan & kejelasan nilai bisnis **≥ 4.2 / 5.0** pada form feedback pameran built-in.
+   - **Pengalaman Pengguna:** Skor rata-rata kegunaan & kejelasan nilai bisnis **≥ 4.2 / 5.0** pada form masukan pengguna built-in.
 
 ---
 
@@ -101,7 +101,7 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 |---|:---:|:---:|:---:|
 | Browse katalog lowongan & detail + link lamar ke sumber asli | ✅ | ✅ | ✅ |
 | Pencarian & filter terstruktur (query DB langsung) | ✅ | ✅ | ✅ |
-| Halaman `/status`, *Cara Kerja AI*, *Partner B2B*, *Profil Tim*, & *Feedback Pameran* | ✅ | ✅ | ✅ |
+| Halaman `/status`, *Cara Kerja AI*, *Partner B2B*, *Profil Tim*, & *Masukan* (`/feedback`) | ✅ | ✅ | ✅ |
 | **AI Natural Language & Vector Search** (*"cari kerjaan butuh golang"*) | 🔒 (CTA Login) | ✅ (`5` kredit/kueri baru; `2` jam pagination & chip-edit gratis; auto-refund jika gagal) | ✅ |
 | **Upload File PDF CV** → AI CV Review & Extraction | 🔒 | ✅ (`25` kredit; re-aktivasi SHA-256 lama `0` kredit; auto-refund jika gagal) | ✅ |
 | **Two-Stage Vector Job Matching** (45/35/20) + *Matched/Missing Skills* | 🔒 | ✅ (`0` kredit) | ✅ |
@@ -109,7 +109,7 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 | **Draf Surat Lamaran (Smart Template · 0 LLM)** `ID`/`EN` + 3 Tone | 🔒 | ✅ (Instan, Unlimited, `0` kredit) | ✅ |
 | **Application Tracker** + Preview/Download PDF CV + **Hapus Semua Data (1-klik)** | 🔒 | ✅ (Owned via RLS, `0` kredit) | ✅ |
 | **`/credits` (Dompet Kredit, Check-In, Misi YouTube, Referral, & Top-Up Midtrans)** | 🔒 | ✅ (`+20` awal, misi gratis, referral `LMR-*`, Snap top-up) | ✅ |
-| **`/admin/scraper` & `/admin/credits`** (Log sync, Trigger GitHub Actions, Kurasi Partner, Verifikasi Misi YouTube, & Monitoring Order) | ❌ | ❌ | ✅ |
+| **`/admin/scraper`, `/admin/jobs`, `/admin/credits`, & `/admin/feedback`** (Monitor Scraper & Trigger GitHub Actions, Kelola & Kurasi Loker, Verifikasi Misi YouTube, Moderasi Masukan, & Monitoring Order) | ❌ | ❌ | ✅ |
 
 > **Catatan Demo Pameran & Anti-Bypass:** Tidak ada tombol *1-klik Akun Demo publik* (menutup celah spam & penyalahgunaan kuota LLM). Guest tetap dapat mengeksplorasi seluruh katalog & filter DB tanpa login; pendaftaran **Email + Kata Sandi wajib melalui verifikasi tautan inbox** (`/verify-email`) sebelum sesi atau fitur AI terbuka (tidak dapat di-bypass lewat API/direct URL). Untuk masuk cepat saat demo langsung, presenter/pengunjung dapat login dengan akun terverifikasi (Email atau **Google OAuth** jika aktif) lalu mengunggah file PDF CV di Studio CV.
 
@@ -122,8 +122,8 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
   5. **Two-Stage Transparent Job Matching (Login-Only):** Stage 1 `pgvector` HNSW top-K retrieval → Stage 2 **Rumus Transparan (`45% Vector + 35% Skill Overlap + 20% Level/Mode/Lokasi Fit`)** + visual breakdown + *Matched/Missing Skills* + tombol **Analisis Mendalam AI** (*on-demand*, di-cache permanen di DB).
   6. **Draf Surat Lamaran Instan (Login-Only, Smart Template — 0 LLM):** Menyusun draf surat lamaran otomatis secara deterministik dari profil CV × data lowongan (pilih bahasa `ID`/`EN`, tone `Formal`/`Semi-Formal`/`Startup Santai`, + variasi kalimat instan), bisa diedit, disalin, & disimpan ke riwayat tanpa memakan kuota LLM.
   7. **Application Tracker (Login-Only):** Simpan lowongan & ubah status (`Disimpan` → `Dilamar` → `Wawancara` → `Penawaran` / `Ditolak`) beserta catatan pribadi di DB.
-  8. **Admin Scraper Dashboard (`/admin/scraper`) & Public Status (`/status`):** Monitoring `scrape_runs` per vendor, log error, tombol **Trigger Sync Manual** via GitHub Actions `workflow_dispatch`, kurasi toggle `active`/`archived` & `is_featured`, serta tab **Rekap Feedback Pengunjung** (dengan ekspor CSV untuk BAB IV 4.2).
-  9. **Halaman Ekosistem `0689` & Form Feedback Pameran Built-In:** Halaman *Cara Kerja AI & Transparansi Skor*, *Untuk Perusahaan & Kampus (Model Bisnis B2B)*, *Profil Tim*, serta modal/halaman *Beri Masukan Pameran* yang tersimpan di Supabase.
+  8. **Admin Panel (`/admin/scraper`, `/admin/jobs`, `/admin/feedback`) & Public Status (`/status`):** Monitoring `scrape_runs` per vendor, log error, & tombol **Trigger Sync Manual** via GitHub Actions `workflow_dispatch` di `/admin/scraper`; manajemen & kurasi lowongan (`active`/`archived` & `is_featured`) di `/admin/jobs`; serta rekap & moderasi **Masukan** (dengan ekspor CSV untuk BAB IV 4.2) di `/admin/feedback`.
+  9. **Halaman Ekosistem `0689` & Form Masukan Built-In:** Halaman *Cara Kerja AI & Transparansi Skor*, *Untuk Perusahaan & Kampus (Model Bisnis B2B)*, *Profil Tim*, serta halaman *Beri Masukan* (`/feedback`) yang tersimpan di Supabase.
 - **P1 (Post-Launch / Pasca Tugas Akhir):**
   - Multi-CV A/B comparison & version history lengkap.
   - Email / WhatsApp Job Alert otomatis saat ada lowongan baru dengan match ≥80%.
@@ -154,7 +154,7 @@ Mahasiswa tingkat akhir, pencari magang (*internship*), dan *fresh graduate* di 
 │  • Guest Routes: /, /jobs, /jobs/[id], /status, /cara-kerja, /partner, /tim       │
 │  • Auth Routes: /login, /register, /verify-email, /auth/confirm, /auth/callback   │
 │  • User Routes (Verified Auth): /ai-search, /cv, /cv/share, /tracker, /credits    │
-│  • Admin Routes (Role=admin): /admin/scraper, /admin/credits, /admin/ai-usage     │
+│  • Admin Routes (Role=admin): /admin, /admin/jobs, /admin/scraper, /admin/feedback│
 └───────────────┬─────────────────────────────┬──────────────────────────┬──────────┘
                 │ Drizzle / Supabase SDK      │ Gemini / Midtrans API    │ GitHub REST API
                 ▼                             ▼                          ▼
@@ -413,7 +413,7 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 | `GET /api/jobs` | Public | Filter DB murni: `?q=&cluster=&type=&mode=&city=&source=&featured=&page=&limit=`. Returns `{ items, total, facets }`. |
 | `GET /api/jobs/[id]` | Public | Detail 1 lowongan lengkap (`description_raw`, `summary_short`, `required_skills`, `source_url`, dll.). |
 | `GET /api/status` | Public | Statistik agregasi read-only: total lowongan aktif per vendor, waktu sync terakhir per vendor, dan status pipeline. |
-| `POST /api/feedback` | Public | Submit form feedback pameran (`visitor_name`, `visitor_role`, 3 rating `1–5`, `comment`), dilindungi rate-limit IP. |
+| `POST /api/feedback` | Public | Submit form masukan (`/feedback`: `visitor_name`, `visitor_role`, 3 rating `1–5`, `comment`), dilindungi rate-limit IP. |
 | `GET /auth/confirm` | Public (Token) | Verifikasi PKCE token email (`token_hash`, `type` = `signup`\|`recovery`\|`email`) via `supabase.auth.verifyOtp(...)`, validasi path relatif `next` (anti open-redirect), lalu arahkan ke `/cv` atau `/reset-password`. |
 | `GET /auth/callback` | Public (OAuth) | Tukar `code` Google OAuth via `supabase.auth.exchangeCodeForSession(code)` & validasi path relatif `next`. |
 | `POST /api/auth/resend-verification` | Public (Rate-limited) | Body `{ email }`. Memicu `supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo } })` dengan cooldown 60 detik per email/IP. |
@@ -439,10 +439,10 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 ### 7.3 Admin Endpoints (`403` jika `profiles.role !== 'admin'`)
 | Method & Path | Deskripsi |
 |---|---|
-| `GET /api/admin/scraper` | Daftar `scrape_runs` terbaru, ringkasan health per vendor, & daftar lowongan terbaru untuk kurasi. |
+| `GET /api/admin/scraper` | Daftar `scrape_runs` terbaru & ringkasan health per vendor. |
 | `POST /api/admin/scraper/trigger` | Body `{ vendors?: string[] }` → memanggil GitHub Actions REST API `workflow_dispatch` untuk `scrape-jobs.yml` & membuat row awal `status='queued'` di `scrape_runs`. |
-| `PATCH /api/admin/jobs/[id]` | Toggle `status` (`active`/`archived`) atau `is_featured` (`true`/`false` — demo B2B Featured Slot). |
-| `GET /api/admin/feedback` | Rekap rata-rata rating BAB IV 4.2 + daftar komentar + `?format=csv` untuk ekspor laporan. |
+| `PATCH /api/admin/jobs/[id]` | Toggle `status` (`active`/`archived`) atau `is_featured` (`true`/`false` — demo B2B Featured Slot) untuk halaman `/admin/jobs`. |
+| `GET /api/admin/feedback` | Rekap rata-rata rating + daftar komentar & moderasi untuk `/admin/feedback` + `?format=csv` untuk ekspor laporan. |
 | `GET /api/admin/credits/missions`, `GET .../proof`, & `POST .../review` | Antrean verifikasi manual bukti screenshot YouTube (`approve` memberi `+15` kredit / `reject` + catatan), stream gambar aman (`nosniff`, `no-store`), dan ringkasan pesanan Midtrans terbaru. |
 
 ---
@@ -464,13 +464,13 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
    - Untuk user login ber-CV: Kartu Breakdown Skor (`45% Semantik | 35% Skill | 20% Fit`), pill hijau (*Matched Skills*) & oranye (*Missing Skills*), bagian **"Saran Taktis AI untuk Melamar"** (*on-demand*, cache permanen **`Tersimpan · Cache AI`**), dan drawer **"Draf Surat Lamaran (Cover Letter)"** bertag **`Template Pintar · Instan`** (0 LLM: `ID`/`EN`, 3 tone + tombol `Variasi Kalimat`).
 4. **Application Tracker (`/tracker`):**
    - Tampilan Kanban/List responsif per status (`Disimpan`, `Dilamar`, `Wawancara`, `Penawaran`, `Ditolak`) + catatan pribadi & akses cepat ke draf surat lamaran yang tersimpan.
-5. **Admin Scraper & Credit Verification Dashboard (`/admin/scraper`, `/admin/credits`) & Public Status (`/status`):**
-   - Kartu status setiap vendor scraper, tabel `scrape_runs`, tombol **"Jalankan Scrape Sekarang"**, kurasi `Featured Partner`, tab Rekap Feedback Pengunjung (statistik rata-rata + *Download CSV*), serta tab **Misi & Kredit** untuk meninjau antrean bukti screenshot YouTube (`Terima +15` / `Tolak`) dan memonitor transaksi Midtrans.
+5. **Admin Panel (`/admin/scraper`, `/admin/jobs`, `/admin/credits`, `/admin/feedback`) & Public Status (`/status`):**
+   - Kartu status setiap vendor scraper, tabel `scrape_runs`, dan tombol **"Jalankan Sinkronisasi"** di `/admin/scraper`; manajemen & kurasi `Unggulan` / `Aktif` / `Diarsipkan` di `/admin/jobs`; halaman khusus **Masukan** (`/admin/feedback`) berisi rekap rata-rata, moderasi komentar, & *Unduh CSV*; serta halaman **Kredit & Order** (`/admin/credits`) untuk verifikasi bukti screenshot YouTube (`Terima +15` / `Tolak`) dan monitoring transaksi Midtrans.
 6. **Dompet Kredit, Misi Gratis, Referral, & Top-Up Midtrans (`/credits`):**
    - Menampilkan saldo kredit real-time (tersinkron ke badge Navbar), riwayat mutasi ledger, check-in harian WIB (`+2` / `+8` hari ke-7), klaim misi otomatis (`+10` profil, `+5` bagikan skor), unggah screenshot YouTube (`+15` menunggu approval admin), kode & tautan referral (`?ref=LMR-*`), serta checkout paket top-up Midtrans Snap (`Mini`, `Starter`, `Pejuang`, `All-Out`) dengan konfirmasi modal pra-eksekusi sebelum pemotongan kredit AI.
 7. **Autentikasi & Verifikasi Email Wajib (`/login`, `/register`, `/verify-email`, `/forgot-password`):**
    - Pendaftaran via email/sandi tidak langsung mengaktifkan sesi; pengguna diarahkan ke `/verify-email` untuk mengonfirmasi tautan inbox (berlaku 60 menit) dengan tombol *Kirim Ulang* (cooldown 60 detik) & *Ganti Email*. Login dengan email belum terverifikasi otomatis ditolak & diarahkan ke `/verify-email`. Tautan undangan `?ref=LMR-*` tersimpan otomatis untuk diselesaikan setelah AI CV Review pertama.
-8. **Halaman Ekosistem `0689`:** `/cara-kerja` (alur 3 tahap AI CV Review `PDF → Teks → Profil Opsional → Review per Bagian`, transparansi pencocokan `45/35/20`, transparansi sistem kredit & katalog gratis, privasi 1-klik, + disclaimer *Human-in-the-Loop*), `/partner` (model bisnis B2B & Campus Partnership), `/tim` (profil kreator & kredit anggota kelompok UBSI), dan widget/halaman `/feedback` (Form Tanggapan Pengunjung Pameran).
+8. **Halaman Informasi & Masukan (`/cara-kerja`, `/partner`, `/tim`, `/feedback`):** `/cara-kerja` (alur 3 tahap AI CV Review `PDF → Teks → Profil Opsional → Review per Bagian`, transparansi pencocokan `45/35/20`, transparansi sistem kredit & katalog gratis, privasi 1-klik, + disclaimer *Human-in-the-Loop*), `/partner` (model bisnis B2B & Campus Partnership), `/tim` (profil kreator & kredit anggota kelompok UBSI), dan halaman `/feedback` (Form Masukan Pengguna).
 
 ---
 
@@ -517,5 +517,5 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 | **M3 — AI Natural Language & Vector Search** *(Risiko #2)* | Membuktikan prompt alami (*"cari kerjaan butuh golang"*) akurat diterjemahkan parser filter deterministik + `pgvector` + relaxation fallback (**0 Flash LLM**) | Endpoint `POST /api/search/ai` + UI AI Search (login-only) menampilkan chip `Filter terdeteksi:`, hasil relevan `<2.5s`, dan rate-limit embedding aktif. |
 | **M4 — AI CV Review, PDF Scan Fallback, Share Card, & Transparent Match Ranking** *(Risiko #3)* | Membuktikan upload PDF-only (termasuk PDF scan Canva), konversi PDF → teks → ekstraksi profil opsional + target opsional, review per bagian, share card aman privasi, SHA-256 PDF cache, & rumus `45/35/20` akurat & transparan | Halaman `/cv` & `/cv/share` (atau modal Share), endpoints `/api/cv/*`, `/api/matches`, & `/api/matches/[jobId]/deep-review` lulus uji (PDF teks, PDF scan, penolakan payload teks/preset, target opsional + auto-detect, share PNG/text privat, & hapus data 1-klik). |
 | **M5 — Smart Template Cover Letter & Application Tracker** | Menyempurnakan *core career loop* dari analisis hingga lamaran tersimpan tanpa membebani kuota LLM | Mesin Draf Surat Lamaran Smart Template (`0 LLM`, `ID`/`EN`, 3 tone, `Variasi Kalimat`) + halaman `/tracker` (status pipeline & catatan persisten di DB). |
-| **M6 — Admin Scraper Dashboard, Halaman `0689`, & Exhibition Feedback** | Memenuhi kebutuhan operasional startup & seluruh syarat penilaian `0689` | `/admin/scraper` (trigger `workflow_dispatch`, log `scrape_runs`, toggle `featured`/`archived`, rekap & ekspor CSV feedback) + `/cara-kerja`, `/partner`, `/tim`, & `/feedback`. |
+| **M6 — Admin Panel, Halaman Informasi, & Masukan** | Memenuhi kebutuhan operasional startup & seluruh syarat penilaian `0689` | `/admin/scraper` (trigger `workflow_dispatch`, log `scrape_runs`), `/admin/jobs` (kelola & kurasi `featured`/`archived`), `/admin/feedback` (rekap, moderasi, & ekspor CSV masukan) + `/cara-kerja`, `/partner`, `/tim`, & `/feedback`. |
 | **M7 — QA, Security Hardening, & Public Deploy** | Verifikasi produksi 24/7 sebelum pembuatan Flyer, Video, & Pameran | Lulus `solo-qa` (unit test rumus skor + E2E browser desktop/mobile + 0 console/5xx error), lulus `solo-security` (RLS, secret scan, rate-limit, prompt-injection check), deploy URL publik Vercel, QR Code teruji, & `docs/DEV_LOG.md` lengkap. |

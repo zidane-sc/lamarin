@@ -57,7 +57,7 @@ export function AdminFeedbackWorkspace({
     initialLoadError
       ? {
           tone: "danger",
-          message: "Sebagian data masukan pameran gagal dimuat. Coba muat ulang.",
+          message: "Sebagian data masukan gagal dimuat. Coba muat ulang.",
         }
       : null,
   );
@@ -184,12 +184,12 @@ export function AdminFeedbackWorkspace({
         <div className="mx-auto w-full max-w-[1640px] px-4 py-5 sm:px-5 lg:px-6">
           <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
             <div className="max-w-2xl min-w-0">
-              <Chip variant="teal">Moderasi Masukan Pameran</Chip>
+              <Chip variant="teal">Moderasi Masukan</Chip>
               <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#111827] sm:text-3xl">
                 Rekap Penilaian &amp; Moderasi Masukan Pengguna
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-[#5B6779]">
-                Pantau skor Usability, UI/UX, dan Business Value dari pengunjung pameran, ekspor CSV
+                Pantau skor Usability, UI/UX, dan Business Value dari masukan pengguna, ekspor CSV
                 aman, serta hapus komentar spam bila diperlukan.
               </p>
             </div>
