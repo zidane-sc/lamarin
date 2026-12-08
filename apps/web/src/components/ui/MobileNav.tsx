@@ -53,9 +53,10 @@ export function getDisplayName(session: AuthSessionContext): string {
 export interface MobileNavProps {
   session: AuthSessionContext | null;
   creditBalance?: number | null;
+  onDrawerOpen?: () => void;
 }
 
-export function MobileNav({ session, creditBalance = null }: MobileNavProps) {
+export function MobileNav({ session, creditBalance = null, onDrawerOpen }: MobileNavProps) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [liveCreditBalance, setLiveCreditBalance] = useState<number | null>(creditBalance);
@@ -109,7 +110,15 @@ export function MobileNav({ session, creditBalance = null }: MobileNavProps) {
     <div className="shrink-0 lg:hidden">
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          setOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              onDrawerOpen?.();
+            }
+            return next;
+          });
+        }}
         aria-expanded={open}
         aria-controls="mobile-nav-drawer"
         aria-label={open ? "Tutup menu navigasi" : "Buka menu navigasi"}

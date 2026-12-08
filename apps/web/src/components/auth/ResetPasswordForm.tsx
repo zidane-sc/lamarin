@@ -2,7 +2,6 @@
 
 import { AlertTriangle, ArrowLeft, Eye, EyeOff, LoaderCircle, Lock } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { type SyntheticEvent, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
@@ -13,7 +12,6 @@ export interface ResetPasswordFormProps {
 }
 
 export function ResetPasswordForm({ hasActiveSession = false }: ResetPasswordFormProps) {
-  const router = useRouter();
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -117,8 +115,7 @@ export function ResetPasswordForm({ hasActiveSession = false }: ResetPasswordFor
         return;
       }
 
-      router.replace("/cv");
-      router.refresh();
+      window.location.assign("/cv");
     } catch {
       setErrorMessage("Terjadi gangguan koneksi saat menyimpan kata sandi baru.");
       setIsSubmitting(false);

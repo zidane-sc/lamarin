@@ -1,3 +1,10 @@
+export function hasBrowserSupabasePublicEnv(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim(),
+  );
+}
+
 export function isGoogleOAuthEnabled(): boolean {
   return process.env.NEXT_PUBLIC_GOOGLE_LOGIN_ENABLED?.trim().toLowerCase() === "true";
 }

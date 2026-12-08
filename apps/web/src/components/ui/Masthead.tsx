@@ -2,15 +2,18 @@
 
 import { AlertTriangle, Coins, ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuthSessionContext } from "@/lib/auth";
+import { hasBrowserSupabasePublicEnv } from "@/lib/auth/client-config";
+import { type RefreshAttemptRecord, reconcileAuthSession } from "@/lib/auth/session-sync";
 import {
   CREDITS_UPDATED_EVENT,
   clearPendingReferralCode,
   dispatchCreditsUpdated,
   readPendingReferralCode,
 } from "@/lib/credits/client";
+import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { BrandLogo } from "./BrandLogo";
 import { buttonVariants } from "./Button";
 import { cn } from "./cn";
@@ -25,15 +28,131 @@ export interface MastheadProps {
 
 export function Masthead({ session, creditBalance = null }: MastheadProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [liveSession, setLiveSession] = useState<AuthSessionContext | null>(session);
   const [liveCreditBalance, setLiveCreditBalance] = useState<number | null>(creditBalance);
-  const displayName = session ? getDisplayName(session) : "";
+
+  const serverSessionRef = useRef<AuthSessionContext | null>(session);
+  serverSessionRef.current = session;
+  const liveSessionRef = useRef<AuthSessionContext | null>(liveSession);
+  liveSessionRef.current = liveSession;
+  const lastRefreshAttemptRef = useRef<RefreshAttemptRecord | null>(null);
+  const inFlightSyncRef = useRef<Promise<void> | null>(null);
+  const prevPathnameRef = useRef<string>(pathname);
+
+  const displayName = liveSession ? getDisplayName(liveSession) : "";
   const isAdminRoute = pathname.startsWith("/admin");
   const isProfileRoute = pathname === "/profile" || pathname.startsWith("/profile/");
   const isCreditsRoute = pathname === "/credits" || pathname.startsWith("/credits/");
 
   useEffect(() => {
+    setLiveSession(session);
+    liveSessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
     setLiveCreditBalance(creditBalance);
   }, [creditBalance]);
+
+  const syncAuthState = useCallback(
+    (checkRemoteVerification = false) => {
+      if (!hasBrowserSupabasePublicEnv()) {
+        return Promise.resolve();
+      }
+      if (inFlightSyncRef.current) {
+        return inFlightSyncRef.current;
+      }
+
+      const promise = (async () => {
+        try {
+          const supabase = createBrowserSupabaseClient();
+          await reconcileAuthSession({
+            serverSession: serverSessionRef.current,
+            liveSession: liveSessionRef.current,
+            lastRefreshAttempt: lastRefreshAttemptRef.current,
+            checkRemoteVerification,
+            getSession: () => supabase.auth.getSession(),
+            getUser: () => supabase.auth.getUser(),
+            onSessionChange: (nextSession) => {
+              liveSessionRef.current = nextSession;
+              setLiveSession(nextSession);
+              if (!nextSession) {
+                setLiveCreditBalance(null);
+              }
+            },
+            onRefreshAttempt: (record) => {
+              lastRefreshAttemptRef.current = record;
+            },
+            onRefresh: () => {
+              router.refresh();
+            },
+          });
+        } catch {
+          // Non-fatal: keep server-rendered session state if browser Supabase client is unavailable.
+        } finally {
+          inFlightSyncRef.current = null;
+        }
+      })();
+
+      inFlightSyncRef.current = promise;
+      return promise;
+    },
+    [router],
+  );
+
+  useEffect(() => {
+    if (!hasBrowserSupabasePublicEnv()) {
+      return;
+    }
+
+    let subscription: { unsubscribe: () => void } | null = null;
+    try {
+      const supabase = createBrowserSupabaseClient();
+      const { data } = supabase.auth.onAuthStateChange((event) => {
+        if (
+          event === "SIGNED_IN" ||
+          event === "SIGNED_OUT" ||
+          event === "USER_UPDATED" ||
+          event === "TOKEN_REFRESHED" ||
+          event === "PASSWORD_RECOVERY" ||
+          event === "INITIAL_SESSION"
+        ) {
+          void syncAuthState(event === "USER_UPDATED");
+        }
+      });
+      subscription = data.subscription;
+    } catch {
+      return;
+    }
+
+    function handleFocusOrPageShow() {
+      void syncAuthState(true);
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        void syncAuthState(true);
+      }
+    }
+
+    window.addEventListener("focus", handleFocusOrPageShow);
+    window.addEventListener("pageshow", handleFocusOrPageShow);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      subscription?.unsubscribe();
+      window.removeEventListener("focus", handleFocusOrPageShow);
+      window.removeEventListener("pageshow", handleFocusOrPageShow);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [syncAuthState]);
+
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      void syncAuthState(false);
+    }
+  }, [pathname, syncAuthState]);
 
   useEffect(() => {
     function handleCreditsUpdated(event: Event) {
@@ -48,7 +167,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
   }, []);
 
   useEffect(() => {
-    if (!session?.isVerified) {
+    if (!liveSession?.isVerified) {
       return;
     }
 
@@ -85,7 +204,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
     return () => {
       cancelled = true;
     };
-  }, [session?.isVerified]);
+  }, [liveSession?.isVerified]);
 
   return (
     <header className="sticky top-0 z-40 h-16 w-full border-b border-[#E5E7EB] bg-[#FFFFFF]">
@@ -126,7 +245,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
         </nav>
 
         <div className="hidden shrink-0 items-center gap-2.5 lg:flex">
-          {!session ? (
+          {!liveSession ? (
             <>
               <Link href="/login" className={buttonVariants({ variant: "secondary", size: "sm" })}>
                 Masuk
@@ -135,7 +254,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
                 AI CV Review ✦
               </Link>
             </>
-          ) : !session.isVerified ? (
+          ) : !liveSession.isVerified ? (
             <>
               <Link
                 href="/verify-email"
@@ -173,7 +292,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
                 </span>
               </Link>
 
-              {session.role === "admin" ? (
+              {liveSession.role === "admin" ? (
                 <Link
                   href="/admin"
                   aria-current={isAdminRoute ? "page" : undefined}
@@ -210,7 +329,13 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
           )}
         </div>
 
-        <MobileNav session={session} creditBalance={liveCreditBalance} />
+        <MobileNav
+          session={liveSession}
+          creditBalance={liveCreditBalance}
+          onDrawerOpen={() => {
+            void syncAuthState(true);
+          }}
+        />
       </div>
     </header>
   );

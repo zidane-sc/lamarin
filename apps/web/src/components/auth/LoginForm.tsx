@@ -61,6 +61,7 @@ export function LoginForm({
       if (error) {
         if (isUnconfirmedEmailError(error.message, error.code)) {
           router.replace(`/verify-email?email=${encodeURIComponent(normalizedEmail)}&sent=1`);
+          router.refresh();
           return;
         }
         onError(formatSupabaseAuthError(error.message, "login", error.code));
@@ -71,6 +72,7 @@ export function LoginForm({
 
       if (!data.user?.email_confirmed_at) {
         router.replace(`/verify-email?email=${encodeURIComponent(normalizedEmail)}&sent=1`);
+        router.refresh();
         return;
       }
 

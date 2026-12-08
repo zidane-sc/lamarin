@@ -105,6 +105,7 @@ export function RegisterForm({
 
       if (!data.session || !data.user?.email_confirmed_at) {
         router.replace(`/verify-email?email=${encodeURIComponent(normalizedEmail)}&sent=1`);
+        router.refresh();
         return;
       }
 
