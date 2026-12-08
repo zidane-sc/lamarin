@@ -1,10 +1,16 @@
 "use client";
 
-import { ArrowRight, Eye, EyeOff, Info, LoaderCircle } from "lucide-react";
+import { ArrowRight, CheckCircle2, Eye, EyeOff, Info, LoaderCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type SyntheticEvent, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { readPendingReferralCode, savePendingReferralCode } from "@/lib/credits/client";
+import {
+  isValidReferralCode,
+  normalizeReferralCode,
+  readPendingReferralCode,
+  savePendingReferralCode,
+  syncPendingReferralCode,
+} from "@/lib/credits/client";
 import { createBrowserSupabaseClient } from "@/lib/supabase/browser";
 import { isValidEmail, MIN_PASSWORD_LENGTH } from "@/lib/validation/auth";
 import { formatSupabaseAuthError } from "./authErrors";
@@ -14,6 +20,9 @@ export interface RegisterFormProps {
   onEmailChange: (value: string) => void;
   safeNext: string;
   initialReferralCode?: string | null;
+  referralCode?: string;
+  onReferralCodeChange?: (value: string) => void;
+  hideReferralField?: boolean;
   isBusy: boolean;
   onSubmittingChange: (submitting: boolean) => void;
   onError: (message: string | null) => void;
@@ -24,14 +33,17 @@ export function RegisterForm({
   onEmailChange,
   safeNext,
   initialReferralCode = null,
+  referralCode,
+  onReferralCodeChange,
+  hideReferralField = false,
   isBusy,
   onSubmittingChange,
   onError,
 }: RegisterFormProps) {
   const router = useRouter();
   const [fullName, setFullName] = useState("");
-  const [referralCodeInput, setReferralCodeInput] = useState(
-    () => initialReferralCode?.trim().toUpperCase() ?? "",
+  const [internalReferralCode, setInternalReferralCode] = useState(() =>
+    initialReferralCode ? normalizeReferralCode(initialReferralCode) : "",
   );
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -39,16 +51,36 @@ export function RegisterForm({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const isControlledReferral = typeof referralCode === "string" && Boolean(onReferralCodeChange);
+  const activeReferralCode = isControlledReferral ? referralCode : internalReferralCode;
+  const normalizedReferral = normalizeReferralCode(activeReferralCode);
+  const hasValidReferral = isValidReferralCode(activeReferralCode);
+
   useEffect(() => {
+    if (isControlledReferral) {
+      return;
+    }
     if (initialReferralCode) {
-      setReferralCodeInput(initialReferralCode.trim().toUpperCase());
+      const normalized = normalizeReferralCode(initialReferralCode);
+      setInternalReferralCode(normalized);
+      syncPendingReferralCode(normalized);
       return;
     }
     const stored = readPendingReferralCode();
     if (stored) {
-      setReferralCodeInput((prev) => (prev.trim().length > 0 ? prev : stored));
+      setInternalReferralCode((prev) => (prev.trim().length > 0 ? prev : stored));
     }
-  }, [initialReferralCode]);
+  }, [initialReferralCode, isControlledReferral]);
+
+  function handleReferralInputChange(rawValue: string) {
+    const upper = rawValue.toUpperCase();
+    if (isControlledReferral && onReferralCodeChange) {
+      onReferralCodeChange(upper);
+      return;
+    }
+    setInternalReferralCode(upper);
+    syncPendingReferralCode(upper);
+  }
 
   async function handleSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,13 +90,13 @@ export function RegisterForm({
 
     const normalizedEmail = email.trim().toLowerCase();
     const trimmedName = fullName.trim();
-    const cleanedReferral = referralCodeInput.trim().toUpperCase();
+    const cleanedReferral = normalizeReferralCode(activeReferralCode);
 
     if (!isValidEmail(normalizedEmail)) {
       onError("Masukkan alamat email aktif yang valid.");
       return;
     }
-    if (cleanedReferral.length > 0 && !/^LMR-[A-Z0-9]{6,10}$/.test(cleanedReferral)) {
+    if (cleanedReferral.length > 0 && !isValidReferralCode(cleanedReferral)) {
       onError("Format kode referral tidak valid. Gunakan format LMR-XXXXXX.");
       return;
     }
@@ -233,28 +265,43 @@ export function RegisterForm({
         </div>
       </div>
 
-      <div>
-        <label
-          htmlFor="auth-register-referral"
-          className="block text-sm font-medium text-[#111827]"
-        >
-          Kode Referral{" "}
-          <span className="font-normal text-[#5B6779]">
-            (opsional · +5 kredit tambahan setelah review CV pertama)
-          </span>
-        </label>
-        <input
-          id="auth-register-referral"
-          name="referralCode"
-          type="text"
-          maxLength={20}
-          value={referralCodeInput}
-          onChange={(event) => setReferralCodeInput(event.target.value.toUpperCase())}
-          disabled={isBusy}
-          placeholder="Contoh: LMR-AB12CD"
-          className="mt-1.5 min-h-[44px] w-full rounded-[9px] border border-[#CBD5E1] bg-white px-3.5 text-sm uppercase text-[#111827] placeholder:normal-case placeholder:text-[#5B6779]/80 focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15 disabled:bg-[#F9FAFB]"
-        />
-      </div>
+      {!hideReferralField ? (
+        <div>
+          <label
+            htmlFor="auth-register-referral"
+            className="block text-sm font-medium text-[#111827]"
+          >
+            Kode Referral{" "}
+            <span className="font-normal text-[#5B6779]">
+              (opsional · +5 kredit tambahan setelah review CV pertama)
+            </span>
+          </label>
+          <input
+            id="auth-register-referral"
+            name="referralCode"
+            type="text"
+            maxLength={20}
+            value={activeReferralCode}
+            onChange={(event) => handleReferralInputChange(event.target.value)}
+            disabled={isBusy}
+            placeholder="Contoh: LMR-AB12CD"
+            className="mt-1.5 min-h-[44px] w-full rounded-[9px] border border-[#CBD5E1] bg-white px-3.5 text-sm uppercase text-[#111827] placeholder:normal-case placeholder:text-[#5B6779]/80 focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/15 disabled:bg-[#F9FAFB]"
+          />
+          {hasValidReferral ? (
+            <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[#0F766E]">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Kode <strong>{normalizedReferral}</strong> siap ditautkan otomatis via Google maupun
+                email.
+              </span>
+            </p>
+          ) : normalizedReferral.length > 0 ? (
+            <p className="mt-1.5 text-xs text-[#B45309]">
+              Format kode harus seperti LMR-AB12CD (6–10 huruf/angka setelah LMR-).
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="flex items-start gap-2.5 rounded-[9px] border border-[#99F6E4] bg-[#F0FDFA] p-3.5 text-xs leading-relaxed text-[#134E4A]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />

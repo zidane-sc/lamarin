@@ -41,12 +41,22 @@ export function setAiSearchConfirmSkipped(skip: boolean): void {
   }
 }
 
+export const REFERRAL_CODE_REGEX = /^LMR-[A-Z0-9]{6,10}$/;
+
+export function normalizeReferralCode(code: string): string {
+  return code.trim().toUpperCase();
+}
+
+export function isValidReferralCode(code: string): boolean {
+  return REFERRAL_CODE_REGEX.test(normalizeReferralCode(code));
+}
+
 export function savePendingReferralCode(code: string): void {
   if (typeof window === "undefined") {
     return;
   }
-  const clean = code.trim().toUpperCase();
-  if (!/^LMR-[A-Z0-9]{6,10}$/.test(clean)) {
+  const clean = normalizeReferralCode(code);
+  if (!REFERRAL_CODE_REGEX.test(clean)) {
     return;
   }
   try {
@@ -61,8 +71,12 @@ export function readPendingReferralCode(): string | null {
     return null;
   }
   try {
-    const raw = window.localStorage.getItem(PENDING_REFERRAL_STORAGE_KEY)?.trim().toUpperCase();
-    return raw && /^LMR-[A-Z0-9]{6,10}$/.test(raw) ? raw : null;
+    const raw = window.localStorage.getItem(PENDING_REFERRAL_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const clean = normalizeReferralCode(raw);
+    return REFERRAL_CODE_REGEX.test(clean) ? clean : null;
   } catch {
     return null;
   }
@@ -77,6 +91,16 @@ export function clearPendingReferralCode(): void {
   } catch {
     // Ignore storage errors
   }
+}
+
+export function syncPendingReferralCode(rawCode: string): "saved" | "cleared" {
+  const clean = normalizeReferralCode(rawCode);
+  if (REFERRAL_CODE_REGEX.test(clean)) {
+    savePendingReferralCode(clean);
+    return "saved";
+  }
+  clearPendingReferralCode();
+  return "cleared";
 }
 
 export async function computeFileSha256Hex(file: Blob): Promise<string | null> {
