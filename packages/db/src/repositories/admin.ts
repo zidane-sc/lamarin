@@ -1502,7 +1502,7 @@ export async function listAdminAuditLogs(
   if (normalizedQuery && normalizedQuery.length > 0) {
     const pattern = `%${escapeLikePattern(normalizedQuery)}%`;
     conditions.push(
-      sql`(${adminAuditLogs.adminEmail} ILIKE ${pattern} ESCAPE '\\' OR ${adminAuditLogs.targetLabel} ILIKE ${pattern} ESCAPE '\\' OR ${adminAuditLogs.summary} ILIKE ${pattern} ESCAPE '\\')`,
+      sql`(${adminAuditLogs.adminEmail} ILIKE ${pattern} ESCAPE '\\' OR ${adminAuditLogs.targetLabel} ILIKE ${pattern} ESCAPE '\\' OR ${adminAuditLogs.targetId} ILIKE ${pattern} ESCAPE '\\' OR ${adminAuditLogs.summary} ILIKE ${pattern} ESCAPE '\\')`,
     );
   }
 

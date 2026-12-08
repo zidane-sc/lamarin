@@ -381,14 +381,16 @@ export function AdminAuditLogsWorkspace({
                 const hasMeta = log.metadataJson && Object.keys(log.metadataJson).length > 0;
 
                 return (
-                  <article key={log.id} className="p-4 sm:px-5 sm:py-4">
+                  <article key={log.id} className="min-w-0 p-4 sm:px-5 sm:py-4">
                     <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <Chip variant={actionMeta.variant}>{actionMeta.label}</Chip>
                         <Chip variant="neutral">
                           {TARGET_TYPE_LABELS[log.targetType] ?? log.targetType}
                         </Chip>
-                        <span className="text-xs font-bold text-[#111827]">{log.targetLabel}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere] text-xs font-bold text-[#111827]">
+                          {log.targetLabel}
+                        </span>
                       </div>
 
                       <span className="shrink-0 text-xs text-[#5B6779]">
@@ -396,13 +398,17 @@ export function AdminAuditLogsWorkspace({
                       </span>
                     </div>
 
-                    <p className="mt-2 text-sm text-[#111827]">{log.summary}</p>
+                    <p className="mt-2 [overflow-wrap:anywhere] text-sm text-[#111827]">
+                      {log.summary}
+                    </p>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5B6779]">
-                      <span>
+                    <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5B6779]">
+                      <span className="min-w-0 [overflow-wrap:anywhere]">
                         Admin: <strong className="text-[#334155]">{log.adminEmail}</strong>
                       </span>
-                      <span className="font-mono text-[11px]">Target ID: {log.targetId}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere] font-mono text-[11px]">
+                        Target ID: {log.targetId}
+                      </span>
                     </div>
 
                     {hasMeta ? (
