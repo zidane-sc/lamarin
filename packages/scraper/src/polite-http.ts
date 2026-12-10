@@ -580,6 +580,7 @@ async function pinnedUndiciFetch(
 ): Promise<Response> {
   const pinnedLookup = createPinnedLookup(validatedRecords);
   const dispatcher = new Agent({
+    allowH2: true,
     connections: 2,
     connect: {
       lookup: pinnedLookup as never,
