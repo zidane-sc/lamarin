@@ -245,3 +245,28 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
 - **Penyelarasan Istilah `"Masukan Pameran"` → `"Masukan"`:**
   - Memperbarui label, judul metadata, pesan error, dan ringkasan audit log di `/admin/feedback` (`AdminFeedbackWorkspace.tsx`, `page.tsx`, `error.tsx`, `/api/admin/feedback*`), `/admin` (`AdminOverviewWorkspace.tsx`), `/feedback`, `/tim`, serta dokumentasi terkait (`docs/PRD.md`, `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/TECHNICAL_PLAN.md`, `docs/DEPLOYMENT.md`, `docs/task-queue.md`, dan `.impeccable/surfaces/docs-design-lamarin-figcraft.md`).
 
+---
+
+## Pembaruan — Default-On Preferensi Loker & Peningkatan UI `/jobs` (`2026-12-11`)
+- **Preferensi Otomatis Aktif by Default (`CatalogSectionServer.tsx` & `query.ts`):**
+  - Saat pengguna terverifikasi membuka `/jobs` tanpa filter URL eksplisit (`hasExplicitCatalogFilterParams` = `false`) dan tanpa `?prefs=off`, SSR langsung menerapkan `buildPreferenceCatalogQuery(userJobPreferences)` pada `listActiveJobs`.
+  - Tautan ber-parameter eksplisit (`/jobs?cluster=...`, `/jobs?q=...`, dst.) tetap dihormati tanpa ditimpa preferensi, sedangkan `?prefs=off` menjaga katalog tetap non-tersaring lintas reload maupun navigasi kembali.
+- **Switch Interaktif ON/OFF & Penanganan State Tanpa Preferensi (`CatalogExplorer.tsx`, `format.ts`, `SearchCapsule.tsx`, `CatalogEmptyState.tsx`, `jobs/page.tsx`):**
+  - Mengganti tombol statis `Terapkan Preferensi` / badge `Preferensi Aktif` menjadi kontrol `role="switch"` (`aria-checked`) agar pengguna dapat langsung menyalakan atau mematikan filter preferensi dalam 1 klik, serta menampilkan indikator `Disesuaikan` ketika filter manual dimodifikasi.
+  - Menangani pengguna terverifikasi yang belum memiliki preferensi melalui banner onboarding ringkas yang dapat ditutup (`localStorage`): 1 kartu terpadu (`Atur Preferensi` + `Unggah CV`) jika belum memiliki CV maupun preferensi, strip `Belum ada preferensi kerja` jika sudah memiliki CV, dan strip info target gaji jika hanya `preferredSalaryMin` yang terisi.
+  - Merapikan padding header `/jobs`, menyembunyikan baris `Populer:` di `SearchCapsule` saat preferensi atau filter sedang aktif (`hideQuickPresets`), serta menambahkan CTA utama `Matikan Preferensi & Lihat Semua Loker` di `CatalogEmptyState` ketika preferensi menghasilkan 0 hasil.
+- **Verifikasi & Uji Coba:**
+  - `pnpm lint` (`biome check .`, `381` file): **0 error**.
+  - `pnpm typecheck` (`packages/db`, `packages/ai`, `packages/scraper`, `apps/web`): **lulus tanpa error**.
+  - `pnpm test` (`55` file, `640` tests: `151` db, `86` ai, `103` scraper, `300` web — termasuk `catalog-preferences-default.test.ts` serta kasus uji baru di `catalog-query.test.ts` dan `profile-preferences-ui.test.ts`): **seluruhnya lulus**.
+  - `pnpm build` (`Next.js 16.5.0` Turbopack): **sukses**.
+  - **Uji Browser Playwright Lokal (`http://127.0.0.1:3100/jobs`, `/api/health` DB `200 OK` `47ms`):**
+    - **Desktop (`1440×900`):** status `200`, `12` kartu tampil, `scrollWidth <= innerWidth` (`overflow_x: false`), klik tab klaster `Software & IT` (`/api/jobs` `200 OK`, menyembunyikan `Populer:`), pencarian `xyznonexistentjob999` menampilkan `CatalogEmptyState` (`/api/jobs` `200 OK`), tombol `Atur Ulang Semua Filter` memulihkan `12` kartu & `Populer:` (`/api/jobs` `200 OK`), perpindahan tab `Pencarian Pintar AI` ↔ `Cari Katalog · Gratis` berjalan mulus, `0` page error, `0` response `5xx`. *(Catatan lokal: prefetch `<Link href="/cv">` di `127.0.0.1:3100` memicu 1 log CSP `connect-src` dari redirect origin produksi karena build tidak memakai `.env.production.local` saat kompilasi).*
+    - **Mobile (`390×844`):** status `200`, `12` kartu tampil, `overflow_x: false`, drawer filter mobile (`role="dialog"`) terbuka dan tertutup bersih, `0` page error, `0` response `5xx`.
+  - **Uji Browser Playwright Terverifikasi E2E (`http://127.0.0.1:3100`, akun QA sementara dengan izin pengguna lalu dihapus bersih `DELETE /auth/v1/admin/users/{id}` → `200 OK`):**
+    - Login via `/login?next=/jobs` → sebelum preferensi diatur tampil 1 strip onboarding terpadu (`Personalisasi katalogmu:` + `Atur Preferensi` + `Unggah CV`).
+    - Simpan preferensi di `/profile?tab=preferensi` (`PATCH /api/profile` `200 OK`: `Backend Engineer`, `Remote`, `Software & IT`) → buka `/jobs` dari navigasi atas: URL bersih `/jobs`, switch `Preferensi Aktif` (`aria-checked="true"`) aktif otomatis by default, `Populer:` tersembunyi, menampilkan `7` kartu lowongan sesuai preferensi.
+    - Klik switch menjadi `Terapkan Preferensi` (`aria-checked="false"`) → URL berubah ke `/jobs?prefs=off`, `Populer:` kembali tampil, reload halaman tetap mempertahankan status nonaktif (`aria-checked="false"`).
+    - Klik tab `Data & Analytics` → badge `Disesuaikan` tampil, klik ulang switch mengembalikan seluruh filter preferensi (`aria-checked="true"`). Hasil akhir: `0` console error, `0` page error, `0` response `5xx`.
+
+

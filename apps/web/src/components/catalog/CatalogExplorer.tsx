@@ -13,6 +13,7 @@ import type {
 import { CREDIT_COSTS } from "@lamarin/db/credits";
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpDown,
   CalendarClock,
   Check,
@@ -42,10 +43,13 @@ import {
   CLUSTER_META,
   countActiveCatalogFilters,
   DEFAULT_CATALOG_FILTER_QUERY,
+  DEFAULT_CATALOG_PAGE_SIZE,
   EMPLOYMENT_TYPE_LABELS,
   EXPERIENCE_LEVEL_SHORT_LABELS,
   getPortalDisplayLabel,
   getVisibleSortGroups,
+  hasAnyCatalogConstraint,
+  isCatalogQueryMatchingPreferences,
   normalizeCatalogRoles,
   PORTAL_KEYS,
   POSTED_WITHIN_OPTIONS,
@@ -148,6 +152,7 @@ export interface CatalogExplorerProps {
   initialHasNextPage: boolean;
   facets: CatalogFacetsDto;
   initialQuery: CatalogFilterQuery;
+  initialPrefsExplicitlyOff?: boolean;
   initialSearchTab?: JobsSearchTab;
   initialAiQuery?: string;
   initialAiQuota?: AiQuotaStatus | null;
@@ -170,6 +175,7 @@ export function CatalogExplorer({
   initialHasNextPage,
   facets,
   initialQuery,
+  initialPrefsExplicitlyOff = false,
   initialSearchTab = "catalog",
   initialAiQuery = "",
   initialAiQuota = null,
@@ -204,9 +210,25 @@ export function CatalogExplorer({
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState<boolean>(false);
   const [cityInput, setCityInput] = useState<string>(initialQuery.city);
   const [nowMs, setNowMs] = useState<number>(initialNowMs);
+  const [prefsExplicitlyOff, setPrefsExplicitlyOff] = useState<boolean>(initialPrefsExplicitlyOff);
+  const [isOnboardingDismissed, setIsOnboardingDismissed] = useState<boolean>(false);
+  const [isCvNudgeDismissed, setIsCvNudgeDismissed] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef<number>(0);
+
+  const resolvedPrefs = useMemo(
+    () =>
+      isVerifiedUser && userJobPreferences
+        ? buildPreferenceCatalogQuery(userJobPreferences, query.sort)
+        : null,
+    [isVerifiedUser, userJobPreferences, query.sort],
+  );
+  const hasActionablePrefs = Boolean(resolvedPrefs?.hasActionablePrefs);
+  const isPreferenceActive = useMemo(
+    () => isCatalogQueryMatchingPreferences(query, resolvedPrefs),
+    [query, resolvedPrefs],
+  );
 
   function syncAiUrl(committedQuery: string) {
     if (typeof window === "undefined") {
@@ -258,6 +280,16 @@ export function CatalogExplorer({
 
   useEffect(() => {
     setNowMs(Date.now());
+    try {
+      setIsOnboardingDismissed(
+        window.localStorage.getItem("lamarin_jobs_onboarding_dismissed_v1") === "1",
+      );
+      setIsCvNudgeDismissed(
+        window.localStorage.getItem("lamarin_jobs_cv_nudge_dismissed_v1") === "1",
+      );
+    } catch {
+      // Ignore storage access errors in restricted browsing modes.
+    }
     return () => {
       abortControllerRef.current?.abort();
     };
@@ -292,16 +324,47 @@ export function CatalogExplorer({
   const activeChips = useMemo(() => buildActiveCatalogChips(query), [query]);
   const hasAnyActiveFilterOrSearch = activeChips.length > 0;
 
-  function syncBrowserUrl(nextQuery: CatalogFilterQuery) {
+  function syncBrowserUrl(
+    nextQuery: CatalogFilterQuery,
+    nextPrefsOff: boolean,
+    nextResolvedPrefs = resolvedPrefs,
+  ) {
     if (typeof window === "undefined") {
       return;
     }
-    const qs = buildCatalogQueryString(nextQuery, { includeCursor: false, includeLimit: true });
+    const isExactPrefMatch = isCatalogQueryMatchingPreferences(nextQuery, nextResolvedPrefs);
+    if (isExactPrefMatch && !nextPrefsOff) {
+      const cleanParams = new URLSearchParams();
+      if (nextQuery.sort !== "featured_recent") {
+        cleanParams.set("sort", nextQuery.sort);
+      }
+      if (typeof nextQuery.limit === "number" && nextQuery.limit !== DEFAULT_CATALOG_PAGE_SIZE) {
+        cleanParams.set("limit", String(nextQuery.limit));
+      }
+      const cleanQs = cleanParams.toString();
+      window.history.replaceState(
+        null,
+        "",
+        cleanQs ? `${window.location.pathname}?${cleanQs}` : window.location.pathname,
+      );
+      return;
+    }
+
+    const params = new URLSearchParams(
+      buildCatalogQueryString(nextQuery, { includeCursor: false, includeLimit: true }),
+    );
+    if (nextPrefsOff && !hasAnyCatalogConstraint(nextQuery)) {
+      params.set("prefs", "off");
+    }
+    const qs = params.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(null, "", nextUrl);
   }
 
-  async function runCatalogFetch(nextQuery: CatalogFilterQuery) {
+  async function runCatalogFetch(
+    nextQuery: CatalogFilterQuery,
+    options: { prefsOff?: boolean } = {},
+  ) {
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -313,9 +376,22 @@ export function CatalogExplorer({
       ...nextQuery,
       cursor: null,
     };
+    const nextResolvedPrefs =
+      isVerifiedUser && userJobPreferences
+        ? buildPreferenceCatalogQuery(userJobPreferences, cleanQuery.sort)
+        : null;
+    const nextPrefsOff =
+      options.prefsOff !== undefined
+        ? options.prefsOff
+        : isCatalogQueryMatchingPreferences(cleanQuery, nextResolvedPrefs)
+          ? false
+          : nextResolvedPrefs?.hasActionablePrefs && !hasAnyCatalogConstraint(cleanQuery)
+            ? true
+            : prefsExplicitlyOff;
 
+    setPrefsExplicitlyOff(nextPrefsOff);
     setQuery(cleanQuery);
-    syncBrowserUrl(cleanQuery);
+    syncBrowserUrl(cleanQuery, nextPrefsOff, nextResolvedPrefs);
     setIsLoadingMore(false);
     setIsRefreshing(true);
     setErrorMessage(null);
@@ -634,9 +710,57 @@ export function CatalogExplorer({
 
   function handleResetAll() {
     setCityInput("");
-    void runCatalogFetch({
-      ...DEFAULT_CATALOG_FILTER_QUERY,
-    });
+    void runCatalogFetch(
+      {
+        ...DEFAULT_CATALOG_FILTER_QUERY,
+        limit: query.limit,
+      },
+      { prefsOff: hasActionablePrefs },
+    );
+  }
+
+  function handleEnablePreferences() {
+    if (!resolvedPrefs?.hasActionablePrefs) {
+      return;
+    }
+    setCityInput(resolvedPrefs.targetCity);
+    void runCatalogFetch(
+      {
+        ...resolvedPrefs.query,
+        limit: query.limit,
+      },
+      { prefsOff: false },
+    );
+  }
+
+  function handleDisablePreferences() {
+    setCityInput("");
+    void runCatalogFetch(
+      {
+        ...DEFAULT_CATALOG_FILTER_QUERY,
+        sort: query.sort,
+        limit: query.limit,
+      },
+      { prefsOff: true },
+    );
+  }
+
+  function handleDismissOnboarding() {
+    setIsOnboardingDismissed(true);
+    try {
+      window.localStorage.setItem("lamarin_jobs_onboarding_dismissed_v1", "1");
+    } catch {
+      // Ignore storage access errors.
+    }
+  }
+
+  function handleDismissCvNudge() {
+    setIsCvNudgeDismissed(true);
+    try {
+      window.localStorage.setItem("lamarin_jobs_cv_nudge_dismissed_v1", "1");
+    } catch {
+      // Ignore storage access errors.
+    }
   }
 
   const showMatchSortOption = personalized || query.sort === "match_desc";
@@ -1044,7 +1168,7 @@ export function CatalogExplorer({
     }
 
     setActiveTab("catalog");
-    syncBrowserUrl(query);
+    syncBrowserUrl(query, prefsExplicitlyOff);
   }
 
   return (
@@ -1057,6 +1181,7 @@ export function CatalogExplorer({
         onCatalogSearchChange={handleSearchChange}
         onQuickPreset={handleQuickPreset}
         isCatalogLoading={isRefreshing}
+        hideQuickPresets={isPreferenceActive || hasAnyActiveFilterOrSearch}
         aiValue={aiSearch.queryInput}
         onAiValueChange={aiSearch.handleQueryInputChange}
         onAiSubmit={aiSearch.submitSearch}
@@ -1185,197 +1310,313 @@ export function CatalogExplorer({
             })}
           </div>
 
-          {/* Saved job preferences quick-apply bar */}
-          {isVerifiedUser &&
-          userJobPreferences &&
-          (userJobPreferences.preferredCity ||
-            userJobPreferences.preferredWorkMode ||
-            userJobPreferences.preferredClusters.length > 0 ||
-            (userJobPreferences.preferredRoles?.length ?? 0) > 0 ||
-            (userJobPreferences.preferredEmploymentTypes?.length ?? 0) > 0 ||
-            (userJobPreferences.preferredSalaryMin ?? null) !== null ||
-            Boolean(userJobPreferences.preferSalaryDisclosed))
-            ? (() => {
-                const resolvedPrefs = buildPreferenceCatalogQuery(userJobPreferences, query.sort);
-                const {
-                  query: prefCatalogQuery,
-                  targetRoles: preferredRoles,
-                  targetCluster,
-                  targetCity,
-                  targetWorkModes,
-                  targetEmploymentTypes,
-                  targetExperienceLevels,
-                  targetHasSalaryOnly,
-                  hasActionablePrefs,
-                } = resolvedPrefs;
-                const preferredSalaryMin = userJobPreferences.preferredSalaryMin ?? null;
+          {/* Saved job preferences toggle bar or onboarding prompt (verified users) */}
+          {isVerifiedUser && resolvedPrefs?.hasActionablePrefs ? (
+            (() => {
+              const {
+                targetRoles: preferredRoles,
+                targetCluster,
+                targetCity,
+                targetEmploymentTypes,
+                targetExperienceLevels,
+                targetHasSalaryOnly,
+              } = resolvedPrefs;
+              const preferredSalaryMin = userJobPreferences?.preferredSalaryMin ?? null;
+              const isCustomized = !isPreferenceActive && hasAnyActiveFilterOrSearch;
 
-                const sameStringSet = (a: readonly string[], b: readonly string[]) =>
-                  a.length === b.length && b.every((item) => a.includes(item));
-                const activeRoleLowerSet = new Set(
-                  query.roles.map((item) => item.trim().toLowerCase()),
+              const summaryParts: string[] = [];
+              if (targetCluster !== "all") {
+                summaryParts.push(CLUSTER_META[targetCluster].label);
+              } else if ((userJobPreferences?.preferredClusters?.length ?? 0) > 1) {
+                summaryParts.push(
+                  (userJobPreferences?.preferredClusters ?? [])
+                    .map((item) => CLUSTER_META[item]?.label ?? item)
+                    .join(" / "),
                 );
-                const targetRoleLowerSet = new Set(
-                  preferredRoles.map((item) => item.trim().toLowerCase()),
+              }
+              if (targetEmploymentTypes.length > 0) {
+                summaryParts.push(
+                  targetEmploymentTypes
+                    .map((item) => EMPLOYMENT_TYPE_LABELS[item] ?? item)
+                    .join(" / "),
                 );
+              }
+              if (targetExperienceLevels.length > 0) {
+                summaryParts.push(
+                  targetExperienceLevels
+                    .map((item) => EXPERIENCE_LEVEL_SHORT_LABELS[item] ?? item)
+                    .join(" / "),
+                );
+              }
+              if (userJobPreferences?.preferredWorkMode) {
+                summaryParts.push(WORK_MODE_LABELS[userJobPreferences.preferredWorkMode]);
+              }
+              if (targetCity) {
+                summaryParts.push(targetCity);
+              }
+              if (targetHasSalaryOnly) {
+                summaryParts.push("Info Gaji");
+              }
+              if (preferredSalaryMin !== null && preferredSalaryMin > 0) {
+                const millions = preferredSalaryMin / 1_000_000;
+                const formattedMillions = Number.isInteger(millions)
+                  ? String(millions)
+                  : millions.toFixed(1).replace(".", ",");
+                summaryParts.push(
+                  preferredSalaryMin >= 1_000_000
+                    ? `Target ≥ Rp ${formattedMillions} jt`
+                    : `Target ≥ Rp ${Math.round(preferredSalaryMin / 1_000)} rb`,
+                );
+              }
+              if (summaryParts.length === 0 && preferredRoles.length > 0) {
+                summaryParts.push(preferredRoles.join(", "));
+              }
 
-                const isPreferenceActive =
-                  hasActionablePrefs &&
-                  query.q.trim().length === 0 &&
-                  activeRoleLowerSet.size === targetRoleLowerSet.size &&
-                  Array.from(targetRoleLowerSet).every((item) => activeRoleLowerSet.has(item)) &&
-                  query.cluster === targetCluster &&
-                  query.city.trim().toLowerCase() === targetCity.toLowerCase() &&
-                  sameStringSet(query.workModes, targetWorkModes) &&
-                  sameStringSet(query.employmentTypes, targetEmploymentTypes) &&
-                  sameStringSet(query.experienceLevels, targetExperienceLevels) &&
-                  query.hasSalaryOnly === targetHasSalaryOnly;
-
-                const summaryParts: string[] = [];
-                if (targetCluster !== "all") {
-                  summaryParts.push(CLUSTER_META[targetCluster].label);
-                } else if ((userJobPreferences.preferredClusters?.length ?? 0) > 1) {
-                  summaryParts.push(
-                    userJobPreferences.preferredClusters
-                      .map((item) => CLUSTER_META[item]?.label ?? item)
-                      .join(" / "),
-                  );
-                }
-                if (targetEmploymentTypes.length > 0) {
-                  summaryParts.push(
-                    targetEmploymentTypes
-                      .map((item) => EMPLOYMENT_TYPE_LABELS[item] ?? item)
-                      .join(" / "),
-                  );
-                }
-                if (targetExperienceLevels.length > 0) {
-                  summaryParts.push(
-                    targetExperienceLevels
-                      .map((item) => EXPERIENCE_LEVEL_SHORT_LABELS[item] ?? item)
-                      .join(" / "),
-                  );
-                }
-                if (userJobPreferences.preferredWorkMode) {
-                  summaryParts.push(WORK_MODE_LABELS[userJobPreferences.preferredWorkMode]);
-                }
-                if (targetCity) {
-                  summaryParts.push(targetCity);
-                }
-                if (targetHasSalaryOnly) {
-                  summaryParts.push("Info Gaji");
-                }
-                if (preferredSalaryMin !== null && preferredSalaryMin > 0) {
-                  const millions = preferredSalaryMin / 1_000_000;
-                  const formattedMillions = Number.isInteger(millions)
-                    ? String(millions)
-                    : millions.toFixed(1).replace(".", ",");
-                  summaryParts.push(
-                    preferredSalaryMin >= 1_000_000
-                      ? `Target ≥ Rp ${formattedMillions} jt`
-                      : `Target ≥ Rp ${Math.round(preferredSalaryMin / 1_000)} rb`,
-                  );
-                }
-                if (summaryParts.length === 0 && preferredRoles.length > 0) {
-                  summaryParts.push(preferredRoles.join(", "));
-                }
-
-                return (
-                  <div className="flex flex-col gap-2.5 rounded-[12px] border border-[#E5E7EB] bg-white px-4 py-3 text-xs shadow-card">
-                    <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
-                      <div className="flex min-w-0 items-center gap-2 text-[#334155]">
-                        <MapPin className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
-                        <p className="min-w-0 truncate">
-                          <span className="font-semibold text-[#111827]">Preferensi kamu:</span>{" "}
-                          <span className="text-[#5B6779]">{summaryParts.join(" · ")}</span>
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        {hasActionablePrefs ? (
-                          <button
-                            type="button"
-                            disabled={isRefreshing || isPreferenceActive}
-                            onClick={() => {
-                              void runCatalogFetch(prefCatalogQuery);
-                            }}
-                            className={cn(
-                              "inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] lg:min-h-[34px]",
-                              isPreferenceActive
-                                ? "cursor-default border-[#86EFAC] bg-[#DCFCE7] text-[#15803D]"
-                                : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]",
-                            )}
-                          >
-                            {isPreferenceActive ? (
-                              <>
-                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Preferensi Aktif</span>
-                              </>
-                            ) : (
-                              <span>Terapkan Preferensi</span>
-                            )}
-                          </button>
-                        ) : null}
-
-                        <Link
-                          href="/profile?tab=preferensi"
-                          className="inline-flex min-h-[44px] items-center px-2 text-xs font-semibold text-[#5B6779] hover:text-[#111827] hover:underline lg:min-h-[34px]"
-                        >
-                          Atur
-                        </Link>
-                      </div>
+              return (
+                <div
+                  className={cn(
+                    "flex flex-col gap-2.5 rounded-[12px] border px-3.5 py-2.5 text-xs shadow-card transition-colors sm:px-4 sm:py-3",
+                    isPreferenceActive
+                      ? "border-[#99F6E4] bg-gradient-to-r from-[#F0FDFA] via-white to-white"
+                      : "border-[#E5E7EB] bg-white",
+                  )}
+                >
+                  <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
+                    <div className="flex min-w-0 items-center gap-2 text-[#334155]">
+                      <SlidersHorizontal
+                        className="h-4 w-4 shrink-0 text-[#0F766E]"
+                        aria-hidden="true"
+                      />
+                      <p className="min-w-0 truncate">
+                        <span className="font-semibold text-[#111827]">Preferensi kamu:</span>{" "}
+                        <span className="text-[#5B6779]">{summaryParts.join(" · ")}</span>
+                      </p>
+                      {isCustomized ? (
+                        <span className="hidden shrink-0 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-2 py-0.5 text-[10.5px] font-semibold text-[#B45309] sm:inline-flex">
+                          Disesuaikan
+                        </span>
+                      ) : null}
                     </div>
 
-                    {preferredRoles.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1F5F9] pt-2">
-                        <span className="text-[11px] font-medium text-[#5B6779]">
-                          Posisi incaran:
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isPreferenceActive}
+                        aria-label={
+                          isPreferenceActive
+                            ? "Matikan filter preferensi"
+                            : "Aktifkan filter preferensi"
+                        }
+                        title={
+                          isPreferenceActive
+                            ? "Klik untuk mematikan filter preferensi dan melihat semua lowongan"
+                            : "Klik untuk menerapkan filter preferensi kamu"
+                        }
+                        disabled={isRefreshing}
+                        onClick={() => {
+                          if (isPreferenceActive) {
+                            handleDisablePreferences();
+                          } else {
+                            handleEnablePreferences();
+                          }
+                        }}
+                        className={cn(
+                          "inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] disabled:cursor-not-allowed disabled:opacity-60 lg:min-h-[34px]",
+                          isPreferenceActive
+                            ? "border-[#86EFAC] bg-[#DCFCE7] text-[#15803D] hover:bg-[#BBF7D0]/60"
+                            : "border-[#99F6E4] bg-[#F0FDFA] text-[#0F766E] hover:bg-[#CCFBF1]",
+                        )}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                            isPreferenceActive ? "bg-[#15803D]" : "bg-[#CBD5E1]",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "inline-block h-3 w-3 rounded-full bg-white shadow-xs transition-transform",
+                              isPreferenceActive ? "translate-x-3.5" : "translate-x-0.5",
+                            )}
+                          />
                         </span>
-                        {preferredRoles.map((role) => {
-                          const roleLower = role.trim().toLowerCase();
-                          const roleActive = query.roles.some(
-                            (item) => item.trim().toLowerCase() === roleLower,
-                          );
-                          return (
-                            <button
-                              key={role}
-                              type="button"
-                              aria-pressed={roleActive}
-                              disabled={isRefreshing}
-                              onClick={() => {
-                                const nextRoles = roleActive
-                                  ? query.roles.filter(
-                                      (item) => item.trim().toLowerCase() !== roleLower,
-                                    )
-                                  : normalizeCatalogRoles([...query.roles, role]);
-                                void runCatalogFetch({
-                                  ...query,
-                                  roles: nextRoles,
-                                });
-                              }}
-                              className={cn(
-                                "inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition-colors lg:min-h-[30px]",
-                                roleActive
-                                  ? "border-[#0F766E] bg-[#0F766E] text-white"
-                                  : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E]",
-                              )}
-                            >
-                              {roleActive ? (
-                                <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
-                              ) : null}
-                              <span>{role}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })()
-            : null}
+                        <span>
+                          {isPreferenceActive ? "Preferensi Aktif" : "Terapkan Preferensi"}
+                        </span>
+                      </button>
 
-          {/* Helpful prompt for verified users without CV yet */}
-          {isVerifiedUser && !personalized ? (
-            <div className="flex flex-col justify-between gap-2 rounded-[12px] border border-[#99F6E4] bg-[#F0FDFA] px-4 py-3 text-xs sm:flex-row sm:items-center">
+                      <Link
+                        href="/profile?tab=preferensi"
+                        className="inline-flex min-h-[44px] items-center px-2 text-xs font-semibold text-[#5B6779] hover:text-[#0F766E] hover:underline lg:min-h-[34px]"
+                      >
+                        Ubah
+                      </Link>
+                    </div>
+                  </div>
+
+                  {preferredRoles.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[#F1F5F9] pt-2">
+                      <span className="text-[11px] font-medium text-[#5B6779]">
+                        Posisi incaran:
+                      </span>
+                      {preferredRoles.map((role) => {
+                        const roleLower = role.trim().toLowerCase();
+                        const roleActive = query.roles.some(
+                          (item) => item.trim().toLowerCase() === roleLower,
+                        );
+                        return (
+                          <button
+                            key={role}
+                            type="button"
+                            aria-pressed={roleActive}
+                            disabled={isRefreshing}
+                            onClick={() => {
+                              const nextRoles = roleActive
+                                ? query.roles.filter(
+                                    (item) => item.trim().toLowerCase() !== roleLower,
+                                  )
+                                : normalizeCatalogRoles([...query.roles, role]);
+                              void runCatalogFetch({
+                                ...query,
+                                roles: nextRoles,
+                              });
+                            }}
+                            className={cn(
+                              "inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-semibold transition-colors lg:min-h-[30px]",
+                              roleActive
+                                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                                : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E]",
+                            )}
+                          >
+                            {roleActive ? (
+                              <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            ) : null}
+                            <span>{role}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()
+          ) : isVerifiedUser &&
+            userJobPreferences?.preferredSalaryMin !== null &&
+            userJobPreferences?.preferredSalaryMin !== undefined &&
+            userJobPreferences.preferredSalaryMin > 0 ? (
+            (() => {
+              const salaryMin = userJobPreferences.preferredSalaryMin;
+              const millions = salaryMin / 1_000_000;
+              const formattedMillions = Number.isInteger(millions)
+                ? String(millions)
+                : millions.toFixed(1).replace(".", ",");
+              const salaryLabel =
+                salaryMin >= 1_000_000
+                  ? `Rp ${formattedMillions} jt`
+                  : `Rp ${Math.round(salaryMin / 1_000)} rb`;
+
+              return (
+                <div className="flex flex-col justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2.5 text-xs shadow-card sm:flex-row sm:items-center sm:px-4">
+                  <div className="flex min-w-0 items-center gap-2 text-[#334155]">
+                    <Wallet className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                    <p className="min-w-0">
+                      <span className="font-semibold text-[#111827]">
+                        Target gaji ≥ {salaryLabel}
+                      </span>{" "}
+                      <span className="text-[#5B6779]">
+                        (ditandai di kartu) · Tambah posisi atau kota agar katalog otomatis
+                        tersaring.
+                      </span>
+                    </p>
+                  </div>
+                  <Link
+                    href="/profile?tab=preferensi"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 font-bold text-[#0F766E] hover:underline lg:min-h-[34px]"
+                  >
+                    <span>Lengkapi Preferensi</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              );
+            })()
+          ) : isVerifiedUser && !isOnboardingDismissed ? (
+            !personalized ? (
+              <div className="flex flex-col justify-between gap-2.5 rounded-[12px] border border-[#99F6E4] bg-[#F0FDFA] px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:px-4">
+                <div className="flex min-w-0 items-start gap-2 text-[#115E59] sm:items-center">
+                  <Sparkles
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E] sm:mt-0"
+                    aria-hidden="true"
+                  />
+                  <p className="min-w-0">
+                    <span className="font-bold text-[#0F766E]">Personalisasi katalogmu:</span> Atur
+                    preferensi posisi &amp; kota agar katalog otomatis tersaring, atau unggah CV
+                    untuk lihat skor kecocokan AI.
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <Link
+                    href="/profile?tab=preferensi"
+                    className="inline-flex min-h-[44px] items-center rounded-lg border border-[#99F6E4] bg-white px-3 font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]/40 lg:min-h-[34px]"
+                  >
+                    Atur Preferensi
+                  </Link>
+                  <Link
+                    href="/cv"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-[#0F766E] px-3 font-semibold text-white transition-colors hover:bg-[#115E59] lg:min-h-[34px]"
+                  >
+                    <span>Unggah CV</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleDismissOnboarding}
+                    aria-label="Sembunyikan saran personalisasi"
+                    className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg text-[#115E59] transition-colors hover:bg-[#CCFBF1]/60 lg:h-8 lg:w-8 lg:min-h-[32px] lg:min-w-[32px]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col justify-between gap-2 rounded-[12px] border border-[#E5E7EB] bg-white px-3.5 py-2.5 text-xs shadow-card sm:flex-row sm:items-center sm:px-4">
+                <div className="flex min-w-0 items-center gap-2 text-[#334155]">
+                  <MapPin className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                  <p className="min-w-0">
+                    <span className="font-semibold text-[#111827]">Belum ada preferensi kerja</span>{" "}
+                    <span className="text-[#5B6779]">
+                      · Atur posisi, kota, &amp; sistem kerja agar lowongan yang pas langsung tampil
+                      otomatis.
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Link
+                    href="/profile?tab=preferensi"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[#99F6E4] bg-[#F0FDFA] px-3 font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] lg:min-h-[34px]"
+                  >
+                    <span>Atur Preferensi</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleDismissOnboarding}
+                    aria-label="Sembunyikan saran preferensi"
+                    className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg text-[#5B6779] transition-colors hover:bg-[#F1F5F9] hover:text-[#111827] lg:h-8 lg:w-8 lg:min-h-[32px] lg:min-w-[32px]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )
+          ) : null}
+
+          {/* Helpful prompt for verified users who already have actionable preferences but no CV yet */}
+          {isVerifiedUser && hasActionablePrefs && !personalized && !isCvNudgeDismissed ? (
+            <div className="flex flex-col justify-between gap-2 rounded-[12px] border border-[#99F6E4] bg-[#F0FDFA] px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:px-4">
               <div className="flex items-center gap-2 text-[#115E59]">
                 <Sparkles className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
                 <span>
@@ -1383,12 +1624,22 @@ export function CatalogExplorer({
                   di studio analisis.
                 </span>
               </div>
-              <Link
-                href="/cv"
-                className="inline-flex min-h-[44px] shrink-0 items-center font-bold text-[#0F766E] hover:underline lg:min-h-[36px]"
-              >
-                Buka AI CV Review →
-              </Link>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Link
+                  href="/cv"
+                  className="inline-flex min-h-[44px] shrink-0 items-center font-bold text-[#0F766E] hover:underline lg:min-h-[34px]"
+                >
+                  Buka AI CV Review →
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleDismissCvNudge}
+                  aria-label="Sembunyikan ajakan unggah CV"
+                  className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg text-[#115E59] transition-colors hover:bg-[#CCFBF1]/60 lg:h-8 lg:w-8 lg:min-h-[32px] lg:min-w-[32px]"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -1526,6 +1777,8 @@ export function CatalogExplorer({
               ) : !isRefreshing && jobs.length === 0 && !errorMessage ? (
                 <CatalogEmptyState
                   query={query}
+                  isPreferenceActive={isPreferenceActive}
+                  onDisablePreferences={hasActionablePrefs ? handleDisablePreferences : undefined}
                   onClearCity={() => handleSelectCity("")}
                   onRemoveFilter={handleRemoveFilter}
                   onResetAll={handleResetAll}

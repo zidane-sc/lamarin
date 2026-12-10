@@ -343,6 +343,31 @@ export function searchParamsRecordToUrlParams(
   return urlParams;
 }
 
+const EXPLICIT_CATALOG_FILTER_KEYS = [
+  "q",
+  "role",
+  "roles",
+  "cluster",
+  "type",
+  "types",
+  "level",
+  "levels",
+  "mode",
+  "modes",
+  "source",
+  "sources",
+  "city",
+  "featured",
+  "has_salary",
+  "posted_days",
+] as const;
+
+export function hasExplicitCatalogFilterParams(params: URLSearchParams): boolean {
+  return EXPLICIT_CATALOG_FILTER_KEYS.some((key) =>
+    params.getAll(key).some((value) => value.trim().length > 0),
+  );
+}
+
 export const getCachedCatalogFacets: () => Promise<CatalogFacetsDto> = unstable_cache(
   async () => getCatalogFacets(),
   ["lamarin-catalog-facets-v2"],

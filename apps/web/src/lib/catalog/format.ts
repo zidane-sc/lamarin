@@ -475,6 +475,41 @@ export function buildPreferenceCatalogQuery(
   };
 }
 
+export function isCatalogQueryMatchingPreferences(
+  query: CatalogFilterQuery,
+  resolvedPrefs: ResolvedPreferenceCatalogFilter | null,
+): boolean {
+  if (!resolvedPrefs?.hasActionablePrefs) {
+    return false;
+  }
+  if (
+    query.q.trim().length > 0 ||
+    query.featuredOnly ||
+    query.postedWithinDays !== null ||
+    query.sourcePortals.length > 0
+  ) {
+    return false;
+  }
+
+  const sameStringSet = (a: readonly string[], b: readonly string[]) =>
+    a.length === b.length && b.every((item) => a.includes(item));
+  const activeRoleLowerSet = new Set(query.roles.map((item) => item.trim().toLowerCase()));
+  const targetRoleLowerSet = new Set(
+    resolvedPrefs.targetRoles.map((item) => item.trim().toLowerCase()),
+  );
+
+  return (
+    activeRoleLowerSet.size === targetRoleLowerSet.size &&
+    Array.from(targetRoleLowerSet).every((item) => activeRoleLowerSet.has(item)) &&
+    query.cluster === resolvedPrefs.targetCluster &&
+    query.city.trim().toLowerCase() === resolvedPrefs.targetCity.toLowerCase() &&
+    sameStringSet(query.workModes, resolvedPrefs.targetWorkModes) &&
+    sameStringSet(query.employmentTypes, resolvedPrefs.targetEmploymentTypes) &&
+    sameStringSet(query.experienceLevels, resolvedPrefs.targetExperienceLevels) &&
+    query.hasSalaryOnly === resolvedPrefs.targetHasSalaryOnly
+  );
+}
+
 export function formatEmploymentExperienceText(
   employmentType: EmploymentType,
   experienceLevel: string,

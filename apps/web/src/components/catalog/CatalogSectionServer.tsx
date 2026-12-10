@@ -10,8 +10,10 @@ import {
 } from "@lamarin/db";
 import type { JobsSearchTab } from "@/components/catalog/SearchCapsule";
 import { getAuthSessionContext } from "@/lib/auth";
+import { buildPreferenceCatalogQuery } from "@/lib/catalog/format";
 import {
   getCachedCatalogFacets,
+  hasExplicitCatalogFilterParams,
   parseCatalogSearchParams,
   searchParamsRecordToUrlParams,
 } from "@/lib/catalog/query";
@@ -75,12 +77,15 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
   const initialSearchTab: JobsSearchTab = rawTab === "ai" ? "ai" : "catalog";
   const initialAiQuery =
     initialSearchTab === "ai" ? (urlParams.get("q") ?? "").trim().slice(0, 300) : "";
+  const initialPrefsExplicitlyOff = (urlParams.get("prefs") ?? "").trim().toLowerCase() === "off";
 
   const catalogUrlParams = new URLSearchParams(urlParams);
   catalogUrlParams.delete("tab");
+  catalogUrlParams.delete("prefs");
   if (initialSearchTab === "ai") {
     catalogUrlParams.delete("q");
   }
+  const hasExplicitUrlFilters = hasExplicitCatalogFilterParams(catalogUrlParams);
   const parsedQuery = parseCatalogSearchParams(catalogUrlParams, { strict: false });
 
   const session = await getAuthSessionContext().catch(() => null);
@@ -109,21 +114,38 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
     : [null, null, null, null];
   const activeCvId = activeCvRef?.id ?? null;
 
+  let effectiveQuery = parsedQuery;
+  if (
+    session?.isVerified &&
+    userJobPreferences &&
+    !initialPrefsExplicitlyOff &&
+    !hasExplicitUrlFilters
+  ) {
+    const resolvedPrefs = buildPreferenceCatalogQuery(userJobPreferences, parsedQuery.sort);
+    if (resolvedPrefs.hasActionablePrefs) {
+      effectiveQuery = {
+        ...resolvedPrefs.query,
+        cursor: parsedQuery.cursor,
+        limit: parsedQuery.limit,
+      };
+    }
+  }
+
   const [jobsResult, facetsResult, nlSearchConfig] = await Promise.allSettled([
     listActiveJobs({
-      q: parsedQuery.q,
-      roles: parsedQuery.roles,
-      cluster: parsedQuery.cluster,
-      employmentTypes: parsedQuery.employmentTypes,
-      experienceLevels: parsedQuery.experienceLevels,
-      workModes: parsedQuery.workModes,
-      sourcePortals: parsedQuery.sourcePortals,
-      city: parsedQuery.city,
-      featuredOnly: parsedQuery.featuredOnly,
-      hasSalaryOnly: parsedQuery.hasSalaryOnly,
-      postedWithinDays: parsedQuery.postedWithinDays,
-      sort: parsedQuery.sort,
-      limit: parsedQuery.limit,
+      q: effectiveQuery.q,
+      roles: effectiveQuery.roles,
+      cluster: effectiveQuery.cluster,
+      employmentTypes: effectiveQuery.employmentTypes,
+      experienceLevels: effectiveQuery.experienceLevels,
+      workModes: effectiveQuery.workModes,
+      sourcePortals: effectiveQuery.sourcePortals,
+      city: effectiveQuery.city,
+      featuredOnly: effectiveQuery.featuredOnly,
+      hasSalaryOnly: effectiveQuery.hasSalaryOnly,
+      postedWithinDays: effectiveQuery.postedWithinDays,
+      sort: effectiveQuery.sort,
+      limit: effectiveQuery.limit,
       diversifyCompanies: true,
       activeCvId,
       activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
@@ -158,7 +180,8 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       initialNextCursor={initialNextCursor}
       initialHasNextPage={initialHasNextPage}
       facets={facets}
-      initialQuery={parsedQuery}
+      initialQuery={effectiveQuery}
+      initialPrefsExplicitlyOff={initialPrefsExplicitlyOff}
       initialSearchTab={initialSearchTab}
       initialAiQuery={initialAiQuery}
       initialAiQuota={initialAiQuota}

@@ -64,6 +64,7 @@ export interface SearchCapsuleProps {
   onCatalogSearchChange: (q: string) => void;
   onQuickPreset?: (preset: QuickSearchPreset) => void;
   isCatalogLoading?: boolean;
+  hideQuickPresets?: boolean;
   aiValue: string;
   onAiValueChange: (q: string) => void;
   onAiSubmit: () => void;
@@ -93,6 +94,7 @@ export function SearchCapsule({
   onCatalogSearchChange,
   onQuickPreset,
   isCatalogLoading = false,
+  hideQuickPresets = false,
   aiValue,
   onAiValueChange,
   onAiSubmit,
@@ -516,7 +518,7 @@ export function SearchCapsule({
       </div>
 
       {/* Quick search pills (Catalog mode) */}
-      {!isAiTab ? (
+      {!isAiTab && !hideQuickPresets ? (
         <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:gap-2 md:overflow-visible md:pb-0">
           <span className="shrink-0 text-xs font-medium text-[#5B6779]">Populer:</span>
           {QUICK_SEARCH_PRESETS.map((preset) => (

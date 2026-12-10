@@ -21,7 +21,11 @@ import { CatalogExplorer } from "@/components/catalog/CatalogExplorer";
 import { MonogramJobCard } from "@/components/catalog/MonogramJobCard";
 import { CvReviewStudio } from "@/components/cv/CvReviewStudio";
 import { ProfileWorkspace } from "@/components/profile/ProfileWorkspace";
-import { type CatalogJobCardItem, DEFAULT_CATALOG_FILTER_QUERY } from "@/lib/catalog/format";
+import {
+  buildPreferenceCatalogQuery,
+  type CatalogJobCardItem,
+  DEFAULT_CATALOG_FILTER_QUERY,
+} from "@/lib/catalog/format";
 import type { ProfileOverviewDto } from "@/lib/profile/overview";
 
 const EMPTY_FACETS: CatalogFacetsDto = {
@@ -197,6 +201,121 @@ describe("Expanded Job Preferences UI integration", () => {
     expect(html).toContain("Sesuai target");
     expect(html).toContain("Di bawah target");
     expect(html).toContain("Gaji tidak ditampilkan");
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-checked="false"');
+    expect(html).toContain("Disesuaikan");
+  });
+
+  it("renders active preference switch ON and preference empty-state escape CTA when preferences match", () => {
+    const prefQuery = buildPreferenceCatalogQuery(SAMPLE_PREFS).query;
+
+    const activeHtml = renderToStaticMarkup(
+      createElement(CatalogExplorer, {
+        initialJobs: [makeJob()],
+        initialNextCursor: null,
+        initialHasNextPage: false,
+        facets: EMPTY_FACETS,
+        initialQuery: prefQuery,
+        isAuthenticated: true,
+        isVerifiedUser: true,
+        userEmail: "budi@example.com",
+        userJobPreferences: SAMPLE_PREFS,
+        initialNowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+      }),
+    );
+
+    expect(activeHtml).toContain('role="switch"');
+    expect(activeHtml).toContain('aria-checked="true"');
+    expect(activeHtml).toContain("Preferensi Aktif");
+    expect(activeHtml).toContain("Matikan filter preferensi");
+    expect(activeHtml).not.toContain("Populer:");
+
+    const emptyPrefHtml = renderToStaticMarkup(
+      createElement(CatalogExplorer, {
+        initialJobs: [],
+        initialNextCursor: null,
+        initialHasNextPage: false,
+        facets: EMPTY_FACETS,
+        initialQuery: prefQuery,
+        isAuthenticated: true,
+        isVerifiedUser: true,
+        userEmail: "budi@example.com",
+        userJobPreferences: SAMPLE_PREFS,
+        initialNowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+      }),
+    );
+
+    expect(emptyPrefHtml).toContain("Belum ada lowongan yang pas dengan preferensi kamu");
+    expect(emptyPrefHtml).toContain("Matikan Preferensi &amp; Lihat Semua Loker");
+  });
+
+  it("renders unified onboarding or salary-only nudge cleanly when verified user has no actionable preferences", () => {
+    const noPrefsNoCvHtml = renderToStaticMarkup(
+      createElement(CatalogExplorer, {
+        initialJobs: [makeJob()],
+        initialNextCursor: null,
+        initialHasNextPage: false,
+        facets: EMPTY_FACETS,
+        initialQuery: DEFAULT_CATALOG_FILTER_QUERY,
+        isAuthenticated: true,
+        isVerifiedUser: true,
+        initialPersonalized: false,
+        userJobPreferences: null,
+        initialNowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+      }),
+    );
+
+    expect(noPrefsNoCvHtml).toContain("Personalisasi katalogmu:");
+    expect(noPrefsNoCvHtml).toContain("Atur Preferensi");
+    expect(noPrefsNoCvHtml).toContain("Unggah CV");
+    expect(noPrefsNoCvHtml).not.toContain("Buka AI CV Review");
+
+    const noPrefsWithCvHtml = renderToStaticMarkup(
+      createElement(CatalogExplorer, {
+        initialJobs: [makeJob()],
+        initialNextCursor: null,
+        initialHasNextPage: false,
+        facets: EMPTY_FACETS,
+        initialQuery: DEFAULT_CATALOG_FILTER_QUERY,
+        isAuthenticated: true,
+        isVerifiedUser: true,
+        initialPersonalized: true,
+        userJobPreferences: null,
+        initialNowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+      }),
+    );
+
+    expect(noPrefsWithCvHtml).toContain("Belum ada preferensi kerja");
+    expect(noPrefsWithCvHtml).toContain("Atur Preferensi");
+    expect(noPrefsWithCvHtml).not.toContain("Personalisasi katalogmu:");
+
+    const salaryOnlyHtml = renderToStaticMarkup(
+      createElement(CatalogExplorer, {
+        initialJobs: [makeJob()],
+        initialNextCursor: null,
+        initialHasNextPage: false,
+        facets: EMPTY_FACETS,
+        initialQuery: DEFAULT_CATALOG_FILTER_QUERY,
+        isAuthenticated: true,
+        isVerifiedUser: true,
+        initialPersonalized: true,
+        userJobPreferences: {
+          preferredCity: null,
+          preferredWorkMode: null,
+          preferredClusters: [],
+          preferredRoles: [],
+          preferredEmploymentTypes: [],
+          preferredExperienceLevels: [],
+          preferredSalaryMin: 8_000_000,
+          preferSalaryDisclosed: false,
+        },
+        initialNowMs: Date.parse("2026-12-06T12:00:00.000Z"),
+      }),
+    );
+
+    expect(salaryOnlyHtml).toContain("Target gaji ≥ Rp 8 jt");
+    expect(salaryOnlyHtml).toContain("Lengkapi Preferensi");
+    expect(salaryOnlyHtml).not.toContain('role="switch"');
   });
 
   it("keeps non-IDR or undisclosed salaries clean without false target warnings on MonogramJobCard", () => {

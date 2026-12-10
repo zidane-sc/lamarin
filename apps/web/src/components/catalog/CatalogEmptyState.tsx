@@ -117,6 +117,8 @@ export function buildActiveCatalogChips(query: CatalogFilterQuery): ActiveCatalo
 
 export interface CatalogEmptyStateProps {
   query: CatalogFilterQuery;
+  isPreferenceActive?: boolean;
+  onDisablePreferences?: () => void;
   onClearCity: () => void;
   onRemoveFilter: (removal: CatalogFilterRemoval) => void;
   onResetAll: () => void;
@@ -124,6 +126,8 @@ export interface CatalogEmptyStateProps {
 
 export function CatalogEmptyState({
   query,
+  isPreferenceActive = false,
+  onDisablePreferences,
   onClearCity,
   onRemoveFilter,
   onResetAll,
@@ -138,11 +142,14 @@ export function CatalogEmptyState({
       </div>
 
       <h3 className="mt-4 text-lg font-bold tracking-tight text-[#111827]">
-        Belum ada lowongan yang pas dengan filter ini
+        {isPreferenceActive
+          ? "Belum ada lowongan yang pas dengan preferensi kamu"
+          : "Belum ada lowongan yang pas dengan filter ini"}
       </h3>
       <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-[#5B6779]">
-        Klik ikon × pada filter di bawah untuk melonggarkan pencarian, atau gunakan AI CV Review
-        untuk mencocokkan profilmu langsung dengan lowongan aktif.
+        {isPreferenceActive
+          ? "Matikan filter preferensi sementara untuk melihat semua lowongan aktif, atau lepas beberapa filter di bawah."
+          : "Klik ikon × pada filter di bawah untuk melonggarkan pencarian, atau gunakan AI CV Review untuk mencocokkan profilmu langsung dengan lowongan aktif."}
       </p>
 
       {activeChips.length > 0 ? (
@@ -163,9 +170,20 @@ export function CatalogEmptyState({
       ) : null}
 
       <div className="mt-6 flex flex-col items-center justify-center gap-2.5 sm:flex-row sm:flex-wrap">
-        {hasCityFilter ? (
+        {isPreferenceActive && onDisablePreferences ? (
           <Button
             variant="primary"
+            size="lg"
+            onClick={onDisablePreferences}
+            className="min-h-[44px] w-full sm:w-auto"
+          >
+            Matikan Preferensi &amp; Lihat Semua Loker
+          </Button>
+        ) : null}
+
+        {hasCityFilter ? (
+          <Button
+            variant={isPreferenceActive && onDisablePreferences ? "secondary" : "primary"}
             size="lg"
             onClick={onClearCity}
             className="min-h-[44px] w-full sm:w-auto"
@@ -175,7 +193,9 @@ export function CatalogEmptyState({
         ) : null}
 
         <Button
-          variant={hasCityFilter ? "secondary" : "primary"}
+          variant={
+            (isPreferenceActive && onDisablePreferences) || hasCityFilter ? "secondary" : "primary"
+          }
           size="lg"
           onClick={onResetAll}
           className="min-h-[44px] w-full sm:w-auto"

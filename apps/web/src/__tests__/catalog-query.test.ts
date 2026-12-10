@@ -8,6 +8,7 @@ import {
   formatRelativeAgeId,
   formatSalaryRangeText,
   getVisibleSortGroups,
+  hasExplicitCatalogFilterParams,
   InvalidCatalogQueryError,
   PORTAL_LABELS,
   parseCatalogSearchParams,
@@ -469,5 +470,54 @@ describe("catalog query parser & formatters", () => {
     const personalizedOptions = getVisibleSortGroups(true).flatMap((group) => group.options);
     expect(personalizedOptions).toContain("match_desc");
     expect(personalizedOptions).toHaveLength(12);
+  });
+
+  it("detects explicit catalog filter params and exact preference matches accurately", () => {
+    expect(hasExplicitCatalogFilterParams(new URLSearchParams(""))).toBe(false);
+    expect(hasExplicitCatalogFilterParams(new URLSearchParams("prefs=off"))).toBe(false);
+    expect(hasExplicitCatalogFilterParams(new URLSearchParams("sort=salary_desc"))).toBe(false);
+    expect(hasExplicitCatalogFilterParams(new URLSearchParams("cluster=software-it"))).toBe(true);
+    expect(hasExplicitCatalogFilterParams(new URLSearchParams("q=golang"))).toBe(true);
+    expect(hasExplicitCatalogFilterParams(new URLSearchParams("city=Bandung"))).toBe(true);
+    expect(hasExplicitCatalogFilterParams(new URLSearchParams("mode=remote"))).toBe(true);
+
+    const resolved = formatModule.buildPreferenceCatalogQuery({
+      preferredRoles: ["Backend Engineer"],
+      preferredClusters: ["software-it"],
+      preferredCity: "Bandung",
+      preferredWorkMode: "remote",
+      preferredEmploymentTypes: ["full_time"],
+      preferredExperienceLevels: ["junior"],
+      preferSalaryDisclosed: true,
+    });
+
+    expect(formatModule.isCatalogQueryMatchingPreferences(resolved.query, resolved)).toBe(true);
+    expect(
+      formatModule.isCatalogQueryMatchingPreferences({ ...resolved.query, q: "go" }, resolved),
+    ).toBe(false);
+    expect(
+      formatModule.isCatalogQueryMatchingPreferences(
+        { ...resolved.query, featuredOnly: true },
+        resolved,
+      ),
+    ).toBe(false);
+    expect(
+      formatModule.isCatalogQueryMatchingPreferences(
+        { ...resolved.query, postedWithinDays: 7 },
+        resolved,
+      ),
+    ).toBe(false);
+    expect(
+      formatModule.isCatalogQueryMatchingPreferences(
+        { ...resolved.query, sourcePortals: ["glints"] },
+        resolved,
+      ),
+    ).toBe(false);
+    expect(
+      formatModule.isCatalogQueryMatchingPreferences(
+        { ...resolved.query, city: "Jakarta" },
+        resolved,
+      ),
+    ).toBe(false);
   });
 });
