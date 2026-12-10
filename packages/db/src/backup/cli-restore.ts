@@ -1,0 +1,210 @@
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  assertDirectBackupUrl,
+  assertEncryptionPassphrase,
+  type BackupManifest,
+  decryptFileOpenSsl,
+  isRemoteSupabaseHost,
+  preparePgCliEnv,
+  reassembleFileChunks,
+  redactDbUrl,
+  resolveInputParts,
+  runCliCommand,
+  sanitizeDbError,
+  sha256File,
+  validateDumpToc,
+} from "./core";
+
+export interface RestoreCliOptions {
+  inputPath: string;
+  dryRun: boolean;
+  clean: boolean;
+  includeAuth: boolean;
+  allowRemote: boolean;
+  confirmRestore: string | null;
+  targetUrl?: string;
+}
+
+export function parseRestoreArgs(argv: readonly string[]): RestoreCliOptions {
+  let inputPath = "";
+  let dryRun = false;
+  let clean = false;
+  let includeAuth = false;
+  let allowRemote = false;
+  let confirmRestore: string | null = null;
+  let targetUrl: string | undefined;
+
+  for (const arg of argv) {
+    if (arg.startsWith("--file=")) {
+      inputPath = arg.slice("--file=".length).trim();
+    } else if (arg === "--dry-run") {
+      dryRun = true;
+    } else if (arg === "--clean") {
+      clean = true;
+    } else if (arg === "--include-auth") {
+      includeAuth = true;
+    } else if (arg === "--allow-remote") {
+      allowRemote = true;
+    } else if (arg.startsWith("--confirm-restore=")) {
+      confirmRestore = arg.slice("--confirm-restore=".length).trim();
+    } else if (arg.startsWith("--target-url=")) {
+      targetUrl = arg.slice("--target-url=".length).trim();
+    }
+  }
+
+  if (!inputPath) {
+    throw new Error(
+      "Missing --file=<path-to-.tar.gz.enc-or-.part000-or-dir>. Example: pnpm db:restore -- --file=./backups/lamarin-backup.tar.gz.enc --dry-run",
+    );
+  }
+
+  const baseCwd = process.env.INIT_CWD || process.cwd();
+  return {
+    inputPath: path.resolve(baseCwd, inputPath),
+    dryRun,
+    clean,
+    includeAuth,
+    allowRemote,
+    confirmRestore,
+    targetUrl,
+  };
+}
+
+export async function runRestoreCli(options: RestoreCliOptions): Promise<{
+  manifest: BackupManifest;
+  restored: boolean;
+}> {
+  const encryptionKey = assertEncryptionPassphrase(process.env.BACKUP_ENCRYPTION_KEY);
+  const parts = await resolveInputParts(options.inputPath);
+  const workDir = await mkdtemp(path.join(os.tmpdir(), "lamarin-db-restore-"));
+
+  try {
+    let encryptedPath = parts[0] ?? "";
+    if (parts.length > 1) {
+      encryptedPath = path.join(workDir, "reassembled.tar.gz.enc");
+      console.log(`[db:restore] reassembling ${parts.length} parts...`);
+      await reassembleFileChunks(parts, encryptedPath);
+    }
+
+    const tarPath = path.join(workDir, "backup.tar.gz");
+    await decryptFileOpenSsl(encryptedPath, tarPath, encryptionKey);
+
+    const extractDir = path.join(workDir, "extracted");
+    await mkdir(extractDir, { recursive: true });
+    const untarRes = await runCliCommand("tar", ["-xzf", tarPath, "-C", extractDir]);
+    if (untarRes.exitCode !== 0) {
+      throw new Error(`tar extraction failed: ${untarRes.stderr.trim()}`);
+    }
+
+    const manifestRaw = await readFile(path.join(extractDir, "manifest.json"), "utf8");
+    const manifest = JSON.parse(manifestRaw) as BackupManifest;
+    const publicDumpPath = path.join(extractDir, manifest.publicDumpFilename);
+
+    const actualPublicSha = await sha256File(publicDumpPath);
+    if (actualPublicSha !== manifest.publicDumpSha256) {
+      throw new Error(
+        `SHA-256 mismatch for ${manifest.publicDumpFilename}: expected ${manifest.publicDumpSha256}, got ${actualPublicSha}`,
+      );
+    }
+
+    const tocRes = await runCliCommand("pg_restore", ["--list", publicDumpPath]);
+    if (tocRes.exitCode !== 0) {
+      throw new Error(`pg_restore --list failed: ${tocRes.stderr.trim()}`);
+    }
+    const tocValidation = validateDumpToc(tocRes.stdout);
+    if (!tocValidation.ok) {
+      throw new Error(
+        `Backup TOC verification failed: missing tables ${tocValidation.missingTables.join(", ")}`,
+      );
+    }
+
+    console.log(
+      `[db:restore] verified archive: created=${manifest.createdAtUtc}, tocEntries=${tocValidation.lineCount}, jobs=${manifest.tableCounts.jobs ?? "n/a"}, profiles=${manifest.tableCounts.profiles ?? "n/a"}`,
+    );
+
+    if (options.dryRun) {
+      console.log("[db:restore] --dry-run enabled; no database changes were applied.");
+      return { manifest, restored: false };
+    }
+
+    const targetUrl = assertDirectBackupUrl(
+      options.targetUrl ?? process.env.DIRECT_URL ?? process.env.DATABASE_URL,
+    );
+
+    if (
+      isRemoteSupabaseHost(targetUrl) &&
+      (!options.allowRemote || options.confirmRestore !== "LAMARIN_RESTORE")
+    ) {
+      throw new Error(
+        "Refusing to restore directly to a remote Supabase host without both --allow-remote and --confirm-restore=LAMARIN_RESTORE.",
+      );
+    }
+
+    console.log(`[db:restore] restoring public schema to ${redactDbUrl(targetUrl)}...`);
+    const pgEnv = await preparePgCliEnv(targetUrl);
+
+    try {
+      const restoreArgs = [
+        "--no-owner",
+        "--no-privileges",
+        "--exit-on-error",
+        "--dbname",
+        targetUrl,
+      ];
+      if (options.clean) {
+        restoreArgs.push("--clean", "--if-exists");
+      }
+      restoreArgs.push(publicDumpPath);
+
+      const restoreRes = await runCliCommand("pg_restore", restoreArgs, { env: pgEnv.env });
+      if (restoreRes.exitCode !== 0) {
+        throw new Error(
+          `pg_restore failed (exit ${restoreRes.exitCode}): ${sanitizeDbError(restoreRes.stderr.trim(), targetUrl)}`,
+        );
+      }
+
+      if (options.includeAuth && manifest.authDumpFilename) {
+        const authSqlPath = path.join(extractDir, manifest.authDumpFilename);
+        if (manifest.authDumpSha256) {
+          const actualAuthSha = await sha256File(authSqlPath);
+          if (actualAuthSha !== manifest.authDumpSha256) {
+            throw new Error(`SHA-256 mismatch for ${manifest.authDumpFilename}`);
+          }
+        }
+        const psqlRes = await runCliCommand(
+          "psql",
+          ["--set", "ON_ERROR_STOP=1", "--dbname", targetUrl, "--file", authSqlPath],
+          { env: pgEnv.env },
+        );
+        if (psqlRes.exitCode !== 0) {
+          throw new Error(
+            `auth SQL restore failed: ${sanitizeDbError(psqlRes.stderr.trim(), targetUrl)}`,
+          );
+        }
+        console.log("[db:restore] restored optional auth.users/auth.identities rows");
+      }
+    } finally {
+      await pgEnv.cleanup();
+    }
+
+    console.log("[db:restore] database restore completed successfully.");
+    return { manifest, restored: true };
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
+
+const isCliEntry =
+  typeof process.argv[1] === "string" &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isCliEntry) {
+  const options = parseRestoreArgs(process.argv.slice(2));
+  runRestoreCli(options).catch((error: unknown) => {
+    console.error("[db:restore] failed:", error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

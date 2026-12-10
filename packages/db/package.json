@@ -14,7 +14,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/migrate.ts"
+    "db:migrate": "tsx src/migrate.ts",
+    "db:backup": "tsx src/backup/cli-backup.ts",
+    "db:restore": "tsx src/backup/cli-restore.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

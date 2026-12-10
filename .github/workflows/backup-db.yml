@@ -1,0 +1,92 @@
+name: Daily Encrypted Database Backup
+
+on:
+  schedule:
+    # 03:00 WIB (20:00 UTC) daily — runs after the 02:00 WIB scraper & re-embedding pipeline
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+    inputs:
+      lean:
+        description: "Skip data in volatile cache/rate-limit tables (schema still preserved)"
+        required: false
+        default: false
+        type: boolean
+      upload_artifact:
+        description: "Also upload the AES-256 encrypted archive as a 14-day GitHub Actions artifact"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup-pipeline
+  cancel-in-progress: false
+
+jobs:
+  backup-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install PostgreSQL 17 client (pg_dump / pg_restore)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-17
+          pg_dump --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run encrypted DB backup & deliver to Telegram
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          PG_SSL_CA_CERT: ${{ secrets.PG_SSL_CA_CERT }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          TELEGRAM_BACKUP_BOT_TOKEN: ${{ secrets.TELEGRAM_BACKUP_BOT_TOKEN }}
+          TELEGRAM_BACKUP_CHAT_ID: ${{ secrets.TELEGRAM_BACKUP_CHAT_ID }}
+          TELEGRAM_BACKUP_THREAD_ID: ${{ secrets.TELEGRAM_BACKUP_THREAD_ID }}
+          INPUT_LEAN: ${{ inputs.lean }}
+        run: |
+          ARGS="--telegram --out-dir=./backups"
+          if [ "${INPUT_LEAN:-false}" = "true" ]; then
+            ARGS="$ARGS --lean"
+          fi
+          pnpm db:backup -- $ARGS
+
+      - name: Upload encrypted backup artifact (AES-256)
+        if: success() && inputs.upload_artifact != false && inputs.upload_artifact != 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: lamarin-db-backup-${{ github.run_id }}
+          path: backups/*.tar.gz.enc
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Send Telegram failure alert
+        if: failure()
+        env:
+          TELEGRAM_BACKUP_BOT_TOKEN: ${{ secrets.TELEGRAM_BACKUP_BOT_TOKEN }}
+          TELEGRAM_BACKUP_CHAT_ID: ${{ secrets.TELEGRAM_BACKUP_CHAT_ID }}
+          TELEGRAM_BACKUP_THREAD_ID: ${{ secrets.TELEGRAM_BACKUP_THREAD_ID }}
+        run: |
+          if [ -n "${TELEGRAM_BACKUP_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_BACKUP_CHAT_ID:-}" ]; then
+            pnpm db:backup -- --notify-failure="Workflow backup DB gagal (event=${{ github.event_name }})." || true
+          else
+            echo "Telegram secrets not configured; skipping failure alert."
+          fi

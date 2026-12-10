@@ -30,3 +30,9 @@ Thumbs.db
 
 # Vercel CLI link
 .vercel
+
+# Database backups (never commit dumps or encrypted archives)
+backups/
+*.dump
+*.tar.gz.enc
+*.tar.gz.enc.part*

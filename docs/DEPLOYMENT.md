@@ -148,3 +148,47 @@ GEMINI_API_KEY="<GEMINI_API_KEY>" \
    - [ ] `/ai-search`, Draft Cover Letter di `/jobs/[id]`, `/tracker` persist setelah reload
    - [ ] `/admin/scraper`, `/admin/jobs`, & `/admin/feedback`: tombol **Jalankan Sinkronisasi** memicu GitHub Actions `workflow_dispatch`, toggle `Unggulan` di `/admin/jobs` memperbarui katalog, dan ekspor CSV di `/admin/feedback` bekerja
    - [ ] Generate & scan **QR Code** URL produksi di HP (`390px`) untuk keperluan pameran `0689`, lalu centang item deploy pada `docs/task-queue.md`.
+
+---
+
+## 7. Backup Otomatis Database & Restore Drill (Telegram Terenkripsi)
+
+Karena Supabase Free Tier tidak menyediakan *automated daily backup* / PITR, workflow [`.github/workflows/backup-db.yml`](../.github/workflows/backup-db.yml) menjalankan backup terenkripsi harian pukul **03:00 WIB (`20:00 UTC`)** setelah pipeline scraper selesai:
+
+1. **Buat Passphrase Enkripsi (`BACKUP_ENCRYPTION_KEY`):**
+   ```bash
+   openssl rand -base64 32
+   ```
+   Simpan passphrase ini di **password manager** yang aman *di luar* GitHub (tanpa passphrase ini, file `.tar.gz.enc` tidak bisa dibuka).
+2. **Siapkan Bot & Channel/Group Telegram:**
+   - Buat bot di `@BotFather` lalu catat `TELEGRAM_BACKUP_BOT_TOKEN`.
+   - **Opsi A (Private Channel):** Buat Private Channel, tambahkan bot sebagai administrator (izin *Post Messages*), lalu ambil `TELEGRAM_BACKUP_CHAT_ID` (format `-100...`).
+   - **Opsi B (Forum Group dengan Topics):** Buat Private Group, aktifkan **Topics**, tambahkan bot sebagai administrator, buat topic khusus (mis. `DB Backup`), lalu ambil `TELEGRAM_BACKUP_CHAT_ID` (`-100...`) dan **ID Topic** (`TELEGRAM_BACKUP_THREAD_ID`, angka positif dari `message_thread_id`).
+3. **Tambahkan GitHub Actions Repository Secrets:**
+   - `BACKUP_ENCRYPTION_KEY` *(passphrase AES-256)*
+   - `TELEGRAM_BACKUP_BOT_TOKEN`
+   - `TELEGRAM_BACKUP_CHAT_ID`
+   - `TELEGRAM_BACKUP_THREAD_ID` *(opsional — isi hanya jika mengirim ke Topic tertentu di Forum Group)*
+   - *(Pastikan `DIRECT_URL` Session Pooler port `5432` sudah terisi dari Langkah 5.)*
+4. **Cara Kerja Keamanan:**
+   - Dump `public` (`pg_dump -Fc`) + snapshot opsional data `auth.users` & `auth.identities` diverifikasi TOC-nya (`pg_restore --list`), dikemas ke `.tar.gz`, lalu dienkripsi **AES-256-CBC + PBKDF2 (`200,000` iterasi)** menjadi `.tar.gz.enc`.
+   - Arsip terenkripsi diverifikasi bisa didekripsi kembali sebelum dikirim.
+   - Jika ukuran > 45 MiB (di bawah batas 50 MB Bot API Telegram), file otomatis dipecah menjadi `.part000`, `.part001`, dst.
+   - Pada repository **Public**, artifact GitHub Actions juga **hanya** mengunggah file `.tar.gz.enc` terenkripsi (retensi 14 hari).
+5. **Backup Manual & Restore Drill Lokal:**
+   ```bash
+   # Backup manual lokal (tersimpan terenkripsi di ./backups/)
+   DIRECT_URL="<SESSION_POOLER_5432_URL>" \
+   BACKUP_ENCRYPTION_KEY="<PASSPHRASE>" \
+     pnpm db:backup -- --keep-local=7
+
+   # Verifikasi arsip backup tanpa mengubah DB (mendukung file tunggal .enc atau .part000 / folder parts)
+   BACKUP_ENCRYPTION_KEY="<PASSPHRASE>" \
+     pnpm db:restore -- --file=./backups/lamarin-backup-YYYYMMDD-HHMMSSZ.tar.gz.enc --dry-run
+
+   # Restore ke Postgres lokal / staging
+   DIRECT_URL="postgresql://postgres:postgres@localhost:5432/lamarin" \
+   BACKUP_ENCRYPTION_KEY="<PASSPHRASE>" \
+     pnpm db:restore -- --file=./backups/lamarin-backup-YYYYMMDD-HHMMSSZ.tar.gz.enc --clean
+   ```
+   > Untuk restore langsung ke host Supabase produksi, CLI mewajibkan flag pengaman ganda `--allow-remote --confirm-restore=LAMARIN_RESTORE`.
