@@ -1,17 +1,16 @@
-import {
-  getActiveCvRefForUser,
-  getCreditBalanceForUser,
-  getJobDetailById,
-  type JobDetailDto,
-} from "@lamarin/db";
+import { getJobDetailById, type JobDetailDto } from "@lamarin/db";
 import { ArrowRight, CheckCircle2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { DeepAdviceClientCard } from "@/components/cv/DeepAdviceClientCard";
 import { CoverLetterCard } from "@/components/tracker/CoverLetterCard";
 import { SaveJobButton } from "@/components/tracker/SaveJobButton";
-import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { getAuthSessionContext } from "@/lib/auth";
 import { getPortalDisplayLabel } from "@/lib/catalog/format";
+import {
+  getCachedActiveCvRefForUser,
+  getCachedAiFeatureConfig,
+  getCachedCreditBalanceForUser,
+} from "@/lib/server/request-cache";
 
 export interface JobCopilotSidebarProps {
   job: JobDetailDto;
@@ -22,9 +21,9 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
   const session = await getAuthSessionContext().catch(() => null);
   const [activeCvRef, initialCreditBalance, deepConfig] = session?.isVerified
     ? await Promise.all([
-        getActiveCvRefForUser(session.userId).catch(() => null),
-        getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null),
-        resolveAiFeatureConfig("deep_match"),
+        getCachedActiveCvRefForUser(session.userId).catch(() => null),
+        getCachedCreditBalanceForUser(session.userId).catch(() => null),
+        getCachedAiFeatureConfig("deep_match"),
       ])
     : [null, null, null];
 

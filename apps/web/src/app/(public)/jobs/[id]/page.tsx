@@ -1,7 +1,6 @@
 import {
   getJobDetailById,
   getSavedApplicationsByJobIds,
-  getUserJobPreferences,
   isValidUuid,
   listSimilarJobs,
 } from "@lamarin/db";
@@ -43,6 +42,7 @@ import {
   WORK_MODE_LABELS,
 } from "@/lib/catalog/format";
 import { safeExternalUrl } from "@/lib/security/url";
+import { getCachedUserJobPreferences } from "@/lib/server/request-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -116,7 +116,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
               similarJobs.map((item) => item.id),
             ).catch(() => emptySimilarSavedMap)
           : Promise.resolve(emptySimilarSavedMap),
-        getUserJobPreferences(session.userId).catch(() => null),
+        getCachedUserJobPreferences(session.userId).catch(() => null),
       ])
     : [emptySimilarSavedMap, null];
 

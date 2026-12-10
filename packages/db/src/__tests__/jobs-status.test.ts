@@ -917,9 +917,26 @@ describe("jobs & status repositories", () => {
       throw new Error("Expected captured execute SQL call");
     }
     const compiledSql = dialect.sqlToQuery(firstExecuteCall);
+    expect(compiledSql.sql).toContain("WITH base AS");
     expect(compiledSql.sql).toContain("ROW_NUMBER() OVER");
     expect(compiledSql.sql).toContain('r."scopeTier"');
     expect(compiledSql.sql).toContain('r."companyRank"');
+    // Scope regex should be evaluated once in `base` CTE rather than repeated in window ORDER BY
+    const scopeOutMatches = compiledSql.params.filter(
+      (param) => typeof param === "string" && param.includes("cleaning\\s+service"),
+    );
+    expect(scopeOutMatches).toHaveLength(1);
+    // Page 1 bounds candidate pool via keyset LIMIT, while page 2 with cursor scans full pool
+    expect(compiledSql.params).toContain(1000);
+
+    mockState.executeCalls = [];
+    await listActiveJobs({ limit: 1, diversifyCompanies: true, cursor: page1.nextCursor });
+    const page2ExecuteCall = mockState.executeCalls[0];
+    expect(page2ExecuteCall).toBeDefined();
+    if (page2ExecuteCall) {
+      const page2Sql = dialect.sqlToQuery(page2ExecuteCall);
+      expect(page2Sql.params).not.toContain(1000);
+    }
   });
 
   it("listSimilarJobs prioritizes distinct companies before repeating the same employer", async () => {

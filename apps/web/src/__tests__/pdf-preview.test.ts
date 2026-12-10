@@ -372,6 +372,7 @@ describe("PDF preview helpers & Content-Disposition sanitization", () => {
     expect(html).toContain('accept="application/pdf,.pdf"');
     expect(html).toContain("CV_Nadia_2026.pdf");
     expect(html).toContain("Lihat File PDF");
+    expect(html).toContain("Buka pratinjau penuh file PDF CV");
     expect(html).toContain("/api/cv/22222222-2222-4222-8222-222222222222/file?download=1");
     expect(html).toContain("Profil Terstruktur");
     expect(html).toContain("Dokumen PDF");

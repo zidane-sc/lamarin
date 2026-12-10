@@ -3,22 +3,24 @@ import {
   AI_SEARCH_HOURLY_LIMIT,
   type AiQuotaStatus,
   type CatalogFacetsDto,
-  getActiveCvRefForUser,
   getAiUsageQuotaStatus,
-  getCreditBalanceForUser,
   getSavedApplicationsByJobIds,
-  getUserJobPreferences,
   listActiveJobs,
   type UserJobPreferencesRecord,
 } from "@lamarin/db";
 import type { JobsSearchTab } from "@/components/catalog/SearchCapsule";
-import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { getAuthSessionContext } from "@/lib/auth";
 import {
   getCachedCatalogFacets,
   parseCatalogSearchParams,
   searchParamsRecordToUrlParams,
 } from "@/lib/catalog/query";
+import {
+  getCachedActiveCvRefForUser,
+  getCachedAiFeatureConfig,
+  getCachedCreditBalanceForUser,
+  getCachedUserJobPreferences,
+} from "@/lib/server/request-cache";
 import { CatalogExplorer } from "./CatalogExplorer";
 
 const EMPTY_FACETS: CatalogFacetsDto = {
@@ -89,8 +91,8 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
     number | null,
   ] = session?.isVerified
     ? await Promise.all([
-        getActiveCvRefForUser(session.userId).catch(() => null),
-        getUserJobPreferences(session.userId).catch(() => null),
+        getCachedActiveCvRefForUser(session.userId).catch(() => null),
+        getCachedUserJobPreferences(session.userId).catch(() => null),
         getAiUsageQuotaStatus({
           userId: session.userId,
           actionType: "nl_search",
@@ -102,7 +104,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
           remaining: AI_SEARCH_HOURLY_LIMIT,
           resetAt: new Date(Date.now() + 3600 * 1000).toISOString(),
         })),
-        getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null),
+        getCachedCreditBalanceForUser(session.userId).catch(() => null),
       ])
     : [null, null, null, null];
   const activeCvId = activeCvRef?.id ?? null;
@@ -127,7 +129,7 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
       activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
     }),
     getCachedCatalogFacets(),
-    resolveAiFeatureConfig("nl_search"),
+    getCachedAiFeatureConfig("nl_search"),
   ]);
 
   const initialJobs = jobsResult.status === "fulfilled" ? jobsResult.value.items : [];

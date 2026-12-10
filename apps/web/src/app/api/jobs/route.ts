@@ -40,8 +40,11 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const parsedQuery = parseCatalogSearchParams(url.searchParams, { strict: true });
 
+    const hasAuthCookie = hasSupabaseAuthCookie(req);
     let activeCvId: string | null = null;
-    const session = await timing.measure("auth", () => getAuthSessionContext());
+    const session = hasAuthCookie
+      ? await timing.measure("auth", () => getAuthSessionContext())
+      : null;
     if (session?.isVerified) {
       const cvRef = await timing.measure("cvref", () => getActiveCvRefForUser(session.userId));
       if (cvRef) {

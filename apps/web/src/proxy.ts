@@ -183,6 +183,12 @@ export async function proxy(request: NextRequest) {
     return createNextResponse();
   }
 
+  // Fast path: skip Supabase SSR client creation when a public route has no Supabase auth cookie.
+  const hasSbCookie = request.cookies.getAll().some((cookie) => cookie.name.startsWith("sb-"));
+  if (!isProtectedPage && !hasSbCookie) {
+    return createNextResponse();
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 

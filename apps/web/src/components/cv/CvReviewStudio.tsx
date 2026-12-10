@@ -61,6 +61,7 @@ import { type PdfInspectionResult, validatePdfFileHeader } from "@/lib/cv/pdf-pr
 
 export interface CvReviewStudioProps {
   initialCv: CvProfileClientDto | null;
+  initialMatches?: SavedJobMatchDto[];
   userEmail: string;
   initialSavedJobMap?: Record<string, SavedBookmarkRef>;
   preferredRoles?: readonly string[];
@@ -259,6 +260,7 @@ function SectionReviewCard({
 
 export function CvReviewStudio({
   initialCv,
+  initialMatches,
   userEmail,
   initialSavedJobMap = {},
   preferredRoles = [],
@@ -372,11 +374,13 @@ export function CvReviewStudio({
   const [profileSaveWarning, setProfileSaveWarning] = useState<string | null>(null);
 
   // Job matches state (when unlocked)
-  const [matches, setMatches] = useState<SavedJobMatchDto[]>([]);
+  const [matches, setMatches] = useState<SavedJobMatchDto[]>(() => initialMatches ?? []);
   const [isLoadingMatches, setIsLoadingMatches] = useState(false);
   const [isRefreshingMatches, setIsRefreshingMatches] = useState(false);
   const [matchesError, setMatchesError] = useState<string | null>(null);
-  const [hasLoadedMatchesForCvId, setHasLoadedMatchesForCvId] = useState<string | null>(null);
+  const [hasLoadedMatchesForCvId, setHasLoadedMatchesForCvId] = useState<string | null>(() =>
+    initialCv?.id && initialMatches && initialMatches.length > 0 ? initialCv.id : null,
+  );
 
   // Timed step indicator during PDF upload & AI review
   useEffect(() => {

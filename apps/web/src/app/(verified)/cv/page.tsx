@@ -1,15 +1,18 @@
 import {
   getActiveCvProfileForUser,
-  getCreditBalanceForUser,
-  getUserJobPreferences,
   listSavedApplicationsForUser,
+  listSavedMatchesForCv,
 } from "@lamarin/db";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import type { SavedBookmarkRef } from "@/components/catalog/JobBookmarkButton";
 import { CvReviewStudio } from "@/components/cv/CvReviewStudio";
-import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { getAuthSessionContext } from "@/lib/auth";
+import {
+  getCachedAiFeatureConfig,
+  getCachedCreditBalanceForUser,
+  getCachedUserJobPreferences,
+} from "@/lib/server/request-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -34,10 +37,16 @@ export default async function VerifiedCvPage() {
   const [cv, savedApplicationsRes, userPrefs, initialCreditBalance, cvConfig] = await Promise.all([
     getActiveCvProfileForUser(session.userId),
     listSavedApplicationsForUser({ userId: session.userId, limit: 100 }).catch(() => null),
-    getUserJobPreferences(session.userId).catch(() => null),
-    getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null),
-    resolveAiFeatureConfig("cv_review"),
+    getCachedUserJobPreferences(session.userId).catch(() => null),
+    getCachedCreditBalanceForUser(session.userId).catch(() => null),
+    getCachedAiFeatureConfig("cv_review"),
   ]);
+
+  const initialMatches = cv
+    ? await listSavedMatchesForCv({ userId: session.userId, cvId: cv.id, limit: 30 }).catch(
+        () => [],
+      )
+    : [];
 
   const initialSavedJobMap: Record<string, SavedBookmarkRef> = {};
   if (savedApplicationsRes) {
@@ -53,6 +62,7 @@ export default async function VerifiedCvPage() {
     <main className="min-h-[calc(100vh-144px)] bg-[#F5F7FA]">
       <CvReviewStudio
         initialCv={cv}
+        initialMatches={initialMatches}
         userEmail={session.email}
         initialSavedJobMap={initialSavedJobMap}
         preferredRoles={userPrefs?.preferredRoles ?? []}

@@ -284,6 +284,10 @@ describe("Security Hardening Routes & CSP Nonce Proxy", () => {
     }
     expect(createServerClientMock).not.toHaveBeenCalled();
 
+    const guestPublicApiRes = await proxy(new NextRequest("https://app.lamarin.id/api/jobs"));
+    expect(guestPublicApiRes.status).toBe(200);
+    expect(createServerClientMock).not.toHaveBeenCalled();
+
     // Missing NEXT_PUBLIC_APP_URL in production must fail closed (500) rather than reflecting request Host
     vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");

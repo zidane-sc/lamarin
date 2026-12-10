@@ -284,9 +284,14 @@ export function PdfDocumentPreview({
   downloadUrl,
   className,
 }: PdfDocumentPreviewProps) {
+  const remoteCachedBytes = source.kind === "remote" ? source.cachedBytes : undefined;
+  const hasRemoteCachedBytes = Boolean(remoteCachedBytes && remoteCachedBytes.byteLength > 0);
+  const shouldDeferInitialLoad =
+    variant === "thumbnail" && source.kind === "remote" && !hasRemoteCachedBytes;
+
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [inspection, setInspection] = useState<PdfInspectionResult | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!shouldDeferInitialLoad);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [zoomFactor, setZoomFactor] = useState(1);
@@ -299,7 +304,6 @@ export function PdfDocumentPreview({
   const onInspectionRef = useRef(onInspectionResult);
   onInspectionRef.current = onInspectionResult;
 
-  const remoteCachedBytes = source.kind === "remote" ? source.cachedBytes : undefined;
   const remoteCachedBytesRef = useRef(remoteCachedBytes);
   remoteCachedBytesRef.current = remoteCachedBytes;
 
@@ -378,13 +382,21 @@ export function PdfDocumentPreview({
     setDoc(null);
 
     const initialCachedBytes = remoteCachedBytesRef.current;
-    const hasUsableCache = Boolean(initialCachedBytes && initialCachedBytes.byteLength > 0);
+    const hasUsableCache =
+      hasRemoteCachedBytes && Boolean(initialCachedBytes && initialCachedBytes.byteLength > 0);
 
     if (source.kind === "remote" && remoteHasStoredFile === false && !hasUsableCache) {
       setIsLoading(false);
       setLoadError(
         "Berkas PDF asli tidak tersimpan untuk riwayat CV ini, tetapi teks hasil ekstrak tetap tersedia.",
       );
+      return;
+    }
+
+    // Defer remote PDF download + 1.6 MB PDF.js initialization for small thumbnail cards
+    // until the user explicitly opens the reader modal or PDF tab.
+    if (variant === "thumbnail" && source.kind === "remote" && !hasUsableCache) {
+      setIsLoading(false);
       return;
     }
 
@@ -501,7 +513,7 @@ export function PdfDocumentPreview({
         void destroyClientPdfDocument(loadedDoc);
       }
     };
-  }, [localFile, remoteCvId, remoteHasStoredFile, source.kind]);
+  }, [hasRemoteCachedBytes, localFile, remoteCvId, remoteHasStoredFile, source.kind, variant]);
 
   const pageCount = doc?.numPages ?? (inspection?.ok ? inspection.pageCount : 0);
   const resolvedOpenUrl = useMemo(() => {
@@ -539,6 +551,26 @@ export function PdfDocumentPreview({
     }
 
     if (!doc || loadError) {
+      if (!loadError && remoteHasStoredFile !== false && onExpand) {
+        return (
+          <button
+            type="button"
+            onClick={onExpand}
+            aria-label="Buka pratinjau penuh file PDF CV"
+            className={cn(
+              "group flex h-[104px] w-[76px] shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] p-2 text-center text-[#334155] transition-colors hover:border-[#0F766E] hover:bg-[#F0FDFA] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]",
+              className,
+            )}
+          >
+            <FileText className="h-5 w-5 text-[#0F766E]" aria-hidden="true" />
+            <span className="text-[10px] font-bold text-[#111827]">PDF</span>
+            <span className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold text-[#0F766E]">
+              <Maximize2 className="h-2.5 w-2.5" aria-hidden="true" />
+              <span>Lihat</span>
+            </span>
+          </button>
+        );
+      }
       return (
         <div
           className={cn(

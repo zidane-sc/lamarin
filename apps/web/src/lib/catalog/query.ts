@@ -4,10 +4,11 @@ import type {
   CategoryCluster,
   EmploymentType,
   ExperienceLevel,
+  ListActiveJobsResult,
   PublicPortalStatusSummaryDto,
   WorkMode,
 } from "@lamarin/db";
-import { getCatalogFacets, getPublicPortalStatusSummary } from "@lamarin/db";
+import { getCatalogFacets, getPublicPortalStatusSummary, listActiveJobs } from "@lamarin/db";
 import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import {
@@ -357,5 +358,19 @@ export const getCachedPortalStatus: () => Promise<PublicPortalStatusSummaryDto> 
   {
     tags: ["portal-status"],
     revalidate: 300,
+  },
+);
+
+export const getCachedHomePreviewJobs: () => Promise<ListActiveJobsResult> = unstable_cache(
+  async () =>
+    listActiveJobs({
+      limit: 24,
+      sort: "featured_recent",
+      diversifyCompanies: true,
+    }),
+  ["lamarin-home-preview-jobs-v1"],
+  {
+    tags: ["jobs-catalog"],
+    revalidate: 60,
   },
 );

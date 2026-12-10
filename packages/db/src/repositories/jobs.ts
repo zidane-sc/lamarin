@@ -1194,8 +1194,13 @@ export async function listActiveJobs(
             AND jmr."cv_profile_id" = cp."id"`
       : sql``;
 
+    const candidatePoolCap = Math.max(1000, pageSize * 30);
+    const basePoolLimitSql = decodedCursor
+      ? sql``
+      : sql`ORDER BY ${jobs.isFeatured} DESC, ${jobs.lastSeenAt} DESC, ${jobs.id} DESC LIMIT ${candidatePoolCap}`;
+
     const diversifiedQuery = sql`
-      WITH ranked AS (
+      WITH base AS (
         SELECT
           ${jobs.id} AS "id",
           ${jobs.sourcePortal} AS "sourcePortal",
@@ -1220,17 +1225,23 @@ export async function listActiveJobs(
           ${jobs.postedAt} AS "postedAt",
           ${jobs.lastSeenAt} AS "lastSeenAt",
           to_char(${jobs.lastSeenAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "lastSeenAtExact",
-          (${scopeTierExpr})::int AS "scopeTier",
-          ROW_NUMBER() OVER (
-            PARTITION BY lower(trim(${jobs.companyName}))
-            ORDER BY
-              ${scopeTierExpr} ASC,
-              ${jobs.isFeatured} DESC,
-              ${jobs.lastSeenAt} DESC,
-              ${jobs.id} DESC
-          )::int AS "companyRank"
+          (${scopeTierExpr})::int AS "scopeTier"
         FROM ${jobs}
         WHERE ${and(...conditions)}
+        ${basePoolLimitSql}
+      ),
+      ranked AS (
+        SELECT
+          b.*,
+          ROW_NUMBER() OVER (
+            PARTITION BY lower(trim(b."companyName"))
+            ORDER BY
+              b."scopeTier" ASC,
+              b."isFeatured" DESC,
+              b."lastSeenAt" DESC,
+              b."id" DESC
+          )::int AS "companyRank"
+        FROM base b
       )
       SELECT
         r.*${matchSelectSql}

@@ -2,6 +2,7 @@ import "server-only";
 
 import { getUserProfileRole, type ProfileRole } from "@lamarin/db";
 import type { NextResponse } from "next/server";
+import { cache } from "react";
 import { type ApiErrorEnvelope, apiError } from "@/lib/http/response";
 import { createServerSupabaseClient, hasSupabasePublicEnv } from "@/lib/supabase/server";
 
@@ -21,7 +22,7 @@ export type RequireAuthResult =
   | { ok: true; user: AuthSessionContext }
   | { ok: false; response: NextResponse<ApiErrorEnvelope> };
 
-export async function getAuthSessionContext(): Promise<AuthSessionContext | null> {
+export const getAuthSessionContext = cache(async (): Promise<AuthSessionContext | null> => {
   if (!hasSupabasePublicEnv()) {
     return null;
   }
@@ -80,7 +81,7 @@ export async function getAuthSessionContext(): Promise<AuthSessionContext | null
   } catch {
     return null;
   }
-}
+});
 
 export async function requireVerifiedUser(requestId?: string): Promise<RequireAuthResult> {
   const ctx = await getAuthSessionContext();

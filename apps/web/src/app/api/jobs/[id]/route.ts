@@ -39,7 +39,10 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       );
     }
 
-    const session = await timing.measure("auth", () => getAuthSessionContext());
+    const hasAuthCookie = hasSupabaseAuthCookie(req);
+    const session = hasAuthCookie
+      ? await timing.measure("auth", () => getAuthSessionContext())
+      : null;
     let activeCvId: string | null = null;
     let isCvShareUnlocked = false;
 

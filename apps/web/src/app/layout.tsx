@@ -1,4 +1,3 @@
-import { getCreditBalanceForUser } from "@lamarin/db";
 import type { Metadata, Viewport } from "next";
 import { Schibsted_Grotesk } from "next/font/google";
 import { connection } from "next/server";
@@ -6,6 +5,7 @@ import type { ReactNode } from "react";
 import { Footer } from "@/components/ui/Footer";
 import { Masthead } from "@/components/ui/Masthead";
 import { getAuthSessionContext } from "@/lib/auth";
+import { getCachedCreditBalanceForUser } from "@/lib/server/request-cache";
 import "./globals.css";
 
 const schibstedGrotesk = Schibsted_Grotesk({
@@ -81,7 +81,7 @@ export default async function RootLayout({
   await connection();
   const session = await getAuthSessionContext().catch(() => null);
   const creditBalance = session?.isVerified
-    ? await getCreditBalanceForUser(session.userId, { assumeVerified: true }).catch(() => null)
+    ? await getCachedCreditBalanceForUser(session.userId).catch(() => null)
     : null;
 
   return (

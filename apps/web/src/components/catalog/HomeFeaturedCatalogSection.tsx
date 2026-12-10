@@ -1,28 +1,31 @@
-import { getActiveCvRefForUser, getSavedApplicationsByJobIds, listActiveJobs } from "@lamarin/db";
+import { getSavedApplicationsByJobIds, listActiveJobs } from "@lamarin/db";
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/Button";
 import { getAuthSessionContext } from "@/lib/auth";
 import { CATEGORY_CLUSTERS, CLUSTER_META, selectDiverseHomeJobs } from "@/lib/catalog/format";
-import { getCachedCatalogFacets } from "@/lib/catalog/query";
+import { getCachedCatalogFacets, getCachedHomePreviewJobs } from "@/lib/catalog/query";
+import { getCachedActiveCvRefForUser } from "@/lib/server/request-cache";
 import type { SavedBookmarkRef } from "./JobBookmarkButton";
 import { MonogramJobCard } from "./MonogramJobCard";
 
 export async function HomeFeaturedCatalogSection() {
   const session = await getAuthSessionContext().catch(() => null);
   const activeCvRef = session?.isVerified
-    ? await getActiveCvRefForUser(session.userId).catch(() => null)
+    ? await getCachedActiveCvRefForUser(session.userId).catch(() => null)
     : null;
   const activeCvId = activeCvRef?.id ?? null;
 
   const [jobsResult, facetsResult] = await Promise.allSettled([
-    listActiveJobs({
-      limit: 40,
-      sort: "featured_recent",
-      diversifyCompanies: true,
-      activeCvId,
-      activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
-    }),
+    activeCvId && session?.isVerified
+      ? listActiveJobs({
+          limit: 24,
+          sort: "featured_recent",
+          diversifyCompanies: true,
+          activeCvId,
+          activeCvUserId: session.userId,
+        })
+      : getCachedHomePreviewJobs(),
     getCachedCatalogFacets(),
   ]);
 
