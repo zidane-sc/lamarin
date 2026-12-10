@@ -4,6 +4,7 @@ import { AlertTriangle, Home, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useEffect } from "react";
 import { Button, buttonVariants } from "@/components/ui/Button";
+import { reportClientBoundaryError } from "@/lib/monitoring/client-report";
 
 export interface ErrorPageProps {
   error: Error & { digest?: string };
@@ -13,6 +14,7 @@ export interface ErrorPageProps {
 export default function ErrorPage({ error, reset }: ErrorPageProps) {
   useEffect(() => {
     console.error("[LamarInErrorBoundary]", error.digest ?? error.message);
+    reportClientBoundaryError("route", error);
   }, [error]);
 
   return (

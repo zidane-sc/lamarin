@@ -1,5 +1,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { getDatabaseSizeBytes } from "@lamarin/db";
+import { sendTelegramMonitoringAlert } from "@lamarin/db/telegram";
 import { parsePortalList } from "./adapters/index";
 import {
   DEFAULT_PIPELINE_LIMIT,
@@ -179,6 +181,34 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
   };
 }
 
+const SUPABASE_FREE_TIER_DB_BYTES = 500 * 1024 * 1024;
+const DB_STORAGE_WARNING_BYTES = 400 * 1024 * 1024;
+
+function buildGithubRunUrl(): string | undefined {
+  const runId = process.env.GITHUB_RUN_ID?.trim();
+  const repo = process.env.GITHUB_REPOSITORY?.trim();
+  if (!runId || !repo) {
+    return undefined;
+  }
+  return `https://github.com/${repo}/actions/runs/${runId}`;
+}
+
+async function checkAndAlertDbStorageSize(): Promise<number | null> {
+  const sizeBytes = await getDatabaseSizeBytes().catch(() => null);
+  if (sizeBytes !== null && sizeBytes >= DB_STORAGE_WARNING_BYTES) {
+    const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
+    const limitMb = Math.round(SUPABASE_FREE_TIER_DB_BYTES / (1024 * 1024));
+    const pct = Math.round((sizeBytes / SUPABASE_FREE_TIER_DB_BYTES) * 100);
+    await sendTelegramMonitoringAlert({
+      category: "db_storage",
+      title: `Supabase DB Storage ${pct}% (${sizeMb} MB / ${limitMb} MB)`,
+      fingerprint: "supabase-db-storage-warning",
+      detail: `Ukuran DB saat ini ${sizeMb} MB mendekati batas ${limitMb} MB Free Tier. Pertimbangkan housekeeping/arsip lebih agresif.`,
+    });
+  }
+  return sizeBytes;
+}
+
 export async function runCli(
   argv: readonly string[] = process.argv.slice(2),
   deps: CliDependencies = {},
@@ -189,11 +219,13 @@ export async function runCli(
   if (parsed.command === "housekeeping") {
     const runTask = deps.runHousekeepingTask ?? runHousekeeping;
     const result = await runTask({ dryRun: parsed.dryRun });
+    const dbSizeBytes = !parsed.dryRun ? await checkAndAlertDbStorageSize() : null;
     print(
       JSON.stringify(
         {
           command: "housekeeping",
           ...result,
+          ...(dbSizeBytes !== null ? { dbSizeBytes } : {}),
         },
         null,
         2,
@@ -270,6 +302,27 @@ export async function runCli(
     ),
   );
 
+  const issuePortals = summary.portals.filter(
+    (portal) => portal.status === "failed" || portal.status === "partial",
+  );
+  if (!parsed.dryRun && issuePortals.length > 0) {
+    const runUrl = buildGithubRunUrl();
+    const issueDetails = issuePortals
+      .map((portal) => {
+        const err = portal.errorSummary
+          ? redactScraperErrorMessage(portal.errorSummary)
+          : "no detail";
+        return `${portal.portal}(${portal.status}): ${err}`;
+      })
+      .join(" | ");
+    await sendTelegramMonitoringAlert({
+      category: "scraper",
+      title: `Scraper ${issuePortals.length}/${summary.portals.length} portal bermasalah`,
+      fingerprint: `scraper:${issuePortals.map((p) => `${p.portal}:${p.status}`).join(",")}`,
+      detail: `${issueDetails}${runUrl ? ` | Run: ${runUrl}` : ""}`,
+    });
+  }
+
   const allFailed =
     summary.portals.length > 0 && summary.portals.every((portal) => portal.status === "failed");
   if (allFailed) {
@@ -290,8 +343,16 @@ function isCliEntrypoint(): boolean {
 }
 
 if (isCliEntrypoint()) {
-  runCli().catch((error: unknown) => {
-    console.error("[scraper-cli] failed:", redactScraperErrorMessage(error));
+  runCli().catch(async (error: unknown) => {
+    const safeErr = redactScraperErrorMessage(error);
+    console.error("[scraper-cli] failed:", safeErr);
+    const runUrl = buildGithubRunUrl();
+    await sendTelegramMonitoringAlert({
+      category: "scraper",
+      title: "Scraper CLI Unhandled Crash",
+      fingerprint: `scraper-cli-crash:${safeErr.slice(0, 80)}`,
+      detail: `${safeErr}${runUrl ? ` | Run: ${runUrl}` : ""}`,
+    });
     process.exitCode = 1;
   });
 }

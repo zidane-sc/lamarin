@@ -1,0 +1,343 @@
+export interface TelegramConfig {
+  botToken: string;
+  chatId: string;
+  messageThreadId?: number;
+  apiBaseUrl?: string;
+}
+
+export interface TelegramRequestOptions {
+  maxAttempts?: number;
+  timeoutMs?: number;
+}
+
+export type MonitoringAlertCategory =
+  | "api_5xx"
+  | "server_error"
+  | "gemini_limit"
+  | "high_latency"
+  | "client_crash"
+  | "db_storage"
+  | "scraper";
+
+export interface MonitoringAlertEvent {
+  category: MonitoringAlertCategory;
+  title: string;
+  fingerprint: string;
+  route?: string;
+  status?: number;
+  code?: string;
+  requestId?: string;
+  durationMs?: number;
+  detail?: string;
+  cooldownMs?: number;
+}
+
+export interface DispatchTelegramAlertDeps {
+  config?: TelegramConfig | null;
+  sendMessage?: (
+    config: TelegramConfig,
+    text: string,
+    options?: TelegramRequestOptions,
+  ) => Promise<void>;
+  nowMs?: number;
+  allowInTest?: boolean;
+}
+
+const DEFAULT_COOLDOWN_MS: Record<MonitoringAlertCategory, number> = {
+  api_5xx: 5 * 60 * 1000,
+  server_error: 5 * 60 * 1000,
+  client_crash: 5 * 60 * 1000,
+  gemini_limit: 10 * 60 * 1000,
+  high_latency: 10 * 60 * 1000,
+  db_storage: 12 * 60 * 60 * 1000,
+  scraper: 0,
+};
+
+const CATEGORY_BADGE: Record<MonitoringAlertCategory, string> = {
+  api_5xx: "[API 5XX]",
+  server_error: "[SERVER ERROR]",
+  gemini_limit: "[GEMINI LIMIT]",
+  high_latency: "[HIGH LATENCY]",
+  client_crash: "[UI CRASH]",
+  db_storage: "[DB STORAGE]",
+  scraper: "[SCRAPER]",
+};
+
+const MAX_COOLDOWN_ENTRIES = 500;
+const ALERT_REQUEST_TIMEOUT_MS = 3_000;
+const ALERT_MAX_ATTEMPTS = 2;
+
+const cooldownMap = new Map<string, number>();
+
+export function resetTelegramAlertCooldownsForTests(): void {
+  cooldownMap.clear();
+}
+
+export function sanitizeTelegramError(message: string, botToken: string): string {
+  if (!botToken) {
+    return message;
+  }
+  return message.split(botToken).join("[REDACTED_BOT_TOKEN]");
+}
+
+/**
+ * Strips credentials, API keys, DB connection URLs, tokens, and email addresses
+ * from diagnostic strings before forwarding them to Telegram notifications.
+ */
+export function redactMonitoringSensitiveText(raw: string, maxLength = 400): string {
+  const cleaned = raw
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_API_KEY]")
+    .replace(/\bAQ\.[0-9A-Za-z_-]{20,}/g, "[REDACTED_API_KEY]")
+    .replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_BOT_TOKEN]")
+    .replace(/Bearer\s+[^\s"']+/gi, "Bearer [REDACTED]")
+    .replace(/x-goog-api-key[:=\s]+[^\s,;"']+/gi, "x-goog-api-key: [REDACTED]")
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[REDACTED_DB_URL]")
+    .replace(/key=[^&\s"']+/gi, "key=[REDACTED]")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (cleaned.length <= maxLength) {
+    return cleaned;
+  }
+  return `${cleaned.slice(0, Math.max(0, maxLength - 3))}...`;
+}
+
+function parsePositiveIntThreadId(raw: string | undefined): number | undefined {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) {
+    return undefined;
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    return undefined;
+  }
+  return parsed;
+}
+
+/**
+ * Resolves Telegram alert bot configuration using a single-bot-friendly fallback chain:
+ * - Bot token: `TELEGRAM_ALERT_BOT_TOKEN` -> `TELEGRAM_BACKUP_BOT_TOKEN`
+ * - Chat ID: `TELEGRAM_ALERT_CHAT_ID` -> `TELEGRAM_BACKUP_CHAT_ID`
+ * - Topic thread ID: `TELEGRAM_ALERT_THREAD_ID` (never inherits `TELEGRAM_BACKUP_THREAD_ID`
+ *   so alert messages do not mix into the DB Backup forum topic when separate topics are used).
+ */
+export function resolveTelegramAlertConfig(
+  env: Record<string, string | undefined> = process.env,
+): TelegramConfig | null {
+  const botToken =
+    env.TELEGRAM_ALERT_BOT_TOKEN?.trim() || env.TELEGRAM_BACKUP_BOT_TOKEN?.trim() || "";
+  const chatId = env.TELEGRAM_ALERT_CHAT_ID?.trim() || env.TELEGRAM_BACKUP_CHAT_ID?.trim() || "";
+
+  if (!botToken || !chatId) {
+    return null;
+  }
+
+  const messageThreadId = parsePositiveIntThreadId(env.TELEGRAM_ALERT_THREAD_ID);
+  return {
+    botToken,
+    chatId,
+    ...(messageThreadId !== undefined ? { messageThreadId } : {}),
+  };
+}
+
+function getAlertEnvironmentLabel(): string {
+  const vercelEnv = process.env.VERCEL_ENV?.trim();
+  if (vercelEnv) {
+    return vercelEnv;
+  }
+  const nodeEnv = process.env.NODE_ENV?.trim();
+  return nodeEnv || "development";
+}
+
+function shouldSuppressForCooldown(key: string, cooldownMs: number, nowMs: number): boolean {
+  const expiresAt = cooldownMap.get(key);
+  if (expiresAt !== undefined && expiresAt > nowMs) {
+    return true;
+  }
+
+  if (cooldownMap.size >= MAX_COOLDOWN_ENTRIES) {
+    for (const [entryKey, entryExpiresAt] of cooldownMap.entries()) {
+      if (entryExpiresAt <= nowMs) {
+        cooldownMap.delete(entryKey);
+      }
+    }
+    if (cooldownMap.size >= MAX_COOLDOWN_ENTRIES) {
+      const oldestKey = cooldownMap.keys().next().value;
+      if (oldestKey !== undefined) {
+        cooldownMap.delete(oldestKey);
+      }
+    }
+  }
+
+  cooldownMap.set(key, nowMs + cooldownMs);
+  return false;
+}
+
+export function formatTelegramAlertMessage(event: MonitoringAlertEvent): string {
+  const badge = CATEGORY_BADGE[event.category];
+  const envLabel = getAlertEnvironmentLabel();
+  const safeTitle = redactMonitoringSensitiveText(event.title, 140);
+
+  const lines = [`LamarIn ${badge} ${safeTitle}`, `Env: ${envLabel}`];
+
+  if (event.route) {
+    lines.push(`Route: ${redactMonitoringSensitiveText(event.route, 180)}`);
+  }
+
+  const statusParts: string[] = [];
+  if (typeof event.status === "number") {
+    statusParts.push(`HTTP ${event.status}`);
+  }
+  if (event.code) {
+    statusParts.push(`Code ${event.code}`);
+  }
+  if (typeof event.durationMs === "number" && Number.isFinite(event.durationMs)) {
+    statusParts.push(`Latency ${Math.round(event.durationMs)} ms`);
+  }
+  if (statusParts.length > 0) {
+    lines.push(statusParts.join(" | "));
+  }
+
+  if (event.requestId) {
+    lines.push(`Request ID: ${redactMonitoringSensitiveText(event.requestId, 64)}`);
+  }
+
+  if (event.detail) {
+    const safeDetail = redactMonitoringSensitiveText(event.detail, 500);
+    if (safeDetail) {
+      lines.push(`Detail: ${safeDetail}`);
+    }
+  }
+
+  lines.push(`Waktu (UTC): ${new Date().toISOString()}`);
+  return lines.join("\n");
+}
+
+export async function fetchTelegramWithRetry(
+  url: string,
+  init: RequestInit,
+  botToken: string,
+  options: TelegramRequestOptions = {},
+): Promise<void> {
+  const maxAttempts =
+    typeof options.maxAttempts === "number" && options.maxAttempts >= 1
+      ? Math.trunc(options.maxAttempts)
+      : 3;
+  const timeoutMs =
+    typeof options.timeoutMs === "number" && options.timeoutMs > 0
+      ? Math.trunc(options.timeoutMs)
+      : undefined;
+
+  let lastError: Error | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let retryable = true;
+    let retryAfterSec = attempt * 3;
+
+    try {
+      const requestInit: RequestInit =
+        timeoutMs !== undefined && !init.signal
+          ? { ...init, signal: AbortSignal.timeout(timeoutMs) }
+          : init;
+      const response = await fetch(url, requestInit);
+      const bodyText = await response.text();
+      if (response.ok) {
+        return;
+      }
+
+      try {
+        const parsed = JSON.parse(bodyText) as {
+          description?: string;
+          parameters?: { retry_after?: number };
+        };
+        if (typeof parsed.parameters?.retry_after === "number") {
+          retryAfterSec = Math.min(30, Math.max(1, parsed.parameters.retry_after));
+        }
+      } catch {
+        // Non-JSON response body
+      }
+
+      const safeBody = sanitizeTelegramError(bodyText.slice(0, 400), botToken);
+      lastError = new Error(`Telegram API HTTP ${response.status}: ${safeBody}`);
+      retryable = response.status === 429 || response.status >= 500;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      lastError = new Error(sanitizeTelegramError(message, botToken));
+      retryable = true;
+    }
+
+    if (!retryable) {
+      throw lastError;
+    }
+
+    if (attempt < maxAttempts) {
+      await new Promise((res) => setTimeout(res, retryAfterSec * 1000));
+    }
+  }
+
+  throw lastError ?? new Error("Telegram API request failed");
+}
+
+export async function sendTelegramMessage(
+  config: TelegramConfig,
+  text: string,
+  options: TelegramRequestOptions = {},
+): Promise<void> {
+  const baseUrl = (config.apiBaseUrl ?? "https://api.telegram.org").replace(/\/+$/, "");
+  const endpoint = `${baseUrl}/bot${config.botToken}/sendMessage`;
+
+  await fetchTelegramWithRetry(
+    endpoint,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: config.chatId,
+        ...(config.messageThreadId !== undefined
+          ? { message_thread_id: config.messageThreadId }
+          : {}),
+        text: text.slice(0, 4000),
+        disable_web_page_preview: true,
+      }),
+    },
+    config.botToken,
+    options,
+  );
+}
+
+export async function sendTelegramMonitoringAlert(
+  event: MonitoringAlertEvent,
+  deps: DispatchTelegramAlertDeps = {},
+): Promise<boolean> {
+  const isTestEnv = Boolean(process.env.VITEST) || process.env.NODE_ENV === "test";
+  if (isTestEnv && !deps.allowInTest) {
+    return false;
+  }
+
+  const config = deps.config !== undefined ? deps.config : resolveTelegramAlertConfig();
+  if (!config) {
+    return false;
+  }
+
+  const nowMs = deps.nowMs ?? Date.now();
+  const cooldownMs = event.cooldownMs ?? DEFAULT_COOLDOWN_MS[event.category];
+  const cooldownKey = `${event.category}:${event.fingerprint.slice(0, 160)}`;
+
+  if (cooldownMs > 0 && shouldSuppressForCooldown(cooldownKey, cooldownMs, nowMs)) {
+    return false;
+  }
+
+  const messageText = formatTelegramAlertMessage(event);
+  const sender = deps.sendMessage ?? sendTelegramMessage;
+
+  try {
+    await sender(config, messageText, {
+      maxAttempts: ALERT_MAX_ATTEMPTS,
+      timeoutMs: ALERT_REQUEST_TIMEOUT_MS,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}

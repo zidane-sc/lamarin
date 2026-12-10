@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { ZodTypeAny, z } from "zod";
+import { type NotifyTelegramAlertDeps, notifyTelegramAlert } from "@/lib/monitoring/telegram-alert";
 
 export const ERROR_CODES = [
   "UNAUTHENTICATED",
@@ -66,6 +67,60 @@ interface TimingEntry {
   description?: string;
 }
 
+const DEFAULT_HIGH_LATENCY_MS = 4_000;
+const DEFAULT_AI_HIGH_LATENCY_MS = 12_000;
+const AI_TIMING_STEP_PREFIXES = ["ai", "gemini", "cv_analyze", "deep_review", "embedding"] as const;
+
+function resolveHighLatencyThresholdMs(timing: ServerTiming, overrideMs?: number): number {
+  if (typeof overrideMs === "number" && Number.isFinite(overrideMs) && overrideMs > 0) {
+    return overrideMs;
+  }
+  const envRaw = process.env.ALERT_HIGH_LATENCY_MS?.trim();
+  const envParsed = envRaw ? Number(envRaw) : Number.NaN;
+  const baseThreshold =
+    Number.isFinite(envParsed) && envParsed > 0 ? envParsed : DEFAULT_HIGH_LATENCY_MS;
+
+  if (timing.hasAiStep()) {
+    return Math.max(baseThreshold * 3, DEFAULT_AI_HIGH_LATENCY_MS);
+  }
+  return baseThreshold;
+}
+
+function maybeAlertHighLatency(params: {
+  timing?: ServerTiming;
+  route?: string;
+  requestId: string;
+  status: number;
+  latencyThresholdMs?: number;
+  alertDeps?: NotifyTelegramAlertDeps;
+}): void {
+  const { timing, route, requestId, status, latencyThresholdMs, alertDeps } = params;
+  if (!timing) {
+    return;
+  }
+
+  const totalDurationMs = timing.getTotalDurationMs();
+  const thresholdMs = resolveHighLatencyThresholdMs(timing, latencyThresholdMs);
+  if (totalDurationMs < thresholdMs) {
+    return;
+  }
+
+  const label = route || timing.getPrimaryStepName() || "api";
+  notifyTelegramAlert(
+    {
+      category: "high_latency",
+      title: `High Latency (>= ${Math.round(thresholdMs)} ms)`,
+      fingerprint: `latency:${label}`,
+      route: label,
+      status,
+      requestId,
+      durationMs: totalDurationMs,
+      detail: timing.getSummaryText(),
+    },
+    alertDeps,
+  );
+}
+
 export class ServerTiming {
   private readonly entries: TimingEntry[] = [];
 
@@ -95,6 +150,33 @@ export class ServerTiming {
     }
   }
 
+  getTotalDurationMs(): number {
+    return this.entries.reduce((sum, entry) => sum + entry.durationMs, 0);
+  }
+
+  hasAiStep(): boolean {
+    return this.entries.some((entry) => {
+      const lower = entry.name.toLowerCase();
+      return AI_TIMING_STEP_PREFIXES.some((prefix) => lower.startsWith(prefix));
+    });
+  }
+
+  getPrimaryStepName(): string | null {
+    if (this.entries.length === 0) {
+      return null;
+    }
+    const sorted = [...this.entries].sort((a, b) => b.durationMs - a.durationMs);
+    return sorted[0]?.name ?? null;
+  }
+
+  getSummaryText(): string {
+    return [...this.entries]
+      .sort((a, b) => b.durationMs - a.durationMs)
+      .slice(0, 5)
+      .map((entry) => `${entry.name}=${Math.round(entry.durationMs)}ms`)
+      .join(", ");
+  }
+
   toHeaderValue(): string {
     return this.entries
       .map((entry) => {
@@ -115,12 +197,16 @@ export interface ApiSuccessOptions {
   requestId?: string;
   headers?: HeadersInit;
   timing?: ServerTiming;
+  route?: string;
+  latencyThresholdMs?: number;
+  alertDeps?: NotifyTelegramAlertDeps;
 }
 
 export function apiSuccess<T>(
   data: T,
   options: ApiSuccessOptions = {},
 ): NextResponse<ApiSuccessEnvelope<T>> {
+  const status = options.status ?? 200;
   const requestId = options.requestId ?? generateRequestId();
   const headers = new Headers(options.headers);
   headers.set("X-Request-Id", requestId);
@@ -130,10 +216,19 @@ export function apiSuccess<T>(
     headers.set("Server-Timing", timingHeader);
   }
 
+  maybeAlertHighLatency({
+    timing: options.timing,
+    route: options.route,
+    requestId,
+    status,
+    latencyThresholdMs: options.latencyThresholdMs,
+    alertDeps: options.alertDeps,
+  });
+
   const body: ApiSuccessEnvelope<T> = options.meta ? { data, meta: options.meta } : { data };
 
   return NextResponse.json(body, {
-    status: options.status ?? 200,
+    status,
     headers,
   });
 }
@@ -146,6 +241,9 @@ export interface ApiErrorParams {
   details?: Record<string, unknown>;
   headers?: HeadersInit;
   timing?: ServerTiming;
+  route?: string;
+  latencyThresholdMs?: number;
+  alertDeps?: NotifyTelegramAlertDeps;
 }
 
 export function apiError(params: ApiErrorParams): NextResponse<ApiErrorEnvelope> {
@@ -159,6 +257,33 @@ export function apiError(params: ApiErrorParams): NextResponse<ApiErrorEnvelope>
   if (timingHeader) {
     headers.set("Server-Timing", timingHeader);
   }
+
+  if (status >= 500) {
+    const label = params.route || params.timing?.getPrimaryStepName() || "api";
+    notifyTelegramAlert(
+      {
+        category: "api_5xx",
+        title: `Endpoint Error ${status} (${params.code})`,
+        fingerprint: `${status}:${params.code}:${label}`,
+        route: params.route ?? label,
+        status,
+        code: params.code,
+        requestId,
+        durationMs: params.timing ? params.timing.getTotalDurationMs() : undefined,
+        detail: params.message,
+      },
+      params.alertDeps,
+    );
+  }
+
+  maybeAlertHighLatency({
+    timing: params.timing,
+    route: params.route,
+    requestId,
+    status,
+    latencyThresholdMs: params.latencyThresholdMs,
+    alertDeps: params.alertDeps,
+  });
 
   const body: ApiErrorEnvelope = {
     error: {

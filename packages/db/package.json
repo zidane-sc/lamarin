@@ -8,7 +8,8 @@
     "./credits": "./src/credits/constants.ts",
     "./schema": "./src/schema/index.ts",
     "./projections": "./src/projections/index.ts",
-    "./pagination": "./src/pagination/cursor.ts"
+    "./pagination": "./src/pagination/cursor.ts",
+    "./telegram": "./src/notifications/telegram.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

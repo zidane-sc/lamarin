@@ -1,4 +1,5 @@
 import { getDb, getPgClient } from "../client";
+import { sendTelegramMonitoringAlert } from "../notifications/telegram";
 import {
   type AiActionType,
   type AiUsageStatus,
@@ -438,6 +439,27 @@ export async function recordGeminiKeyEvent(input: RecordGeminiKeyEventInput): Pr
       : null;
   const errorMessage =
     input.eventType === "ok" ? null : sanitizeKeyErrorMessage(input.errorMessage);
+
+  if (
+    input.eventType === "429_daily" ||
+    input.eventType === "429_rate" ||
+    input.eventType === "auth_error"
+  ) {
+    const title =
+      input.eventType === "429_daily"
+        ? "Gemini Key Daily Quota Exhausted (429)"
+        : input.eventType === "429_rate"
+          ? "Gemini Key Rate Limited (429 RPM)"
+          : "Gemini Key Auth Error";
+    void sendTelegramMonitoringAlert({
+      category: "gemini_limit",
+      title,
+      fingerprint: `${input.eventType}:${keySha8}:${operation}`,
+      status: httpStatus ?? undefined,
+      code: input.eventType,
+      detail: `Key sha8=${keySha8} | Model=${model} | Op=${operation}${errorMessage ? ` | ${errorMessage}` : ""}`,
+    });
+  }
 
   const baseValues = {
     keySha8,

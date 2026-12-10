@@ -230,6 +230,8 @@ describe("Security Hardening Routes & CSP Nonce Proxy", () => {
     expect(csp).toContain(
       "connect-src 'self' https://proj.supabase.co wss://proj.supabase.co https://accounts.google.com/gsi/",
     );
+    expect(csp).toContain("https://vitals.vercel-insights.com");
+    expect(csp).toContain("https://va.vercel-scripts.com");
     expect(csp).toContain("frame-src 'self' https://accounts.google.com/gsi/");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("upgrade-insecure-requests");
@@ -267,6 +269,7 @@ describe("Security Hardening Routes & CSP Nonce Proxy", () => {
     expect(isPublicStatelessApiPath("/api/jobs/facets")).toBe(true);
     expect(isPublicStatelessApiPath("/api/health")).toBe(true);
     expect(isPublicStatelessApiPath("/api/internal/revalidate")).toBe(true);
+    expect(isPublicStatelessApiPath("/api/monitoring/client-error")).toBe(true);
     expect(isPublicStatelessApiPath("/api/cv")).toBe(false);
 
     for (const apiPath of [
@@ -274,6 +277,7 @@ describe("Security Hardening Routes & CSP Nonce Proxy", () => {
       "/api/jobs/facets",
       "/api/health",
       "/api/internal/revalidate",
+      "/api/monitoring/client-error",
     ]) {
       const res = await proxy(
         new NextRequest(`https://app.lamarin.id${apiPath}`, {

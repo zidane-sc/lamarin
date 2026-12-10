@@ -360,6 +360,19 @@ export async function checkDbHealth(): Promise<DbHealthResult> {
   }
 }
 
+export async function getDatabaseSizeBytes(): Promise<number | null> {
+  try {
+    const client = getPgClient("pooler");
+    const rows = await client<{ sizeBytes: string | number }[]>`
+      SELECT pg_database_size(current_database())::bigint AS "sizeBytes"
+    `;
+    const parsed = Number(rows[0]?.sizeBytes);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function closeDbClients(): Promise<void> {
   const cache = getCache();
   const tasks: Promise<void>[] = [];

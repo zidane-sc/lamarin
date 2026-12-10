@@ -6,6 +6,7 @@ export {
   type DbSchema,
   db,
   directDb,
+  getDatabaseSizeBytes,
   getDb,
   getDirectDb,
   getPgClient,
@@ -35,6 +36,21 @@ export {
   type MissionSubmissionStatus,
   PAID_SEARCH_SESSION_TTL_SECONDS,
 } from "./credits/constants";
+export {
+  type DispatchTelegramAlertDeps,
+  fetchTelegramWithRetry,
+  formatTelegramAlertMessage,
+  type MonitoringAlertCategory,
+  type MonitoringAlertEvent,
+  redactMonitoringSensitiveText,
+  resetTelegramAlertCooldownsForTests,
+  resolveTelegramAlertConfig,
+  sanitizeTelegramError,
+  sendTelegramMessage,
+  sendTelegramMonitoringAlert,
+  type TelegramConfig,
+  type TelegramRequestOptions,
+} from "./notifications/telegram";
 export {
   type AdminAuditLogsCursor,
   type AdminFeedbackCursor,

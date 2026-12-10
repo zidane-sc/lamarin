@@ -17,6 +17,7 @@ const PUBLIC_STATELESS_API_PATHS: Readonly<Record<string, true>> = {
   "/api/health": true,
   "/api/internal/revalidate": true,
   "/api/webhooks/midtrans": true,
+  "/api/monitoring/client-error": true,
 };
 
 export function isPublicStatelessApiPath(pathname: string): boolean {
@@ -64,6 +65,8 @@ export function buildContentSecurityPolicy(nonce: string): string {
     "https://api.midtrans.com",
     "https://api.sandbox.midtrans.com",
     "https://*.midtrans.com",
+    "https://vitals.vercel-insights.com",
+    "https://va.vercel-scripts.com",
     ...(isProd
       ? []
       : ["http://localhost:*", "http://127.0.0.1:*", "ws://localhost:*", "ws://127.0.0.1:*"]),
@@ -76,7 +79,7 @@ export function buildContentSecurityPolicy(nonce: string): string {
     "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
     isProd
       ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://accounts.google.com/gsi/client https://app.midtrans.com https://app.sandbox.midtrans.com`
-      : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' https://accounts.google.com/gsi/client https://app.midtrans.com https://app.sandbox.midtrans.com`,
+      : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval' https://accounts.google.com/gsi/client https://app.midtrans.com https://app.sandbox.midtrans.com https://va.vercel-scripts.com`,
     `connect-src ${connectSources.join(" ")}`,
     "frame-src 'self' https://accounts.google.com/gsi/ https://app.midtrans.com https://app.sandbox.midtrans.com https://*.midtrans.com",
     "frame-ancestors 'none'",
@@ -291,6 +294,6 @@ export async function proxy(request: NextRequest) {
 
 export const config: ProxyConfig = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon\\.ico|site\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|_vercel|favicon\\.ico|site\\.webmanifest|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

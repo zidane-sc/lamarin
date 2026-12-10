@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { reportClientBoundaryError } from "@/lib/monitoring/client-report";
 
 export interface GlobalErrorProps {
   error: Error & { digest?: string };
@@ -10,6 +11,7 @@ export interface GlobalErrorProps {
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
   useEffect(() => {
     console.error("[LamarInGlobalErrorBoundary]", error.digest ?? error.message);
+    reportClientBoundaryError("global", error);
   }, [error]);
 
   return (
