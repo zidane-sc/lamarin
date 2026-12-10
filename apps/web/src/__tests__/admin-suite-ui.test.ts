@@ -739,4 +739,82 @@ describe("Admin Suite UI Rendering & Navigation", () => {
     expect(creditsMarkup).toContain("18x Saran Taktis Lamaran (1 cr)");
     expect(creditsMarkup).not.toContain("(25 cr)");
   });
+
+  it("renders streak-break explanation when a day was missed and resets cycle display on day 8 before check-in", () => {
+    const baseOverview: CreditOverviewDto = {
+      wallet: {
+        userId: "22222222-2222-4222-8222-222222222222",
+        balance: 35,
+        lifetimeEarned: 60,
+        lifetimeSpent: 25,
+        referralCode: "LMR-TEST01",
+        currentCheckinStreak: 5,
+        effectiveCheckinStreak: 0,
+        lastCheckinDate: "2026-12-05",
+        checkedInTodayWib: false,
+        nextCheckinReward: 2,
+      },
+      missions: [],
+      referrals: {
+        referralCode: "LMR-TEST01",
+        rewardedCount: 0,
+        pendingCount: 0,
+        maxReferrals: 10,
+        wasReferred: false,
+        referredStatus: null,
+        referredCodeUsed: null,
+        canApplyReferralCode: false,
+        items: [],
+      },
+      recentTransactions: [],
+      recentOrders: [],
+    };
+
+    const brokenStreakMarkup = renderToStaticMarkup(
+      createElement(CreditsWorkspace, {
+        initialOverview: baseOverview,
+        packages: CREDIT_PACKAGE_LIST,
+        youtubeIntroUrl: null,
+        midtrans: {
+          enabled: false,
+          isProduction: false,
+          clientKey: null,
+          snapScriptUrl: "https://app.sandbox.midtrans.com/snap/snap.js",
+        },
+      }),
+    );
+
+    expect(brokenStreakMarkup).toContain("terputus");
+    expect(brokenStreakMarkup).toContain("5 hari");
+    expect(brokenStreakMarkup).toContain("mulai ulang dari H1");
+    expect(brokenStreakMarkup).toContain("0 / 7 hari");
+
+    const day8PendingMarkup = renderToStaticMarkup(
+      createElement(CreditsWorkspace, {
+        initialOverview: {
+          ...baseOverview,
+          wallet: {
+            ...baseOverview.wallet,
+            currentCheckinStreak: 7,
+            effectiveCheckinStreak: 7,
+            lastCheckinDate: "2026-12-10",
+            checkedInTodayWib: false,
+            nextCheckinReward: 2,
+          },
+        },
+        packages: CREDIT_PACKAGE_LIST,
+        youtubeIntroUrl: null,
+        midtrans: {
+          enabled: false,
+          isProduction: false,
+          clientKey: null,
+          snapScriptUrl: "https://app.sandbox.midtrans.com/snap/snap.js",
+        },
+      }),
+    );
+
+    expect(day8PendingMarkup).not.toContain("terputus");
+    expect(day8PendingMarkup).toContain("0 / 7 hari");
+    expect(day8PendingMarkup).not.toContain("7 / 7 hari");
+  });
 });

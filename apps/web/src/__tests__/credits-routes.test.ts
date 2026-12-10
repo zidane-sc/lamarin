@@ -205,10 +205,14 @@ describe("Credit system, missions, referrals, CV duplicate, admin queue & Midtra
 
   it("POST /api/credits/checkin, /missions/claim, and /referrals/apply enforce origin, Zod, and idempotent rewards", async () => {
     mocks.claimDailyCheckinForUser.mockResolvedValue({
-      claimed: true,
+      ok: true,
+      alreadyClaimed: false,
       creditsAwarded: 2,
       balance: 22,
       streak: 1,
+      isStreakBonus: false,
+      streakResetFrom: null,
+      checkinDate: "2026-12-11",
     });
     const checkinRes = await postCheckin(
       new Request("https://app.lamarin.id/api/credits/checkin", {

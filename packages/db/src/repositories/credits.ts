@@ -170,6 +170,7 @@ export interface DailyCheckinResult {
   balance: number;
   streak: number;
   isStreakBonus: boolean;
+  streakResetFrom: number | null;
   checkinDate: string;
 }
 
@@ -376,7 +377,7 @@ function isUniqueConstraintViolation(error: unknown, constraintName?: string): b
   return errObj.constraint_name === constraintName || errObj.constraint === constraintName;
 }
 
-function computeNextCheckinPreview(
+export function computeNextCheckinPreview(
   currentStreak: number,
   lastCheckinDate: string | null,
   todayWib: string,
@@ -399,6 +400,36 @@ function computeNextCheckinPreview(
     effectiveCheckinStreak,
     checkedInTodayWib,
     nextCheckinReward,
+  };
+}
+
+/**
+ * Computes the next streak, reward, and prior broken streak length when claiming a daily check-in.
+ */
+export function resolveDailyCheckinProgression(
+  currentStreak: number,
+  lastCheckinDate: string | null,
+  yesterdayWib: string,
+): {
+  nextStreak: number;
+  isStreakBonus: boolean;
+  reward: number;
+  streakResetFrom: number | null;
+} {
+  const isContinuedStreak = lastCheckinDate === yesterdayWib;
+  const streakResetFrom =
+    !isContinuedStreak && lastCheckinDate !== null && currentStreak > 0 ? currentStreak : null;
+  const nextStreak = isContinuedStreak ? currentStreak + 1 : 1;
+  const isStreakBonus = nextStreak % CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_CYCLE === 0;
+  const reward =
+    CREDIT_MISSIONS.DAILY_CHECKIN_BASE +
+    (isStreakBonus ? CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_BONUS : 0);
+
+  return {
+    nextStreak,
+    isStreakBonus,
+    reward,
+    streakResetFrom,
   };
 }
 
@@ -1043,16 +1074,16 @@ export async function claimDailyCheckinForUser(
         balance: wallet.balance,
         streak: wallet.currentCheckinStreak,
         isStreakBonus: false,
+        streakResetFrom: null,
         checkinDate: todayWib,
       };
     }
 
-    const nextStreak =
-      wallet.lastCheckinDate === yesterdayWib ? wallet.currentCheckinStreak + 1 : 1;
-    const isStreakBonus = nextStreak % CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_CYCLE === 0;
-    const reward =
-      CREDIT_MISSIONS.DAILY_CHECKIN_BASE +
-      (isStreakBonus ? CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_BONUS : 0);
+    const { nextStreak, isStreakBonus, reward, streakResetFrom } = resolveDailyCheckinProgression(
+      wallet.currentCheckinStreak,
+      wallet.lastCheckinDate,
+      yesterdayWib,
+    );
 
     const insertedClaim = await tx
       .insert(missionClaims)
@@ -1061,7 +1092,7 @@ export async function claimDailyCheckinForUser(
         missionKey: "daily_checkin",
         periodKey: todayWib,
         creditsAwarded: reward,
-        metadataJson: { streak: nextStreak, isStreakBonus },
+        metadataJson: { streak: nextStreak, isStreakBonus, streakResetFrom },
       })
       .onConflictDoNothing({
         target: [missionClaims.userId, missionClaims.missionKey, missionClaims.periodKey],
@@ -1076,6 +1107,7 @@ export async function claimDailyCheckinForUser(
         balance: wallet.balance,
         streak: wallet.currentCheckinStreak,
         isStreakBonus: false,
+        streakResetFrom: null,
         checkinDate: todayWib,
       };
     }
@@ -1108,7 +1140,7 @@ export async function claimDailyCheckinForUser(
       idempotencyKey: `checkin:${normalizedUserId}:${todayWib}`,
       referenceType: "checkin",
       referenceId: todayWib,
-      metadataJson: { streak: nextStreak, isStreakBonus },
+      metadataJson: { streak: nextStreak, isStreakBonus, streakResetFrom },
     });
 
     return {
@@ -1118,6 +1150,7 @@ export async function claimDailyCheckinForUser(
       balance: persistedBalance,
       streak: nextStreak,
       isStreakBonus,
+      streakResetFrom,
       checkinDate: todayWib,
     };
   });

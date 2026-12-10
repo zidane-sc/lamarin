@@ -215,6 +215,22 @@ function formatWibDateTime(value: Date | string | null): string {
   }).format(new Date(timestamp))} WIB`;
 }
 
+function formatWibDateOnly(dateString: string | null): string | null {
+  if (!dateString) {
+    return null;
+  }
+  const timestamp = Date.parse(`${dateString}T00:00:00+07:00`);
+  if (!Number.isFinite(timestamp)) {
+    return null;
+  }
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Jakarta",
+  }).format(new Date(timestamp));
+}
+
 async function copyText(text: string): Promise<boolean> {
   if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
     try {
@@ -487,6 +503,7 @@ export function CreditsWorkspace({
           balance: number;
           streak: number;
           isStreakBonus: boolean;
+          streakResetFrom?: number | null;
         };
         error?: { message?: string };
       } | null;
@@ -503,6 +520,11 @@ export function CreditsWorkspace({
         setBanner({
           tone: "amber",
           message: "Kamu sudah check-in hari ini (WIB). Kembali lagi besok untuk lanjut streak!",
+        });
+      } else if (json.data.streakResetFrom && json.data.streakResetFrom > 0) {
+        setBanner({
+          tone: "match",
+          message: `Check-in hari ke-${json.data.streak} berhasil (+${json.data.creditsAwarded} kredit)! Streak sebelumnya (${json.data.streakResetFrom} hari) terputus karena terlewat 1+ hari WIB.`,
         });
       } else {
         setBanner({
@@ -837,11 +859,27 @@ export function CreditsWorkspace({
 
   const effectiveStreak = overview.wallet.effectiveCheckinStreak;
   const streakStepInCycle = effectiveStreak % CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_CYCLE;
+  const completedDaysInCycle =
+    effectiveStreak === 0
+      ? 0
+      : streakStepInCycle === 0
+        ? overview.wallet.checkedInTodayWib
+          ? CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_CYCLE
+          : 0
+        : streakStepInCycle;
   const nextClaimDayInCycle = overview.wallet.checkedInTodayWib
     ? null
     : streakStepInCycle === 0
       ? 1
       : streakStepInCycle + 1;
+  const missedPreviousStreak =
+    !overview.wallet.checkedInTodayWib &&
+    effectiveStreak === 0 &&
+    overview.wallet.lastCheckinDate !== null &&
+    overview.wallet.currentCheckinStreak > 0
+      ? overview.wallet.currentCheckinStreak
+      : null;
+  const lastCheckinDateLabel = formatWibDateOnly(overview.wallet.lastCheckinDate);
 
   // Balance capability breakdown
   const currentBalance = overview.wallet.balance;
@@ -1078,12 +1116,28 @@ export function CreditsWorkspace({
                   </div>
                 </div>
 
+                {missedPreviousStreak !== null ? (
+                  <div
+                    role="status"
+                    className="mt-3 flex items-start gap-2 rounded-lg border border-[#FBBF24]/35 bg-[#FBBF24]/10 px-3 py-2 text-[11px] leading-relaxed text-[#FDE68A]"
+                  >
+                    <Info
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#FBBF24]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Streak <strong>{missedPreviousStreak} hari</strong> terputus
+                      {lastCheckinDateLabel ? ` (terakhir check-in ${lastCheckinDateLabel})` : ""}.
+                      Klaim hari ini mulai ulang dari H1 (+{CREDIT_MISSIONS.DAILY_CHECKIN_BASE}{" "}
+                      kredit) — saldomu tetap aman.
+                    </span>
+                  </div>
+                ) : null}
+
                 {/* 7-day interactive visual track */}
                 <div className="mt-4 grid grid-cols-7 gap-1.5">
                   {[1, 2, 3, 4, 5, 6, 7].map((dayNum) => {
-                    const isCompletedDay =
-                      effectiveStreak > 0 &&
-                      (streakStepInCycle === 0 ? true : dayNum <= streakStepInCycle);
+                    const isCompletedDay = dayNum <= completedDaysInCycle;
                     const isClaimableToday = nextClaimDayInCycle === dayNum;
                     const isDay7 = dayNum === 7;
                     const rewardLabel = isDay7
@@ -1123,10 +1177,14 @@ export function CreditsWorkspace({
                 </div>
 
                 <div className="mt-3.5 flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-white/80">
-                  <span>Progres siklus bonus +8 cr</span>
+                  <span>
+                    Progres siklus bonus +
+                    {CREDIT_MISSIONS.DAILY_CHECKIN_BASE +
+                      CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_BONUS}{" "}
+                    cr
+                  </span>
                   <strong className="tnum-strict text-[#FDE68A]">
-                    {effectiveStreak > 0 && streakStepInCycle === 0 ? 7 : streakStepInCycle} / 7
-                    hari
+                    {completedDaysInCycle} / {CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_CYCLE} hari
                   </strong>
                 </div>
               </div>
@@ -1163,7 +1221,9 @@ export function CreditsWorkspace({
                   )}
                 </Button>
                 <p className="mt-2 text-center text-[11px] text-white/65">
-                  Reset setiap pukul 00:00 WIB · Hari ke-7 beruntun berhadiah +8 kredit
+                  Reset 00:00 WIB · Lewat 1 hari streak mulai dari H1 · Hari ke-7 beruntun +
+                  {CREDIT_MISSIONS.DAILY_CHECKIN_BASE + CREDIT_MISSIONS.DAILY_CHECKIN_STREAK_BONUS}{" "}
+                  kredit
                 </p>
               </div>
             </div>

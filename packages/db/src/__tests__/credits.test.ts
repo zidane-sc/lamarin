@@ -5,9 +5,11 @@ import {
   CREDIT_PACKAGE_LIST,
   CREDIT_PACKAGES,
   canonicalizeEmailForReferral,
+  computeNextCheckinPreview,
   getWibDateString,
   getYesterdayWibDateString,
   isValidCreditPackageKey,
+  resolveDailyCheckinProgression,
 } from "../index";
 
 describe("Credit system constants, packages, & referral canonicalization", () => {
@@ -71,5 +73,47 @@ describe("Credit system constants, packages, & referral canonicalization", () =>
     const wibLateNight = new Date("2026-12-07T16:30:00.000Z");
     expect(getWibDateString(wibLateNight)).toBe("2026-12-07");
     expect(getYesterdayWibDateString(wibLateNight)).toBe("2026-12-06");
+  });
+
+  it("tracks streak progression, 7-day cycle bonuses, and missed-day resets accurately", () => {
+    expect(resolveDailyCheckinProgression(0, null, "2026-12-10")).toEqual({
+      nextStreak: 1,
+      isStreakBonus: false,
+      reward: 2,
+      streakResetFrom: null,
+    });
+
+    expect(resolveDailyCheckinProgression(6, "2026-12-10", "2026-12-10")).toEqual({
+      nextStreak: 7,
+      isStreakBonus: true,
+      reward: 8,
+      streakResetFrom: null,
+    });
+
+    expect(resolveDailyCheckinProgression(7, "2026-12-10", "2026-12-10")).toEqual({
+      nextStreak: 8,
+      isStreakBonus: false,
+      reward: 2,
+      streakResetFrom: null,
+    });
+
+    expect(resolveDailyCheckinProgression(5, "2026-12-08", "2026-12-10")).toEqual({
+      nextStreak: 1,
+      isStreakBonus: false,
+      reward: 2,
+      streakResetFrom: 5,
+    });
+
+    expect(computeNextCheckinPreview(5, "2026-12-08", "2026-12-11", "2026-12-10")).toEqual({
+      effectiveCheckinStreak: 0,
+      checkedInTodayWib: false,
+      nextCheckinReward: 2,
+    });
+
+    expect(computeNextCheckinPreview(7, "2026-12-10", "2026-12-11", "2026-12-10")).toEqual({
+      effectiveCheckinStreak: 7,
+      checkedInTodayWib: false,
+      nextCheckinReward: 2,
+    });
   });
 });
