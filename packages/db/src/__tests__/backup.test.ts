@@ -23,6 +23,7 @@ import {
   sendTelegramMessage,
   sha256File,
   splitFileIntoChunks,
+  stripPgRestrictMetaCommands,
   validateDumpToc,
 } from "../backup/core";
 
@@ -133,6 +134,20 @@ describe("PG version & TOC validation", () => {
     expect(filtered).not.toContain("SCHEMA - public");
     expect(filtered).not.toContain("COMMENT - SCHEMA public");
     expect(filtered).toContain("234; 1259 16401 TABLE public jobs postgres");
+  });
+
+  it("strips pg_dump 18 restrict/unrestrict meta-commands from SQL text", () => {
+    const rawSql = [
+      "-- header",
+      "\\restrict ABC123xyz_token",
+      "INSERT INTO auth.users (id) VALUES ('11111111-1111-4111-8111-111111111111');",
+      "\\unrestrict ABC123xyz_token",
+    ].join("\n");
+
+    const sanitized = stripPgRestrictMetaCommands(rawSql);
+    expect(sanitized).not.toContain("\\restrict");
+    expect(sanitized).not.toContain("\\unrestrict");
+    expect(sanitized).toContain("INSERT INTO auth.users");
   });
 });
 

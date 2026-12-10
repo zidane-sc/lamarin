@@ -298,6 +298,17 @@ export function filterRestoreToc(tocOutput: string): string {
     .concat("\n");
 }
 
+/**
+ * Removes PostgreSQL 17.6+/18 `pg_dump` `\restrict` and `\unrestrict` psql meta-commands
+ * when restoring onto older `psql` clients (e.g. local PostgreSQL 17.5) after SHA-256 verification.
+ */
+export function stripPgRestrictMetaCommands(sqlText: string): string {
+  return sqlText
+    .split(/\r?\n/)
+    .filter((line) => !/^\\(?:un)?restrict\s+[A-Za-z0-9_-]+\s*$/.test(line))
+    .join("\n");
+}
+
 export async function sha256File(filePath: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const hash = createHash("sha256");

@@ -18,6 +18,7 @@ import {
   runCliCommand,
   sanitizeDbError,
   sha256File,
+  stripPgRestrictMetaCommands,
   validateDumpToc,
 } from "./core";
 
@@ -81,6 +82,49 @@ export function parseRestoreArgs(argv: readonly string[]): RestoreCliOptions {
   };
 }
 
+const LOCAL_AUTH_COMPAT_DDL = `
+ALTER TABLE auth.users
+  ADD COLUMN IF NOT EXISTS instance_id uuid,
+  ADD COLUMN IF NOT EXISTS aud text,
+  ADD COLUMN IF NOT EXISTS role text,
+  ADD COLUMN IF NOT EXISTS encrypted_password text,
+  ADD COLUMN IF NOT EXISTS invited_at timestamptz,
+  ADD COLUMN IF NOT EXISTS confirmation_token text,
+  ADD COLUMN IF NOT EXISTS confirmation_sent_at timestamptz,
+  ADD COLUMN IF NOT EXISTS recovery_token text,
+  ADD COLUMN IF NOT EXISTS recovery_sent_at timestamptz,
+  ADD COLUMN IF NOT EXISTS email_change_token_new text,
+  ADD COLUMN IF NOT EXISTS email_change text,
+  ADD COLUMN IF NOT EXISTS email_change_sent_at timestamptz,
+  ADD COLUMN IF NOT EXISTS last_sign_in_at timestamptz,
+  ADD COLUMN IF NOT EXISTS raw_app_meta_data jsonb,
+  ADD COLUMN IF NOT EXISTS is_super_admin boolean,
+  ADD COLUMN IF NOT EXISTS phone text,
+  ADD COLUMN IF NOT EXISTS phone_confirmed_at timestamptz,
+  ADD COLUMN IF NOT EXISTS phone_change text,
+  ADD COLUMN IF NOT EXISTS phone_change_token text,
+  ADD COLUMN IF NOT EXISTS phone_change_sent_at timestamptz,
+  ADD COLUMN IF NOT EXISTS email_change_token_current text,
+  ADD COLUMN IF NOT EXISTS email_change_confirm_status smallint,
+  ADD COLUMN IF NOT EXISTS banned_until timestamptz,
+  ADD COLUMN IF NOT EXISTS reauthentication_token text,
+  ADD COLUMN IF NOT EXISTS reauthentication_sent_at timestamptz,
+  ADD COLUMN IF NOT EXISTS is_sso_user boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
+  ADD COLUMN IF NOT EXISTS is_anonymous boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS auth.identities (
+  id uuid PRIMARY KEY,
+  provider_id text NOT NULL,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  identity_data jsonb NOT NULL,
+  provider text NOT NULL,
+  last_sign_in_at timestamptz,
+  created_at timestamptz,
+  updated_at timestamptz
+);
+`;
+
 async function applyLocalSupabaseCompat(targetUrl: string): Promise<void> {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const compatScriptPath = path.resolve(
@@ -105,6 +149,7 @@ async function applyLocalSupabaseCompat(targetUrl: string): Promise<void> {
       await tx.unsafe("CREATE EXTENSION IF NOT EXISTS vector;");
       await tx.unsafe("CREATE EXTENSION IF NOT EXISTS pg_trgm;");
       await tx.unsafe(compatSql);
+      await tx.unsafe(LOCAL_AUTH_COMPAT_DDL);
     });
   } finally {
     await sql.end({ timeout: 5 });
@@ -202,9 +247,13 @@ export async function runRestoreCli(options: RestoreCliOptions): Promise<{
             throw new Error(`SHA-256 mismatch for ${manifest.authDumpFilename}`);
           }
         }
+        const rawAuthSql = await readFile(authSqlPath, "utf8");
+        const sanitizedAuthSqlPath = path.join(workDir, "auth-restore-sanitized.sql");
+        await writeFile(sanitizedAuthSqlPath, stripPgRestrictMetaCommands(rawAuthSql), "utf8");
+
         const psqlRes = await runCliCommand(
           "psql",
-          ["--set", "ON_ERROR_STOP=1", "--dbname", targetUrl, "--file", authSqlPath],
+          ["--set", "ON_ERROR_STOP=1", "--dbname", targetUrl, "--file", sanitizedAuthSqlPath],
           { env: pgEnv.env },
         );
         if (psqlRes.exitCode !== 0) {
