@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { parsePortalList } from "../adapters/index";
-import { parseCliArgs, runCli } from "../cli";
+import { checkPlatformQuotasAndSendDigest, parseCliArgs, runCli } from "../cli";
 import { DEFAULT_PIPELINE_LIMIT, DEFAULT_REEMBED_LIMIT } from "../pipeline";
 import { PORTAL_KEYS } from "../types";
 
@@ -185,5 +185,43 @@ describe("scraper CLI argument parsing and dispatch", () => {
       command: "run",
       dryRun: false,
     });
+  });
+
+  it("sends daily quota digest and threshold warnings when DB, Storage, or signup proxy >= 80%", async () => {
+    const alerts: Array<{ category: string; title: string; fingerprint: string; detail?: string }> =
+      [];
+
+    const snapshot = await checkPlatformQuotasAndSendDigest({
+      getQuotaSnapshot: async () => ({
+        dbSizeBytes: 420 * 1024 * 1024,
+        dbLimitBytes: 500 * 1024 * 1024,
+        storageTrackedBytes: 850 * 1024 * 1024,
+        cvStorageBytes: 750 * 1024 * 1024,
+        missionProofStorageBytes: 100 * 1024 * 1024,
+        storageLimitBytes: 1024 * 1024 * 1024,
+        gemini429_24h: 3,
+        geminiAuthErrors24h: 0,
+        newSignups24h: 250,
+        brevoDailyLimitEstimate: 300,
+        activeJobs: 880,
+      }),
+      sendAlert: async (event) => {
+        alerts.push(event);
+        return true;
+      },
+    });
+
+    expect(snapshot?.activeJobs).toBe(880);
+    expect(alerts.map((a) => a.fingerprint)).toEqual([
+      "supabase-db-storage-warning",
+      "supabase-object-storage-warning",
+      "brevo-daily-signup-proxy-warning",
+      "daily-platform-quota-digest",
+    ]);
+    expect(alerts[3]?.title).toContain("Perlu Perhatian");
+    expect(alerts[3]?.detail).toContain("DB Supabase: 420.0/500 MB (84%)");
+    expect(alerts[3]?.detail).toContain("Storage (CV+Misi): 850.0/1024 MB (83%)");
+    expect(alerts[3]?.detail).toContain("Gemini 429 (24j): 3");
+    expect(alerts[3]?.detail).toContain("Signup 24j (proxy Brevo): 250/300");
   });
 });

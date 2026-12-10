@@ -1,7 +1,13 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { getDatabaseSizeBytes } from "@lamarin/db";
-import { sendTelegramMonitoringAlert } from "@lamarin/db/telegram";
+import {
+  getPlatformQuotaSnapshot,
+  PLATFORM_QUOTA_WARNING_RATIO,
+  type PlatformQuotaSnapshot,
+  SUPABASE_FREE_DB_BYTES,
+  SUPABASE_FREE_STORAGE_BYTES,
+} from "@lamarin/db";
+import { type MonitoringAlertEvent, sendTelegramMonitoringAlert } from "@lamarin/db/telegram";
 import { parsePortalList } from "./adapters/index";
 import {
   DEFAULT_PIPELINE_LIMIT,
@@ -58,6 +64,8 @@ export interface CliDependencies {
     options?: HousekeepingOptions,
     deps?: HousekeepingDependencies,
   ) => Promise<HousekeepingResult>;
+  getQuotaSnapshot?: () => Promise<PlatformQuotaSnapshot | null>;
+  sendAlert?: (event: MonitoringAlertEvent) => Promise<boolean>;
   logOutput?: (jsonText: string) => void;
 }
 
@@ -181,8 +189,16 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
   };
 }
 
-const SUPABASE_FREE_TIER_DB_BYTES = 500 * 1024 * 1024;
-const DB_STORAGE_WARNING_BYTES = 400 * 1024 * 1024;
+function formatMiB(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+function formatPct(value: number, limit: number): number {
+  if (limit <= 0) {
+    return 0;
+  }
+  return Math.round((value / limit) * 100);
+}
 
 function buildGithubRunUrl(): string | undefined {
   const runId = process.env.GITHUB_RUN_ID?.trim();
@@ -193,20 +209,87 @@ function buildGithubRunUrl(): string | undefined {
   return `https://github.com/${repo}/actions/runs/${runId}`;
 }
 
-async function checkAndAlertDbStorageSize(): Promise<number | null> {
-  const sizeBytes = await getDatabaseSizeBytes().catch(() => null);
-  if (sizeBytes !== null && sizeBytes >= DB_STORAGE_WARNING_BYTES) {
-    const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
-    const limitMb = Math.round(SUPABASE_FREE_TIER_DB_BYTES / (1024 * 1024));
-    const pct = Math.round((sizeBytes / SUPABASE_FREE_TIER_DB_BYTES) * 100);
-    await sendTelegramMonitoringAlert({
+export async function checkPlatformQuotasAndSendDigest(
+  deps: Pick<CliDependencies, "getQuotaSnapshot" | "sendAlert"> = {},
+): Promise<PlatformQuotaSnapshot | null> {
+  const readSnapshot = deps.getQuotaSnapshot ?? getPlatformQuotaSnapshot;
+  const sendAlert = deps.sendAlert ?? sendTelegramMonitoringAlert;
+  const snapshot = await readSnapshot().catch(() => null);
+  if (!snapshot) {
+    return null;
+  }
+
+  let hasWarning = false;
+
+  if (
+    snapshot.dbSizeBytes !== null &&
+    snapshot.dbSizeBytes >= snapshot.dbLimitBytes * PLATFORM_QUOTA_WARNING_RATIO
+  ) {
+    hasWarning = true;
+    const sizeMb = formatMiB(snapshot.dbSizeBytes);
+    const limitMb = Math.round(snapshot.dbLimitBytes / (1024 * 1024));
+    const pct = formatPct(snapshot.dbSizeBytes, snapshot.dbLimitBytes);
+    await sendAlert({
       category: "db_storage",
       title: `Supabase DB Storage ${pct}% (${sizeMb} MB / ${limitMb} MB)`,
       fingerprint: "supabase-db-storage-warning",
       detail: `Ukuran DB saat ini ${sizeMb} MB mendekati batas ${limitMb} MB Free Tier. Pertimbangkan housekeeping/arsip lebih agresif.`,
     });
   }
-  return sizeBytes;
+
+  if (snapshot.storageTrackedBytes >= snapshot.storageLimitBytes * PLATFORM_QUOTA_WARNING_RATIO) {
+    hasWarning = true;
+    const sizeMb = formatMiB(snapshot.storageTrackedBytes);
+    const limitMb = Math.round(snapshot.storageLimitBytes / (1024 * 1024));
+    const pct = formatPct(snapshot.storageTrackedBytes, snapshot.storageLimitBytes);
+    await sendAlert({
+      category: "db_storage",
+      title: `Supabase Object Storage ${pct}% (${sizeMb} MB / ${limitMb} MB)`,
+      fingerprint: "supabase-object-storage-warning",
+      detail: `Total file CV (${formatMiB(snapshot.cvStorageBytes)} MB) + bukti misi (${formatMiB(snapshot.missionProofStorageBytes)} MB) mendekati batas ${limitMb} MB Free Tier.`,
+    });
+  }
+
+  if (snapshot.newSignups24h >= snapshot.brevoDailyLimitEstimate * PLATFORM_QUOTA_WARNING_RATIO) {
+    hasWarning = true;
+    await sendAlert({
+      category: "platform_digest",
+      title: `Pendaftaran 24j (${snapshot.newSignups24h}/${snapshot.brevoDailyLimitEstimate}) Mendekati Batas Harian Brevo`,
+      fingerprint: "brevo-daily-signup-proxy-warning",
+      detail: `Tercatat ${snapshot.newSignups24h} akun baru dalam 24 jam terakhir. Pantau kuota SMTP harian Brevo Free Tier agar email verifikasi tidak tertahan.`,
+    });
+  }
+
+  if (snapshot.gemini429_24h > 0 || snapshot.geminiAuthErrors24h > 0) {
+    hasWarning = true;
+  }
+
+  const dbSummary =
+    snapshot.dbSizeBytes !== null
+      ? `${formatMiB(snapshot.dbSizeBytes)}/${Math.round(snapshot.dbLimitBytes / (1024 * 1024))} MB (${formatPct(snapshot.dbSizeBytes, snapshot.dbLimitBytes)}%)`
+      : `tidak terbaca/${Math.round(SUPABASE_FREE_DB_BYTES / (1024 * 1024))} MB`;
+  const storageSummary = `${formatMiB(snapshot.storageTrackedBytes)}/${Math.round(SUPABASE_FREE_STORAGE_BYTES / (1024 * 1024))} MB (${formatPct(snapshot.storageTrackedBytes, snapshot.storageLimitBytes)}%)`;
+  const geminiSummary =
+    snapshot.geminiAuthErrors24h > 0
+      ? `${snapshot.gemini429_24h} (auth err: ${snapshot.geminiAuthErrors24h})`
+      : `${snapshot.gemini429_24h}`;
+
+  await sendAlert({
+    category: "platform_digest",
+    title: hasWarning
+      ? "Ringkasan Kuota Platform Harian (Perlu Perhatian)"
+      : "Ringkasan Kuota Platform Harian",
+    fingerprint: "daily-platform-quota-digest",
+    detail: [
+      `DB Supabase: ${dbSummary}`,
+      `Storage (CV+Misi): ${storageSummary}`,
+      `Gemini 429 (24j): ${geminiSummary}`,
+      `Signup 24j (proxy Brevo): ${snapshot.newSignups24h}/${snapshot.brevoDailyLimitEstimate}`,
+      `Loker aktif: ${snapshot.activeJobs}`,
+    ].join(" | "),
+  });
+
+  return snapshot;
 }
 
 export async function runCli(
@@ -219,13 +302,23 @@ export async function runCli(
   if (parsed.command === "housekeeping") {
     const runTask = deps.runHousekeepingTask ?? runHousekeeping;
     const result = await runTask({ dryRun: parsed.dryRun });
-    const dbSizeBytes = !parsed.dryRun ? await checkAndAlertDbStorageSize() : null;
+    const quotaSnapshot = !parsed.dryRun
+      ? await checkPlatformQuotasAndSendDigest({
+          getQuotaSnapshot: deps.getQuotaSnapshot,
+          sendAlert: deps.sendAlert,
+        })
+      : null;
     print(
       JSON.stringify(
         {
           command: "housekeeping",
           ...result,
-          ...(dbSizeBytes !== null ? { dbSizeBytes } : {}),
+          ...(quotaSnapshot?.dbSizeBytes !== null && quotaSnapshot?.dbSizeBytes !== undefined
+            ? { dbSizeBytes: quotaSnapshot.dbSizeBytes }
+            : {}),
+          ...(quotaSnapshot !== null
+            ? { storageTrackedBytes: quotaSnapshot.storageTrackedBytes }
+            : {}),
         },
         null,
         2,

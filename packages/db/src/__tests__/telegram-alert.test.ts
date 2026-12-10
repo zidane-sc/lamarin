@@ -171,4 +171,16 @@ describe("telegram monitoring alerts", () => {
     expect(msg).toContain("at queryJobs");
     expect(formatCompactSafeStack(null)).toBeNull();
   });
+
+  it("formats platform_digest alerts with PLATFORM QUOTA header", () => {
+    const digestMsg = formatTelegramAlertMessage({
+      category: "platform_digest",
+      title: "Ringkasan Kuota Platform Harian",
+      fingerprint: "daily-platform-quota-digest",
+      detail: "DB Supabase: 120.0/500 MB (24%) | Storage (CV+Misi): 18.5/1024 MB (2%)",
+    });
+    expect(digestMsg).toContain("<b>LamarIn · PLATFORM QUOTA</b>");
+    expect(digestMsg).toContain("Ringkasan Kuota Platform Harian");
+    expect(digestMsg).toContain("DB Supabase: 120.0/500 MB (24%)");
+  });
 });

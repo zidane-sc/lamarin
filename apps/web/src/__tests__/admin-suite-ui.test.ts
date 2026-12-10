@@ -152,6 +152,12 @@ const SAMPLE_ANALYTICS: AdminAnalyticsDashboardDto = {
     avgBusinessValue: 4.6,
     recentScrapeRuns24hSuccess: 6,
     recentScrapeRuns24hFailed: 1,
+    dbSizeBytes: 120 * 1024 * 1024,
+    storageTrackedBytes: 40 * 1024 * 1024,
+    cvStorageBytes: 32 * 1024 * 1024,
+    missionProofStorageBytes: 8 * 1024 * 1024,
+    gemini429_24h: 0,
+    geminiAuthErrors24h: 0,
   },
   dailySeries: [
     {
@@ -228,7 +234,30 @@ describe("Admin Suite UI Rendering & Navigation", () => {
     expect(markup).toContain("Grafik Tren Harian LamarIn");
     expect(markup).toContain("Kurasi LamarIn");
     expect(markup).toContain("Masukan Pengguna");
+    expect(markup).toContain("Monitor Kuota Free-Tier");
+    expect(markup).toContain("120.0 MB / 500 MB");
+    expect(markup).toContain("40.0 MB / 1024 MB");
     expect(markup).not.toContain("Masukan Pengunjung Pameran");
+  });
+
+  it("renders high-quota warning banners on /admin when DB or Storage >= 80%", () => {
+    const highUsageAnalytics = {
+      ...SAMPLE_ANALYTICS,
+      users: { ...SAMPLE_ANALYTICS.users, new24h: 250 },
+      systemAndFeedback: {
+        ...SAMPLE_ANALYTICS.systemAndFeedback,
+        dbSizeBytes: 425 * 1024 * 1024,
+        storageTrackedBytes: 860 * 1024 * 1024,
+        gemini429_24h: 2,
+      },
+    };
+    const markup = renderToStaticMarkup(
+      createElement(AdminOverviewWorkspace, { initialAnalytics: highUsageAnalytics }),
+    );
+    expect(markup).toContain("Database Supabase 85% (425.0 MB / 500 MB)");
+    expect(markup).toContain("Storage Supabase 84% (860.0 MB / 1024 MB)");
+    expect(markup).toContain("2 Gangguan Kuota / Auth Gemini (24j)");
+    expect(markup).toContain("Pendaftaran 24j (250/300) Mendekati Batas Brevo");
   });
 
   it("renders AdminScraperWorkspace focused on scraper health and sync runs without curation or feedback tabs", () => {

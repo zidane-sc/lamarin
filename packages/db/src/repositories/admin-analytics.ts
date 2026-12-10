@@ -132,6 +132,12 @@ export interface AdminAnalyticsDashboardDto {
     avgBusinessValue: number;
     recentScrapeRuns24hSuccess: number;
     recentScrapeRuns24hFailed: number;
+    dbSizeBytes: number | null;
+    storageTrackedBytes: number;
+    cvStorageBytes: number;
+    missionProofStorageBytes: number;
+    gemini429_24h: number;
+    geminiAuthErrors24h: number;
   };
   dailySeries: DailyAnalyticsPointDto[];
 }
@@ -524,6 +530,11 @@ export async function getAdminAnalyticsDashboard(
       avgBusinessValue: number;
       recentScrapeRuns24hSuccess: number;
       recentScrapeRuns24hFailed: number;
+      dbSizeBytes: number | string | null;
+      cvStorageBytes: number | string | null;
+      missionProofStorageBytes: number | string | null;
+      gemini429_24h: number | string | null;
+      geminiAuthErrors24h: number | string | null;
     }>
   >`
     WITH ai_agg AS (
@@ -558,9 +569,32 @@ export async function getAdminAnalyticsDashboard(
         count(*) FILTER (WHERE started_at >= now() - interval '24 hours' AND status IN ('success', 'partial'))::int AS "recentScrapeRuns24hSuccess",
         count(*) FILTER (WHERE started_at >= now() - interval '24 hours' AND status = 'failed')::int AS "recentScrapeRuns24hFailed"
       FROM public.scrape_runs
+    ),
+    storage_cv_agg AS (
+      SELECT COALESCE(sum(file_size_bytes) FILTER (WHERE storage_path IS NOT NULL), 0)::bigint AS "cvStorageBytes"
+      FROM public.cv_profiles
+    ),
+    storage_mission_agg AS (
+      SELECT COALESCE(sum(proof_size_bytes), 0)::bigint AS "missionProofStorageBytes"
+      FROM public.mission_submissions
+    ),
+    gemini_agg AS (
+      SELECT
+        count(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND event_type IN ('429_daily', '429_rate'))::int AS "gemini429_24h",
+        count(*) FILTER (WHERE created_at >= now() - interval '24 hours' AND event_type = 'auth_error')::int AS "geminiAuthErrors24h"
+      FROM public.gemini_key_events
     )
-    SELECT a.*, c.*, r.*, f.*, s.*
-    FROM ai_agg a, cache_agg c, rl_agg r, fb_agg f, scrape_agg s
+    SELECT
+      a.*,
+      c.*,
+      r.*,
+      f.*,
+      s.*,
+      sc.*,
+      sm.*,
+      g.*,
+      pg_database_size(current_database())::bigint AS "dbSizeBytes"
+    FROM ai_agg a, cache_agg c, rl_agg r, fb_agg f, scrape_agg s, storage_cv_agg sc, storage_mission_agg sm, gemini_agg g
   `;
 
   const dailySeriesPromise = client<
@@ -824,6 +858,16 @@ export async function getAdminAnalyticsDashboard(
       avgBusinessValue: toRoundDecimal(sy?.avgBusinessValue, 2),
       recentScrapeRuns24hSuccess: toNonNegInt(sy?.recentScrapeRuns24hSuccess),
       recentScrapeRuns24hFailed: toNonNegInt(sy?.recentScrapeRuns24hFailed),
+      dbSizeBytes:
+        sy?.dbSizeBytes !== null && sy?.dbSizeBytes !== undefined
+          ? toNonNegInt(sy.dbSizeBytes)
+          : null,
+      storageTrackedBytes:
+        toNonNegInt(sy?.cvStorageBytes) + toNonNegInt(sy?.missionProofStorageBytes),
+      cvStorageBytes: toNonNegInt(sy?.cvStorageBytes),
+      missionProofStorageBytes: toNonNegInt(sy?.missionProofStorageBytes),
+      gemini429_24h: toNonNegInt(sy?.gemini429_24h),
+      geminiAuthErrors24h: toNonNegInt(sy?.geminiAuthErrors24h),
     },
     dailySeries: dailySeriesRows.map((row) => ({
       date: String(row.date ?? ""),

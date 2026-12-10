@@ -160,6 +160,7 @@ import {
   listAdminUsers,
   updateUserRoleByAdmin,
 } from "../repositories/admin-users";
+import { getPlatformQuotaSnapshot } from "../repositories/platform-quota";
 
 const ADMIN_ID = "11111111-1111-4111-8111-111111111111";
 const USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -553,6 +554,11 @@ describe("Admin Suite Repositories (Jobs CRUD, Users, Analytics, Credits, Audit 
           avgBusinessValue: 4.7,
           recentScrapeRuns24hSuccess: 6,
           recentScrapeRuns24hFailed: 0,
+          dbSizeBytes: 125_829_120,
+          cvStorageBytes: 10_485_760,
+          missionProofStorageBytes: 2_097_152,
+          gemini429_24h: 1,
+          geminiAuthErrors24h: 0,
         },
       ]);
       mockState.pgResponses.push([
@@ -573,7 +579,39 @@ describe("Admin Suite Repositories (Jobs CRUD, Users, Analytics, Credits, Audit 
       expect(dashboard.jobs.active).toBe(1100);
       expect(dashboard.creditsAndRevenue.totalRevenueIdr).toBe(232_000);
       expect(dashboard.systemAndFeedback.aiSuccessRate24h).toBe(95);
+      expect(dashboard.systemAndFeedback.dbSizeBytes).toBe(125_829_120);
+      expect(dashboard.systemAndFeedback.storageTrackedBytes).toBe(12_582_912);
+      expect(dashboard.systemAndFeedback.gemini429_24h).toBe(1);
       expect(dashboard.dailySeries).toHaveLength(1);
+    });
+
+    it("getPlatformQuotaSnapshot maps DB size, storage sizes, Gemini events, and signup proxy", async () => {
+      mockState.pgResponses.push([
+        {
+          dbSizeBytes: "209715200",
+          cvStorageBytes: "52428800",
+          missionProofStorageBytes: "10485760",
+          gemini429_24h: 2,
+          geminiAuthErrors24h: 1,
+          newSignups24h: 14,
+          activeJobs: 420,
+        },
+      ]);
+
+      const snapshot = await getPlatformQuotaSnapshot();
+      expect(snapshot).toEqual({
+        dbSizeBytes: 209_715_200,
+        dbLimitBytes: 500 * 1024 * 1024,
+        storageTrackedBytes: 62_914_560,
+        cvStorageBytes: 52_428_800,
+        missionProofStorageBytes: 10_485_760,
+        storageLimitBytes: 1024 * 1024 * 1024,
+        gemini429_24h: 2,
+        geminiAuthErrors24h: 1,
+        newSignups24h: 14,
+        brevoDailyLimitEstimate: 300,
+        activeJobs: 420,
+      });
     });
 
     it("listAdminCreditReferrals returns summary & paginated referrals", async () => {

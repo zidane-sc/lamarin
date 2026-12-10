@@ -18,6 +18,7 @@ export type MonitoringAlertCategory =
   | "high_latency"
   | "client_crash"
   | "db_storage"
+  | "platform_digest"
   | "scraper";
 
 export interface MonitoringAlertEvent {
@@ -52,6 +53,7 @@ const DEFAULT_COOLDOWN_MS: Record<MonitoringAlertCategory, number> = {
   gemini_limit: 10 * 60 * 1000,
   high_latency: 10 * 60 * 1000,
   db_storage: 12 * 60 * 60 * 1000,
+  platform_digest: 12 * 60 * 60 * 1000,
   scraper: 0,
 };
 
@@ -62,6 +64,7 @@ const CATEGORY_HEADER: Record<MonitoringAlertCategory, { icon: string; label: st
   gemini_limit: { icon: "⚠️", label: "GEMINI LIMIT" },
   high_latency: { icon: "🐢", label: "HIGH LATENCY" },
   db_storage: { icon: "💾", label: "DB STORAGE" },
+  platform_digest: { icon: "📊", label: "PLATFORM QUOTA" },
   scraper: { icon: "🕷️", label: "SCRAPER" },
 };
 

@@ -421,6 +421,15 @@ export {
   type VectorJobCandidateDto,
 } from "./repositories/matches";
 export {
+  BREVO_FREE_DAILY_EMAIL_LIMIT,
+  getPlatformQuotaSnapshot,
+  PLATFORM_QUOTA_CRITICAL_RATIO,
+  PLATFORM_QUOTA_WARNING_RATIO,
+  type PlatformQuotaSnapshot,
+  SUPABASE_FREE_DB_BYTES,
+  SUPABASE_FREE_STORAGE_BYTES,
+} from "./repositories/platform-quota";
+export {
   getUserJobPreferences,
   getUserProfileAuth,
   getUserProfileRole,

@@ -100,6 +100,12 @@ const EMPTY_ANALYTICS: AdminAnalyticsDashboardDto = {
     avgBusinessValue: 0,
     recentScrapeRuns24hSuccess: 0,
     recentScrapeRuns24hFailed: 0,
+    dbSizeBytes: null,
+    storageTrackedBytes: 0,
+    cvStorageBytes: 0,
+    missionProofStorageBytes: 0,
+    gemini429_24h: 0,
+    geminiAuthErrors24h: 0,
   },
   dailySeries: [],
 };
