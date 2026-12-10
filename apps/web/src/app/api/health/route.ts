@@ -69,6 +69,8 @@ export async function GET(req: Request) {
       message: "Koneksi basis data tidak tersedia.",
       requestId,
       timing,
+      route: "/api/health",
+      cause: health.error,
       details: {
         ok: false,
         db: safeDb,

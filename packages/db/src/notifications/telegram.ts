@@ -29,6 +29,7 @@ export interface MonitoringAlertEvent {
   requestId?: string;
   durationMs?: number;
   detail?: string;
+  stack?: string;
   cooldownMs?: number;
 }
 
@@ -80,12 +81,8 @@ export function sanitizeTelegramError(message: string, botToken: string): string
   return message.split(botToken).join("[REDACTED_BOT_TOKEN]");
 }
 
-/**
- * Strips credentials, API keys, DB connection URLs, tokens, and email addresses
- * from diagnostic strings before forwarding them to Telegram notifications.
- */
-export function redactMonitoringSensitiveText(raw: string, maxLength = 400): string {
-  const cleaned = raw
+function applySensitiveRedactions(raw: string): string {
+  return raw
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_API_KEY]")
     .replace(/\bAQ\.[0-9A-Za-z_-]{20,}/g, "[REDACTED_API_KEY]")
     .replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_BOT_TOKEN]")
@@ -93,14 +90,74 @@ export function redactMonitoringSensitiveText(raw: string, maxLength = 400): str
     .replace(/x-goog-api-key[:=\s]+[^\s,;"']+/gi, "x-goog-api-key: [REDACTED]")
     .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[REDACTED_DB_URL]")
     .replace(/key=[^&\s"']+/gi, "key=[REDACTED]")
-    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[REDACTED_EMAIL]");
+}
+
+/**
+ * Strips credentials, API keys, DB connection URLs, tokens, and email addresses
+ * from diagnostic strings before forwarding them to Telegram notifications.
+ */
+export function redactMonitoringSensitiveText(raw: string, maxLength = 400): string {
+  const cleaned = applySensitiveRedactions(raw).replace(/\s+/g, " ").trim();
 
   if (cleaned.length <= maxLength) {
     return cleaned;
   }
   return `${cleaned.slice(0, Math.max(0, maxLength - 3))}...`;
+}
+
+/**
+ * Extracts a compact, redacted error summary + top stack frames for server-side alerting.
+ * Never returns raw secrets, DB URLs, or email addresses.
+ */
+export function formatCompactSafeStack(
+  err: unknown,
+  options: { skipFrames?: number; maxFrames?: number; maxLength?: number } = {},
+): string | null {
+  if (err === null || err === undefined) {
+    return null;
+  }
+
+  const skipFrames = Math.max(0, options.skipFrames ?? 0);
+  const maxFrames = Math.max(1, Math.min(10, options.maxFrames ?? 5));
+  const maxLength = Math.max(120, options.maxLength ?? 900);
+
+  let header = "";
+  let rawStack = "";
+
+  if (err instanceof Error) {
+    const safeName = redactMonitoringSensitiveText(err.name || "Error", 60);
+    const safeMsg = redactMonitoringSensitiveText(err.message || "", 240);
+    header = safeMsg ? `${safeName}: ${safeMsg}` : safeName;
+    rawStack = typeof err.stack === "string" ? err.stack : "";
+  } else if (typeof err === "string") {
+    header = redactMonitoringSensitiveText(err, 260);
+  } else if (typeof err === "object") {
+    const record = err as { name?: unknown; message?: unknown; stack?: unknown; code?: unknown };
+    const name = typeof record.name === "string" ? record.name : "Error";
+    const msg = typeof record.message === "string" ? record.message : "";
+    const code = typeof record.code === "string" ? ` [${record.code}]` : "";
+    header = redactMonitoringSensitiveText(`${name}${code}${msg ? `: ${msg}` : ""}`, 260);
+    rawStack = typeof record.stack === "string" ? record.stack : "";
+  } else {
+    header = redactMonitoringSensitiveText(String(err), 260);
+  }
+
+  const frameLines = rawStack
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("at "))
+    .slice(skipFrames, skipFrames + maxFrames)
+    .map((line) => redactMonitoringSensitiveText(line, 180));
+
+  const combined = frameLines.length > 0 ? `${header}\n${frameLines.join("\n")}` : header;
+  if (!combined) {
+    return null;
+  }
+  if (combined.length <= maxLength) {
+    return combined;
+  }
+  return `${combined.slice(0, maxLength - 3)}...`;
 }
 
 function parsePositiveIntThreadId(raw: string | undefined): number | undefined {
@@ -207,6 +264,17 @@ export function formatTelegramAlertMessage(event: MonitoringAlertEvent): string 
     const safeDetail = redactMonitoringSensitiveText(event.detail, 500);
     if (safeDetail) {
       lines.push(`Detail: ${safeDetail}`);
+    }
+  }
+
+  if (event.stack) {
+    const redactedLines = event.stack
+      .split(/\r?\n/)
+      .map((line) => redactMonitoringSensitiveText(line, 200))
+      .filter(Boolean)
+      .slice(0, 6);
+    if (redactedLines.length > 0) {
+      lines.push(`Stack:\n${redactedLines.join("\n")}`);
     }
   }
 

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import type { ZodTypeAny, z } from "zod";
-import { type NotifyTelegramAlertDeps, notifyTelegramAlert } from "@/lib/monitoring/telegram-alert";
+import {
+  formatCompactSafeStack,
+  type NotifyTelegramAlertDeps,
+  notifyTelegramAlert,
+} from "@/lib/monitoring/telegram-alert";
 
 export const ERROR_CODES = [
   "UNAUTHENTICATED",
@@ -242,6 +246,7 @@ export interface ApiErrorParams {
   headers?: HeadersInit;
   timing?: ServerTiming;
   route?: string;
+  cause?: unknown;
   latencyThresholdMs?: number;
   alertDeps?: NotifyTelegramAlertDeps;
 }
@@ -260,6 +265,21 @@ export function apiError(params: ApiErrorParams): NextResponse<ApiErrorEnvelope>
 
   if (status >= 500) {
     const label = params.route || params.timing?.getPrimaryStepName() || "api";
+    const stack =
+      (params.cause !== undefined
+        ? formatCompactSafeStack(params.cause, { maxFrames: 5 })
+        : formatCompactSafeStack(new Error("apiError call site"), {
+            skipFrames: 1,
+            maxFrames: 4,
+          })) ?? undefined;
+
+    if (!process.env.VITEST && process.env.NODE_ENV !== "test") {
+      console.error(
+        `[apiError] ${status} ${params.code} route=${label} requestId=${requestId}`,
+        stack ?? params.message,
+      );
+    }
+
     notifyTelegramAlert(
       {
         category: "api_5xx",
@@ -271,6 +291,7 @@ export function apiError(params: ApiErrorParams): NextResponse<ApiErrorEnvelope>
         requestId,
         durationMs: params.timing ? params.timing.getTotalDurationMs() : undefined,
         detail: params.message,
+        stack,
       },
       params.alertDeps,
     );

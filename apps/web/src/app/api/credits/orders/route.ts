@@ -121,13 +121,15 @@ export async function POST(req: Request) {
         expiresAt,
       }),
     );
-  } catch {
+  } catch (err) {
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
       message: "Gagal menyiapkan pesanan top-up. Silakan coba lagi.",
       requestId,
       timing,
+      route: "/api/credits/orders",
+      cause: err,
     });
   }
 
@@ -169,7 +171,7 @@ export async function POST(req: Request) {
         },
       },
     );
-  } catch {
+  } catch (err) {
     await markCreditOrderFailedInit(orderId).catch(() => undefined);
     return apiError({
       code: "AI_UNAVAILABLE",
@@ -177,6 +179,8 @@ export async function POST(req: Request) {
       message: "Gagal terhubung ke layanan pembayaran Midtrans. Silakan coba lagi sebentar.",
       requestId,
       timing,
+      route: "/api/credits/orders",
+      cause: err,
     });
   }
 }

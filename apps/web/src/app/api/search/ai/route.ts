@@ -465,7 +465,7 @@ export async function POST(req: Request) {
         },
       },
     );
-  } catch {
+  } catch (err) {
     if (reservedCredits) {
       await refundReservedSearch("error_tak_terduga");
     }
@@ -476,6 +476,8 @@ export async function POST(req: Request) {
         message: `Gagal menjalankan Pencarian Pintar AI. ${nlSearchCost} kredit telah dikembalikan otomatis.`,
         requestId,
         timing,
+        route: "/api/search/ai",
+        cause: err,
         details: refundedInfo,
       });
     }
@@ -485,6 +487,8 @@ export async function POST(req: Request) {
       message: "Gagal menjalankan Pencarian Pintar AI. Silakan coba lagi.",
       requestId,
       timing,
+      route: "/api/search/ai",
+      cause: err,
     });
   } finally {
     await releaseInFlightLock(lockBucketKey, lockToken).catch(() => undefined);

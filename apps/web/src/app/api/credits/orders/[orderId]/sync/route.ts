@@ -210,13 +210,15 @@ export async function POST(req: Request, context: RouteContext) {
         },
       },
     );
-  } catch {
+  } catch (err) {
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
       message: "Gagal memeriksa status pembayaran Midtrans. Silakan coba lagi.",
       requestId,
       timing,
+      route: "/api/credits/orders/[orderId]/sync",
+      cause: err,
     });
   }
 }

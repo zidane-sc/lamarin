@@ -56,18 +56,22 @@ describe("monitoring alerts", () => {
     vi.unstubAllEnvs();
   });
 
-  it("dispatches api_5xx alert from apiError for 5xx statuses without altering response", async () => {
+  it("dispatches api_5xx alert from apiError for 5xx statuses with redacted cause stack and without leaking stack in HTTP JSON", async () => {
+    const causeErr = new Error("Failed on postgres://user:pass@db.example.com:5432/postgres");
     const res = apiError({
       code: "INTERNAL_ERROR",
       status: 503,
       message: "Koneksi basis data tidak tersedia.",
       requestId: "req-503",
       route: "/api/health",
+      cause: causeErr,
     });
 
     expect(res.status).toBe(503);
     const body = await res.json();
     expect(body.error.code).toBe("INTERNAL_ERROR");
+    expect(JSON.stringify(body)).not.toContain("pass@db.example.com");
+    expect(JSON.stringify(body)).not.toContain("stack");
     expect(notifyTelegramAlertMock).toHaveBeenCalledTimes(1);
     expect(notifyTelegramAlertMock.mock.calls[0]?.[0]).toMatchObject({
       category: "api_5xx",
@@ -76,6 +80,20 @@ describe("monitoring alerts", () => {
       route: "/api/health",
       requestId: "req-503",
     });
+    const alertStack = notifyTelegramAlertMock.mock.calls[0]?.[0]?.stack ?? "";
+    expect(alertStack).toContain("[REDACTED_DB_URL]");
+    expect(alertStack).not.toContain("pass@db.example.com");
+
+    const resWithoutCause = apiError({
+      code: "INTERNAL_ERROR",
+      status: 500,
+      message: "Error internal.",
+      requestId: "req-500-nocause",
+      route: "/api/test",
+    });
+    expect(resWithoutCause.status).toBe(500);
+    const fallbackStack = notifyTelegramAlertMock.mock.calls[1]?.[0]?.stack ?? "";
+    expect(fallbackStack).toContain("monitoring-alerts.test.ts");
   });
 
   it("does not dispatch api_5xx alert for 4xx responses", () => {

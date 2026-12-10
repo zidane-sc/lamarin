@@ -39,6 +39,7 @@ export {
 export {
   type DispatchTelegramAlertDeps,
   fetchTelegramWithRetry,
+  formatCompactSafeStack,
   formatTelegramAlertMessage,
   type MonitoringAlertCategory,
   type MonitoringAlertEvent,

@@ -132,6 +132,8 @@ export async function GET(req: Request) {
       message: "Gagal memuat daftar lowongan saat ini.",
       requestId,
       timing,
+      route: "/api/jobs",
+      cause: error,
     });
   }
 }

@@ -20,12 +20,16 @@ export const onRequestError: Instrumentation.onRequestError = async (error, requ
         ? error
         : "Unhandled server error";
 
-  const { sendTelegramMonitoringAlert } = await import("@/lib/monitoring/telegram-alert");
+  const { formatCompactSafeStack, sendTelegramMonitoringAlert } = await import(
+    "@/lib/monitoring/telegram-alert"
+  );
+  const stack = formatCompactSafeStack(error, { maxFrames: 5 }) ?? undefined;
   await sendTelegramMonitoringAlert({
     category: "server_error",
     title: `Unhandled ${context.routeType} error`,
     fingerprint: `${context.routePath}:${digest ?? message.slice(0, 80)}`,
     route: `${request.method} ${context.routePath} (${request.path})`,
     detail: `${digest ? `digest=${digest} | ` : ""}${message}`,
+    stack,
   });
 };

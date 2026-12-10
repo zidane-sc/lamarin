@@ -170,13 +170,15 @@ export async function POST(req: Request) {
         headers: { "Cache-Control": "no-store" },
       },
     );
-  } catch {
+  } catch (err) {
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
       message: "Gagal memproses notifikasi pembayaran.",
       requestId,
       timing,
+      route: "/api/webhooks/midtrans",
+      cause: err,
     });
   }
 }

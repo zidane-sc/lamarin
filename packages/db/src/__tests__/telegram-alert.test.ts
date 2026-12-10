@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  formatCompactSafeStack,
   formatTelegramAlertMessage,
   redactMonitoringSensitiveText,
   resetTelegramAlertCooldownsForTests,
@@ -138,5 +139,32 @@ describe("telegram monitoring alerts", () => {
     );
 
     expect(ok).toBe(false);
+  });
+
+  it("extracts compact redacted stack traces and renders them cleanly in Telegram alerts", () => {
+    const err = new Error("DB fail at postgres://admin:secret@db.internal:5432/prod");
+    err.stack = [
+      "Error: DB fail at postgres://admin:secret@db.internal:5432/prod",
+      "    at queryJobs (/app/apps/web/src/app/api/jobs/route.ts:42:11)",
+      "    at POST (/app/apps/web/src/app/api/jobs/route.ts:12:5)",
+    ].join("\n");
+
+    const compact = formatCompactSafeStack(err, { maxFrames: 3 });
+    expect(compact).toContain("[REDACTED_DB_URL]");
+    expect(compact).toContain("at queryJobs (/app/apps/web/src/app/api/jobs/route.ts:42:11)");
+    expect(compact).not.toContain("secret@db.internal");
+
+    const msg = formatTelegramAlertMessage({
+      category: "api_5xx",
+      title: "Endpoint Error 500 (INTERNAL_ERROR)",
+      fingerprint: "500:/api/jobs",
+      route: "/api/jobs",
+      status: 500,
+      code: "INTERNAL_ERROR",
+      stack: compact ?? undefined,
+    });
+    expect(msg).toContain("Stack:\nError: DB fail at [REDACTED_DB_URL]");
+    expect(msg).toContain("at queryJobs");
+    expect(formatCompactSafeStack(null)).toBeNull();
   });
 });

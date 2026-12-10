@@ -731,6 +731,8 @@ export async function POST(req: Request) {
         message: `Gagal menyimpan hasil analisis CV.${refundNoteSuffix}`,
         requestId,
         timing,
+        route: "/api/cv/analyze",
+        cause: err,
         details: { refunded: cvCreditCost > 0, creditBalance: refundedBalance },
       });
     }
@@ -804,6 +806,8 @@ export async function POST(req: Request) {
       message: "Terjadi kesalahan saat memproses analisis CV. Silakan coba lagi.",
       requestId,
       timing,
+      route: "/api/cv/analyze",
+      cause: err,
     });
   } finally {
     await releaseInFlightLock(lockBucketKey, lockToken).catch(() => undefined);

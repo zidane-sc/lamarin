@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   type DispatchTelegramAlertDeps,
+  formatCompactSafeStack,
   formatTelegramAlertMessage,
   type MonitoringAlertCategory,
   type MonitoringAlertEvent,
@@ -12,6 +13,7 @@ import { after } from "next/server";
 
 export type { DispatchTelegramAlertDeps, MonitoringAlertCategory, MonitoringAlertEvent };
 export {
+  formatCompactSafeStack,
   formatTelegramAlertMessage,
   resetTelegramAlertCooldownsForTests,
   sendTelegramMonitoringAlert,

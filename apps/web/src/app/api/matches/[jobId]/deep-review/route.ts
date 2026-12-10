@@ -465,6 +465,8 @@ export async function POST(req: Request, context: RouteContext) {
           message: `Gagal menyimpan Saran Taktis AI.${refundNoteSuffix}`,
           requestId,
           timing,
+          route: "/api/matches/[jobId]/deep-review",
+          cause: err,
           details: { refunded: deepMatchCost > 0, creditBalance: refundedBalance },
         });
       }
@@ -506,13 +508,15 @@ export async function POST(req: Request, context: RouteContext) {
     } finally {
       await releaseInFlightLock(lockBucketKey, lockToken).catch(() => undefined);
     }
-  } catch {
+  } catch (err) {
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,
       message: "Gagal memproses saran mendalam lowongan. Silakan coba lagi.",
       requestId,
       timing,
+      route: "/api/matches/[jobId]/deep-review",
+      cause: err,
     });
   }
 }
