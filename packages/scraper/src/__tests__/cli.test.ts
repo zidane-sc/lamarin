@@ -13,7 +13,7 @@ describe("scraper CLI argument parsing and dispatch", () => {
   it("parses default run command and flags", () => {
     expect(parseCliArgs([])).toEqual({
       command: "run",
-      portals: ["karirhub", "kalibrr", "dealls", "glints", "techinasia"],
+      portals: [...PORTAL_KEYS],
       limit: DEFAULT_PIPELINE_LIMIT,
       dryRun: false,
       skipEmbedding: false,
@@ -39,7 +39,7 @@ describe("scraper CLI argument parsing and dispatch", () => {
       parseCliArgs(["run", "--concurrency=3", "--shuffle-portals", "--stagger-max-ms=2500"]),
     ).toEqual({
       command: "run",
-      portals: ["karirhub", "kalibrr", "dealls", "glints", "techinasia"],
+      portals: [...PORTAL_KEYS],
       limit: DEFAULT_PIPELINE_LIMIT,
       dryRun: false,
       skipEmbedding: false,

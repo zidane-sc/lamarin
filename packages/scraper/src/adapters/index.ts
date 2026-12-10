@@ -1,8 +1,11 @@
 import { type JobScraperAdapter, PORTAL_KEYS, type PortalKey } from "../types";
 import { deallsAdapter } from "./dealls";
+import { founditAdapter } from "./foundit";
 import { glintsAdapter } from "./glints";
 import { kalibrrAdapter } from "./kalibrr";
 import { karirhubAdapter } from "./karirhub";
+import { kitalulusAdapter } from "./kitalulus";
+import { pintarnyaAdapter } from "./pintarnya";
 import { techinasiaAdapter } from "./techinasia";
 
 export const ADAPTERS: Readonly<Record<PortalKey, JobScraperAdapter>> = {
@@ -11,6 +14,9 @@ export const ADAPTERS: Readonly<Record<PortalKey, JobScraperAdapter>> = {
   dealls: deallsAdapter,
   glints: glintsAdapter,
   techinasia: techinasiaAdapter,
+  foundit: founditAdapter,
+  pintarnya: pintarnyaAdapter,
+  kitalulus: kitalulusAdapter,
 };
 
 const PORTAL_SET = new Set<string>(PORTAL_KEYS);
@@ -47,4 +53,13 @@ export function parsePortalList(raw: string | undefined | null): PortalKey[] {
   return parsed.length > 0 ? parsed : [...PORTAL_KEYS];
 }
 
-export { deallsAdapter, glintsAdapter, kalibrrAdapter, karirhubAdapter, techinasiaAdapter };
+export {
+  deallsAdapter,
+  founditAdapter,
+  glintsAdapter,
+  kalibrrAdapter,
+  karirhubAdapter,
+  kitalulusAdapter,
+  pintarnyaAdapter,
+  techinasiaAdapter,
+};

@@ -1,11 +1,14 @@
 export {
   ADAPTERS,
   deallsAdapter,
+  founditAdapter,
   glintsAdapter,
   isPortalKey,
   kalibrrAdapter,
   karirhubAdapter,
+  kitalulusAdapter,
   parsePortalList,
+  pintarnyaAdapter,
   techinasiaAdapter,
 } from "./adapters/index";
 export {

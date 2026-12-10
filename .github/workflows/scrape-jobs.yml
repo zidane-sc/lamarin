@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       portal:
-        description: "Optional comma-separated portal keys or 'all' (e.g. all,kalibrr,karirhub,dealls,glints,techinasia)"
+        description: "Optional comma-separated portal keys or 'all' (e.g. all,kalibrr,karirhub,dealls,glints,techinasia,foundit,pintarnya,kitalulus)"
         required: false
         default: ""
         type: string

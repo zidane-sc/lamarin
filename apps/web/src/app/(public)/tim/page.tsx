@@ -58,10 +58,10 @@ const SOLO_CREATOR = {
   role: "Pembuat Utama & Pengembang Sistem (Solo Builder)",
   campus: "Mahasiswa S1 Sistem Informasi · Universitas Bina Sarana Informatika (UBSI) Kaliabang",
   description:
-    "Merancang dan membangun keseluruhan arsitektur serta implementasi LamarIn secara mandiri—mulai dari pengumpulan lowongan 5 portal Indonesia, alur pembacaan CV PDF dan evaluasi AI per bagian, formula pencocokan transparan 45 / 35 / 20, hingga ruang kerja pelamar dan panel administrasi.",
+    "Merancang dan membangun keseluruhan arsitektur serta implementasi LamarIn secara mandiri—mulai dari pengumpulan lowongan 8 portal Indonesia, alur pembacaan CV PDF dan evaluasi AI per bagian, formula pencocokan transparan 45 / 35 / 20, hingga ruang kerja pelamar dan panel administrasi.",
   highlights: [
     "Arsitektur Full-Stack & Keamanan",
-    "Pipeline Katalog 5 Portal",
+    "Pipeline Katalog 8 Portal",
     "AI CV Review & Skor 45/35/20",
     "Desain Antarmuka & Pengalaman Pengguna",
   ],
@@ -99,7 +99,7 @@ const ARCHITECTURE_LAYERS = [
     step: "01",
     title: "Lapisan Katalog Terpadu",
     description:
-      "Menggabungkan lowongan kerja lintas jenjang dari Glints, Karirhub, Tech in Asia, Kalibrr, serta Dealls setiap hari sambil memantau kesehatan setiap portal.",
+      "Menggabungkan lowongan kerja lintas jenjang dari Glints, Karirhub, Tech in Asia, Kalibrr, Dealls, Foundit, Pintarnya, serta KitaLulus setiap hari sambil memantau kesehatan setiap portal.",
     icon: Layers,
   },
   {

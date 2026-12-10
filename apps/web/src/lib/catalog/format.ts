@@ -66,7 +66,16 @@ export function normalizeSelectableExperienceLevels(
 
 export const POSTED_WITHIN_OPTIONS = [7, 30] as const;
 
-export const PORTAL_KEYS = ["glints", "karirhub", "techinasia", "kalibrr", "dealls"] as const;
+export const PORTAL_KEYS = [
+  "glints",
+  "karirhub",
+  "techinasia",
+  "kalibrr",
+  "dealls",
+  "foundit",
+  "pintarnya",
+  "kitalulus",
+] as const;
 
 export type CatalogPortalKey = (typeof PORTAL_KEYS)[number];
 
@@ -156,6 +165,9 @@ export const PORTAL_LABELS: Readonly<Record<string, string>> = {
   techinasia: "Tech in Asia",
   kalibrr: "Kalibrr",
   dealls: "Dealls",
+  foundit: "Foundit",
+  pintarnya: "Pintarnya",
+  kitalulus: "KitaLulus",
   manual: "Kurasi LamarIn",
   partner: "Partner LamarIn",
 };

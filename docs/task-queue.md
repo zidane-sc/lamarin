@@ -83,8 +83,8 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 ### M1 — Multi-Vendor Scraper & Embedding Pipeline *(Selesai & Terverifikasi Lokal)*
 - [x] Setup `packages/ai`: Gemini provider abstraction (`gemini-embedding-001` `outputDimensionality: 768` + **L2 normalization** + asymmetric `taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY'` + batch array `contents`, plus `gemini-2.5-flash`), canonical `buildJobEmbeddingText()`, rate limiter, retry/backoff `429` (`19` unit tests)
 - [x] Setup `packages/scraper`:
-  - `JobScraperAdapter` interface, polite delay (`1–2s`), User-Agent transparan, timeout keras, **5 MB response byte cap**, **SSRF private-IP block + DNS check per redirect hop + domain allowlist 5 portal + `https://` URL validator**
-  - Adapters: Glints, Karirhub, Tech in Asia (fail-isolated status `failed`/`partial`), Kalibrr, Dealls (`0 Flash LLM`)
+  - `JobScraperAdapter` interface, polite delay (`1–2s`), User-Agent transparan, timeout keras, **5 MB response byte cap**, **SSRF private-IP block + DNS check per redirect hop + domain allowlist 8 portal + `https://` URL validator**
+  - Adapters: Glints, Karirhub, Tech in Asia (fail-isolated status `failed`/`partial`), Kalibrr, Dealls, Foundit, Pintarnya, KitaLulus (`0 Flash LLM`)
   - Normalizer deterministik (`work_mode`, `employment_type`, `category_cluster`, `experience_level`, salary parser, `required_skills` / `preferred_skills` dari kamus skill, `summary_short` 2 kalimat deterministik — **0 Flash LLM**)
   - `content_hash` deduplication + stale-embedding-safe upsert (`CASE WHEN`) + auto-archive lowongan tidak terlihat `> 30` hari + Snapshot Guard berbasis `active_count` DB + CLI `--reembed` & `--housekeeping` + **HMAC-signed `POST /api/internal/revalidate`** (`65` unit tests)
   - Audit & catat `scrape_runs` per vendor
@@ -98,7 +98,7 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 - [x] UI Desktop (`1440px`) & Mobile (`390px`) sesuai `D1`, `D3`, `D7`, `M1`, `M2`, `M4`, `M5`:
   - `/` & `/jobs`: Hero + dual-mode Search Capsule (`Cari Katalog · Gratis`, debounce `300ms` + `AbortController`), Cluster Tabs dengan counts, Filter sidebar `272px` / mobile drawer + portal pills, Monogram Job Cards (5-line budget, maks 2 skill pill + `Perlu:`), Keyset Pagination, Empty State (`D16`/`M13`), plus `<Suspense>`, `loading.tsx`, & `error.tsx`
   - `/jobs/[id]`: Detail lowongan, Quick Fact tiles, `Ringkasan Peran`, tombol `"Lamar di Portal ..."`, streaming Copilot sidebar via `<Suspense>` dengan teaser `"Saran Taktis AI"` & `"Template Pintar · Instan"`, `loading.tsx`, `error.tsx`, & `not-found.tsx`
-  - `/status`: Statistik agregat `scrape_runs`, status 5 portal, distribusi 6 klaster + `loading.tsx` & `error.tsx`
+  - `/status`: Statistik agregat `scrape_runs`, status 8 portal, distribusi 6 klaster + `loading.tsx` & `error.tsx`
 - [x] Gate M2: `EXPLAIN ANALYZE` `idx_jobs_active_keyset` `Index Scan 0.081ms`, keyset walk penuh `153/153` job (7 halaman, 0 drop/duplikat), `174` unit tests lulus, `pnpm build` sukses, & Headless Chromium QA Desktop (`1440x900`) + Mobile (`390x844`) lulus (`0` console errors, `0` JS exceptions, `0` HTTP 5xx, `0` horizontal overflow, `0` dev jargon)
 
 ---
@@ -139,7 +139,7 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 ### M6 — Admin Panel, Halaman Informasi, & Masukan *(Selesai & Terverifikasi Lokal)*
 - [x] API: `POST /api/feedback` (public + IP rate-limited), `GET /api/admin/scraper` (CTE health + cursor `scrape_runs`), `POST /api/admin/scraper/trigger` (`requireAdmin()` DB role + `workflow_dispatch` cooldown `300s` + rollback bucket on error + `recordManualQueuedScrapeRun`), `PATCH /api/admin/jobs/[id]` (`revalidateTag(..., { expire: 0 })`), `GET /api/admin/feedback` (`?format=csv` pre-stream batch-1 check + cursor + CSV formula-injection guard)
 - [x] UI sesuai `D5`, `D6`, `D9`, `D10`, `M7`:
-  - `/admin/scraper` (`role = 'admin'` only): health 5 portal, tabel `scrape_runs` ber-pagination, tombol sync manual, & skeletons *(kurasi loker ditangani di `/admin/jobs` & rekap/ekspor CSV masukan di `/admin/feedback`)*
+  - `/admin/scraper` (`role = 'admin'` only): health 8 portal, tabel `scrape_runs` ber-pagination, tombol sync manual, & skeletons *(kurasi loker ditangani di `/admin/jobs` & rekap/ekspor CSV masukan di `/admin/feedback`)*
   - `/cara-kerja` (termasuk *Human-in-the-Loop* disclaimer), `/partner`, `/tim` (profil kreator solo **Muhammad Zidane Sc** & kredit tim UBSI), `/feedback`
 - [x] Gate M6: Role guard check (`403` non-admin), feedback submit + CSV formula-injection neutralization (`'=SUM(1+1)`) & Playwright `/admin/scraper` + halaman info teruji
 

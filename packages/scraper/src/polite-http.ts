@@ -36,6 +36,9 @@ export const PORTAL_HOST_ALLOWLIST: Readonly<Record<PortalKey, readonly string[]
   techinasia: ["www.techinasia.com", "techinasia.com"],
   kalibrr: ["www.kalibrr.com", "kalibrr.com"],
   dealls: ["api.sejutacita.id", "dealls.com", "www.dealls.com"],
+  foundit: ["www.foundit.id", "foundit.id"],
+  pintarnya: ["api.pintarnya.com", "pintarnya.com", "www.pintarnya.com"],
+  kitalulus: ["www.kitalulus.com", "kitalulus.com"],
 };
 
 const BANNED_HOSTNAMES: Readonly<Record<string, true>> = {

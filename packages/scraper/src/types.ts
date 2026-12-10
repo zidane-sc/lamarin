@@ -20,7 +20,15 @@ export type {
   WorkMode,
 };
 
-export type PortalKey = "glints" | "karirhub" | "techinasia" | "kalibrr" | "dealls";
+export type PortalKey =
+  | "glints"
+  | "karirhub"
+  | "techinasia"
+  | "kalibrr"
+  | "dealls"
+  | "foundit"
+  | "pintarnya"
+  | "kitalulus";
 
 export const PORTAL_KEYS: readonly PortalKey[] = [
   "karirhub",
@@ -28,6 +36,9 @@ export const PORTAL_KEYS: readonly PortalKey[] = [
   "dealls",
   "glints",
   "techinasia",
+  "foundit",
+  "pintarnya",
+  "kitalulus",
 ] as const;
 
 export interface Logger {

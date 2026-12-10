@@ -280,3 +280,18 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
 - **Verifikasi:** `pnpm lint` (`392` file), `pnpm typecheck` (`4/4` paket), dan `pnpm test` (`58` file, `661` tests: `169` db, `86` ai, `102` scraper, `304` web) lulus 0 error.
 
 
+
+---
+
+## Pembaruan — Penambahan 3 Portal Sumber Indonesia: Foundit, Pintarnya, dan KitaLulus (`2026-12-11`)
+- **Ringkasan Perubahan:**
+  - **Scraper & CI (`@lamarin/scraper`, `.github/workflows/scrape-jobs.yml`):** Menambahkan adapter `founditAdapter` (`packages/scraper/src/adapters/foundit.ts`, API `/middleware/jobsearch` + `/middleware/jobdetail/{id}` dengan filter lokasi asing/non-Indonesia & out-of-scope), `pintarnyaAdapter` (`packages/scraper/src/adapters/pintarnya.ts`, API `api.pintarnya.com/api/pk/job` lintas kategori kerah putih `14, 15, 17, 20, 22` + keyword + ekstraksi `__NEXT_DATA__` / `JobPosting`), dan `kitalulusAdapter` (`packages/scraper/src/adapters/kitalulus.ts`, multi-keyword `/lowongan?keyword=...` + JSON-LD `JobPosting` + filter promo misi/blue-collar & placeholder banner logo). Mendaftarkan ketiganya di `PortalKey`/`PORTAL_KEYS`, `ADAPTERS`, `PORTAL_HOST_ALLOWLIST`, `index.ts`, dan workflow `scrape-jobs.yml`.
+  - **Database Repository (`@lamarin/db`):** Menambahkan `foundit`, `pintarnya`, dan `kitalulus` ke `CANONICAL_PORTALS` (`status.ts`) dan `getCatalogFacets()` (`jobs.ts`).
+  - **Web UI & API (`apps/web`):** Memperbarui `PORTAL_KEYS`/`PORTAL_LABELS` (`format.ts`), `ADMIN_PORTAL_VALUES`/`ADMIN_JOB_PORTAL_VALUES` (`lib/admin/types.ts`), `PATCH /api/admin/jobs/[id]`, `CatalogSectionServer.tsx`, `AdminScraperWorkspace.tsx`, `cara-kerja/page.tsx`, serta menyelaraskan copy jumlah portal dari `5` menjadi `8` di halaman publik (`/`, `/jobs`, `/cara-kerja`, `/status`, `/tim`, `/partner`, `/feedback`) dan `/admin/scraper`.
+- **Verifikasi:**
+  - `pnpm lint` (`biome check .`, `398` file): **0 error**.
+  - `pnpm typecheck` (`4/4` paket): **lulus tanpa error**.
+  - `pnpm test` (`59` file, `676` tests: `172` db, `86` ai, `113` scraper, `305` web — termasuk unit test baru untuk `founditAdapter`, `pintarnyaAdapter`, `kitalulusAdapter` di `adapters.test.ts`): **seluruhnya lulus**.
+  - `pnpm build` (`Next.js 16.5.0` Turbopack): **sukses**.
+  - Live dry-run CLI (`pnpm --filter @lamarin/scraper scrape --portal=foundit,pintarnya,kitalulus --limit=5 --dry-run --skip-embedding`): `foundit` `5` (`success`), `pintarnya` `5` (`success`), `kitalulus` `5` (`success`).
+  - Live ingest produksi (`--portal=foundit,pintarnya,kitalulus --limit=150 --concurrency=3 --triggered-by=manual`) + `reembed` (`--limit=50`): `450` lowongan masuk ke DB produksi (`foundit` `150`, `pintarnya` `150`, `kitalulus` `150`), seluruh `450/450` ter-vectorize (`150/150` per portal).

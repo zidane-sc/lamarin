@@ -51,7 +51,18 @@ const adminJobPatchSchema = z
     isFeatured: z.boolean().optional(),
     status: z.enum(["active", "archived", "expired"]).optional(),
     sourcePortal: z
-      .enum(["glints", "karirhub", "techinasia", "kalibrr", "dealls", "manual", "partner"])
+      .enum([
+        "glints",
+        "karirhub",
+        "techinasia",
+        "kalibrr",
+        "dealls",
+        "foundit",
+        "pintarnya",
+        "kitalulus",
+        "manual",
+        "partner",
+      ])
       .optional(),
     sourceUrl: z.string().trim().max(1000).optional().nullable(),
     title: z.string().trim().min(3).max(180).optional(),

@@ -1975,6 +1975,9 @@ interface RawFacetRow {
   techinasia: number;
   kalibrr: number;
   dealls: number;
+  foundit: number;
+  pintarnya: number;
+  kitalulus: number;
   withSalaryCount?: number;
   topCitiesJson: Array<{ city: string; count: number }> | string;
 }
@@ -2024,6 +2027,9 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         count(*) FILTER (WHERE source_portal = 'techinasia')::int AS "techinasia",
         count(*) FILTER (WHERE source_portal = 'kalibrr')::int AS "kalibrr",
         count(*) FILTER (WHERE source_portal = 'dealls')::int AS "dealls",
+        count(*) FILTER (WHERE source_portal = 'foundit')::int AS "foundit",
+        count(*) FILTER (WHERE source_portal = 'pintarnya')::int AS "pintarnya",
+        count(*) FILTER (WHERE source_portal = 'kitalulus')::int AS "kitalulus",
         count(*) FILTER (WHERE (salary_min IS NOT NULL OR salary_max IS NOT NULL) AND NOT (source_portal = 'kalibrr' AND upper(salary_currency) = 'PHP') AND NOT (upper(salary_currency) = 'IDR' AND COALESCE(salary_max, salary_min, 0) < 100000))::int AS "withSalaryCount"
       FROM base_active
     ),
@@ -2084,6 +2090,9 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         techinasia: 0,
         kalibrr: 0,
         dealls: 0,
+        foundit: 0,
+        pintarnya: 0,
+        kitalulus: 0,
       },
       withSalaryCount: 0,
       topCities: [],
@@ -2139,6 +2148,9 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
       techinasia: row.techinasia,
       kalibrr: row.kalibrr,
       dealls: row.dealls,
+      foundit: row.foundit,
+      pintarnya: row.pintarnya,
+      kitalulus: row.kitalulus,
     },
     withSalaryCount: row.withSalaryCount ?? 0,
     topCities,

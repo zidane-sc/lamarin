@@ -2,10 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ADAPTERS,
   deallsAdapter,
+  founditAdapter,
   glintsAdapter,
   kalibrrAdapter,
   karirhubAdapter,
+  kitalulusAdapter,
   parsePortalList,
+  pintarnyaAdapter,
   techinasiaAdapter,
 } from "../adapters/index";
 import { clampAdapterLimit, isIndonesiaEligibleRemoteLocation } from "../adapters/shared";
@@ -20,10 +23,15 @@ const NOOP_LOGGER = {
 };
 
 describe("portal adapters & registry", () => {
-  it("registers all 5 portals and validates portal list parsing", () => {
+  it("registers all 8 portals and validates portal list parsing", () => {
     expect(Object.keys(ADAPTERS).sort()).toEqual([...PORTAL_KEYS].sort());
+    expect(PORTAL_KEYS).toHaveLength(8);
     expect(parsePortalList(undefined)).toEqual([...PORTAL_KEYS]);
-    expect(parsePortalList("kalibrr, dealls, kalibrr")).toEqual(["kalibrr", "dealls"]);
+    expect(parsePortalList("kalibrr, dealls, foundit, kalibrr")).toEqual([
+      "kalibrr",
+      "dealls",
+      "foundit",
+    ]);
     expect(() => parsePortalList("kalibrr,unknown_portal")).toThrow(/Unknown portal key/);
   });
 
@@ -1336,6 +1344,271 @@ describe("portal adapters & registry", () => {
       salaryCurrency: "IDR",
       rawSkills: ["TypeScript", "React"],
       postedAt: "2026-12-08T09:00:00.000Z",
+    });
+  });
+
+  it("founditAdapter fetches search & detail JSON, filters foreign/out-of-scope roles, and maps skills & timestamps", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/middleware/jobdetail/70231137")) {
+        return new Response(
+          JSON.stringify({
+            jobDetailResponse: {
+              jobId: 70231137,
+              title: "Business Analyst (Indo)",
+              company: {
+                name: "IQVIA",
+                logoUrl: "https://media.foundit.id/logos/iqvia.png",
+              },
+              locations: "Jakarta, Indonesia",
+              description:
+                "<p>Lead data migration and UAT across healthcare analytics systems.</p>",
+              itSkills: [{ text: "SQL" }, { text: "Data Migration" }],
+              skills: [{ text: "Business Analysis" }],
+              minimumSalaryIDRMonthlyFilter: 10_000_000,
+              maximumSalaryIDRMonthlyFilter: 15_000_000,
+              employmentTypes: ["Full time"],
+              freshness: 1796926709000,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          jobSearchResponse: {
+            data: [
+              null,
+              {
+                jobId: 70231137,
+                title: "Business Analyst (Indo)",
+                companyName: "IQVIA",
+                locations: "Indonesia",
+                functions: ["Healthcare", "Business Analysis"],
+                seoJdUrl: "/job/business-analyst-indo-iqvia-indonesia-70231137",
+                freshness: 1796926709000,
+              },
+              {
+                jobId: 70231138,
+                title: "Chef de Partie",
+                companyName: "Hotel Gelora",
+                locations: "Jakarta",
+              },
+              {
+                jobId: 70231139,
+                title: "Finance Business Partnering Manager (Bangkok Based, Relocation Provided)",
+                companyName: "Agoda",
+                locations: "Indonesia",
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    });
+
+    const res = await founditAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0]).toMatchObject({
+      sourcePortal: "foundit",
+      externalId: "70231137",
+      sourceUrl: "https://www.foundit.id/job/business-analyst-indo-iqvia-indonesia-70231137",
+      title: "Business Analyst (Indo)",
+      companyName: "IQVIA",
+      companyLogoUrl: "https://media.foundit.id/logos/iqvia.png",
+      locationRaw: "Jakarta, Indonesia",
+      salaryMin: 10_000_000,
+      salaryMax: 15_000_000,
+      salaryCurrency: "IDR",
+      rawSkills: ["SQL", "Data Migration", "Business Analysis"],
+    });
+    expect(res.jobs[0]?.descriptionRaw).toContain("data migration");
+  });
+
+  it("pintarnyaAdapter filters out blue-collar/expired jobs before detail fetch and extracts __NEXT_DATA__ description", async () => {
+    const detailNextData = {
+      props: {
+        pageProps: {
+          jobData: {
+            description: "Membangun backend API dengan Java, Spring Boot, dan PostgreSQL.",
+            min_requirements: "Minimal S1 Teknik Informatika.",
+            skills: [
+              { id: 1, name: "Java" },
+              { id: 2, name: "PostgreSQL" },
+            ],
+          },
+        },
+      },
+    };
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("pintarnya.com/lowongan/senior-back-1178779")) {
+        return new Response(
+          `<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(detailNextData)}</script></body></html>`,
+          { status: 200 },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          data: {
+            list: [
+              {
+                id: 1178779,
+                slug: "senior-back-1178779",
+                title: "Senior Back End Developer",
+                status: 2,
+                job_category: { id: 17, name: "IT dan Teknisi" },
+                type_of_work: { id: 2, name: "Hybrid" },
+                type_of_employments: [{ id: 1, name: "Full-Time" }],
+                min_salary: 8_000_000,
+                max_salary: 12_000_000,
+                published_at: "2026-12-09T02:00:00.000Z",
+                expired_at: "2099-01-01T00:00:00.000Z",
+                employer: {
+                  name: "PT Teknologi Pintar",
+                  logo_url: "https://cdn.pintarnya.com/logo.png",
+                },
+                city: { name: "Kota Adm. Jakarta Pusat" },
+                province: { name: "DKI Jakarta" },
+                skills: [{ name: "Spring Boot" }],
+              },
+              {
+                id: 1179928,
+                slug: "teknisi-ac-1179928",
+                title: "Teknisi AC",
+                status: 2,
+                expired_at: "2099-01-01T00:00:00.000Z",
+                employer: { name: "PT Teknisi" },
+              },
+              {
+                id: 1179929,
+                slug: "expired-dev-1179929",
+                title: "Frontend Developer",
+                status: 2,
+                expired_at: "2020-01-01T00:00:00.000Z",
+                employer: { name: "PT Lama" },
+              },
+            ],
+          },
+        }),
+        { status: 200 },
+      );
+    });
+
+    const res = await pintarnyaAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0]).toMatchObject({
+      sourcePortal: "pintarnya",
+      externalId: "1178779",
+      sourceUrl: "https://pintarnya.com/lowongan/senior-back-1178779",
+      title: "Senior Back End Developer",
+      companyName: "PT Teknologi Pintar",
+      workModeHint: "Hybrid",
+      employmentTypeHint: "Full-Time",
+      salaryMin: 8_000_000,
+      salaryMax: 12_000_000,
+      salaryCurrency: "IDR",
+      rawSkills: ["Spring Boot", "Java", "PostgreSQL"],
+    });
+    expect(res.jobs[0]?.descriptionRaw).toContain("Spring Boot");
+  });
+
+  it("kitalulusAdapter skips promo/blue-collar links, strips banner placeholder logo, and parses JSON-LD JobPosting", async () => {
+    const searchHtml = `
+      <html><body>
+        <a href="/lowongan/detail/seri-iv-misi-seru-freelance-wfh-dapatkan-reward-10-v4fb">Promo</a>
+        <a href="/lowongan/detail/driver-kurir-jakarta-ab12">Driver</a>
+        <a href="/lowongan/detail/software-engineer-intern-l8zy">Software Engineer Intern</a>
+      </body></html>
+    `;
+
+    const detailJsonLd = {
+      "@context": "https://schema.org/",
+      "@type": "JobPosting",
+      title: "Software Engineer Intern",
+      description: "<p>Build scalable cloud services using TypeScript and Node.js.</p>",
+      datePosted: "2026-12-08T05:00:00.000Z",
+      validThrough: "2099-01-01T00:00:00.000Z",
+      employmentType: "INTERN",
+      jobLocationType: "TELECOMMUTE",
+      hiringOrganization: {
+        name: "PT Kita Teknologi",
+        logo: "https://kitalulus.com/images/vacancy/job-posting-banner.jpg",
+      },
+      jobLocation: {
+        "@type": "Place",
+        address: {
+          addressLocality: "Jakarta Selatan",
+          addressRegion: "DKI Jakarta",
+          addressCountry: "ID",
+        },
+      },
+      baseSalary: {
+        currency: "IDR",
+        value: {
+          unitText: "MONTH",
+          minValue: 3_500_000,
+          maxValue: 5_000_000,
+        },
+      },
+    };
+
+    const detailHtml = `
+      <html><head>
+        <script type="application/ld+json">${JSON.stringify(detailJsonLd)}</script>
+      </head></html>
+    `;
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/lowongan/detail/software-engineer-intern-l8zy")) {
+        return new Response(detailHtml, { status: 200 });
+      }
+      return new Response(searchHtml, { status: 200 });
+    });
+
+    const res = await kitalulusAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: fetchMock,
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0]).toMatchObject({
+      sourcePortal: "kitalulus",
+      externalId: "software-engineer-intern-l8zy",
+      sourceUrl: "https://www.kitalulus.com/lowongan/detail/software-engineer-intern-l8zy",
+      title: "Software Engineer Intern",
+      companyName: "PT Kita Teknologi",
+      companyLogoUrl: null,
+      locationRaw: "Jakarta Selatan, DKI Jakarta, Indonesia",
+      workModeHint: "remote",
+      employmentTypeHint: "INTERN",
+      salaryMin: 3_500_000,
+      salaryMax: 5_000_000,
+      salaryCurrency: "IDR",
     });
   });
 });

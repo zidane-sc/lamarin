@@ -14,6 +14,9 @@ export const CANONICAL_PORTALS = [
   { key: "techinasia", name: "Tech in Asia" },
   { key: "kalibrr", name: "Kalibrr" },
   { key: "dealls", name: "Dealls" },
+  { key: "foundit", name: "Foundit" },
+  { key: "pintarnya", name: "Pintarnya" },
+  { key: "kitalulus", name: "KitaLulus" },
 ] as const;
 
 const CANONICAL_PORTAL_KEYS = CANONICAL_PORTALS.map((portal) => portal.key);
