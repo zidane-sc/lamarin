@@ -263,6 +263,7 @@ interface RawCandidateRow {
   isFeatured: boolean;
   status: JobCardDto["status"];
   postedAt: Date | string | null;
+  expiresAt?: Date | string | null;
   lastSeenAt: Date | string;
   vectorDistance: number | null;
 }
@@ -295,6 +296,7 @@ function mapRawCandidateRow(row: RawCandidateRow): VectorJobCandidateDto {
     isFeatured: Boolean(row.isFeatured),
     status: row.status,
     postedAt: toDateOrNull(row.postedAt),
+    expiresAt: toDateOrNull(row.expiresAt),
     lastSeenAt: toDateOrNull(row.lastSeenAt) ?? new Date(0),
     vectorDistance:
       distanceNum !== null && Number.isFinite(distanceNum)
@@ -394,10 +396,12 @@ export async function findTopVectorJobCandidatesForCv(
       j.is_featured AS "isFeatured",
       j.status AS "status",
       j.posted_at AS "postedAt",
+      j.expires_at AS "expiresAt",
       j.last_seen_at AS "lastSeenAt",
       (j.embedding <=> ${vectorLiteral}::vector)::float8 AS "vectorDistance"
     FROM public.jobs j
     WHERE j.status = 'active'
+      AND (j.expires_at IS NULL OR j.expires_at > now())
       AND j.embedding IS NOT NULL
       AND j.embedding_model = ${effectiveEmbeddingModel}
     ORDER BY j.embedding <=> ${vectorLiteral}::vector ASC
@@ -427,10 +431,12 @@ export async function findTopVectorJobCandidatesForCv(
       j.is_featured AS "isFeatured",
       j.status AS "status",
       j.posted_at AS "postedAt",
+      j.expires_at AS "expiresAt",
       j.last_seen_at AS "lastSeenAt",
       NULL::float8 AS "vectorDistance"
     FROM public.jobs j
     WHERE j.status = 'active'
+      AND (j.expires_at IS NULL OR j.expires_at > now())
     ORDER BY j.is_featured DESC, j.last_seen_at DESC, j.id DESC
     LIMIT ${candidateLimit}
   `;
@@ -554,6 +560,7 @@ export async function listSavedMatchesForCv(
     eq(jobMatchReviews.cvProfileId, trimmedCvId),
     eq(jobMatchReviews.userId, trimmedUserId),
     eq(jobs.status, "active"),
+    sql`(${jobs.expiresAt} IS NULL OR ${jobs.expiresAt} > now())`,
   ];
 
   if (input.cluster && input.cluster !== "all") {
@@ -617,6 +624,7 @@ export async function listSavedMatchesForCv(
     isFeatured: row.isFeatured,
     status: row.status,
     postedAt: row.postedAt,
+    expiresAt: row.expiresAt ?? null,
     lastSeenAt: row.lastSeenAt,
     matchSummary: {
       overallScore: row.overallScore,

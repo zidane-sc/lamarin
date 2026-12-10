@@ -10,6 +10,7 @@ import {
   techinasiaAdapter,
 } from "../adapters/index";
 import { clampAdapterLimit, isIndonesiaEligibleRemoteLocation } from "../adapters/shared";
+import { parseTechInAsiaHtml } from "../adapters/techinasia";
 import { PORTAL_KEYS } from "../types";
 
 const PUBLIC_DNS = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -1229,5 +1230,128 @@ describe("portal adapters & registry", () => {
     expect(res.jobs[0]?.rawSkills).toEqual(["Node.js"]);
     expect(res.jobs[1]?.title).toBe("Data Analyst");
     expect(res.jobs[1]?.rawSkills).toEqual(["Power BI", "Python"]);
+  });
+
+  it("extracts expiresAt and skips canceled/closed listings across karirhub, kalibrr, dealls, and techinasia", async () => {
+    const futureEpochSec = Math.floor(Date.UTC(2027, 1, 15, 0, 0, 0) / 1000);
+    const karirhubRes = await karirhubAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: vi.fn<typeof fetch>(async () =>
+        Response.json({
+          data: [
+            {
+              id: "kh-active",
+              title: "Backend Intern",
+              company_name: "PT Aktif",
+              city_name: "Jakarta",
+              expires_at: futureEpochSec,
+              canceled: false,
+            },
+            {
+              id: "kh-canceled",
+              title: "Canceled Intern",
+              company_name: "PT Batal",
+              city_name: "Jakarta",
+              expires_at: futureEpochSec,
+              canceled: true,
+            },
+          ],
+        }),
+      ),
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+    expect(karirhubRes.jobs).toHaveLength(1);
+    const khJob = karirhubRes.jobs[0];
+    expect(khJob?.externalId).toBe("kh-active");
+    expect(khJob?.expiresAt).toBeInstanceOf(Date);
+    expect(khJob?.expiresAt instanceof Date ? khJob.expiresAt.toISOString() : null).toBe(
+      "2027-02-15T00:00:00.000Z",
+    );
+
+    const kalibrrRes = await kalibrrAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: vi.fn<typeof fetch>(async () =>
+        Response.json({
+          jobs: [
+            {
+              id: 501,
+              slug: "product-intern",
+              name: "Product Intern",
+              company_name: "PT Kalibrr",
+              location: "Jakarta, Indonesia",
+              application_end_date: "2027-01-20T17:00:00+00:00",
+            },
+          ],
+        }),
+      ),
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+    expect(kalibrrRes.jobs[0]?.expiresAt).toBe("2027-01-20T17:00:00+00:00");
+
+    const deallsRes = await deallsAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: vi.fn<typeof fetch>(async () =>
+        Response.json({
+          data: {
+            result: {
+              docs: [
+                {
+                  id: "dl-open",
+                  slug: "ui-intern",
+                  role: "UI/UX Intern",
+                  company: { name: "PT Buka", slug: "pt-buka" },
+                  publishedAt: "2026-12-10T00:00:00.000Z",
+                  jobActivationExpiredDurationDays: 30,
+                  closed: false,
+                  published: true,
+                  status: "active",
+                },
+                {
+                  id: "dl-closed",
+                  slug: "closed-intern",
+                  role: "Closed Intern",
+                  company: { name: "PT Tutup", slug: "pt-tutup" },
+                  closed: true,
+                  published: true,
+                  status: "active",
+                },
+              ],
+            },
+          },
+        }),
+      ),
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+    expect(deallsRes.jobs).toHaveLength(1);
+    const dlJob = deallsRes.jobs[0];
+    expect(dlJob?.externalId).toBe("dl-open");
+    expect(dlJob?.expiresAt instanceof Date ? dlJob.expiresAt.toISOString() : null).toBe(
+      "2027-01-09T00:00:00.000Z",
+    );
+
+    const tiaHtml = `
+      <html><head>
+        <script type="application/ld+json">
+          {
+            "@type": "JobPosting",
+            "identifier": "tia-99",
+            "title": "Data Analyst Intern",
+            "url": "https://www.techinasia.com/jobs/tia-99",
+            "datePosted": "2026-12-01",
+            "validThrough": "2027-01-10T00:00:00Z",
+            "hiringOrganization": { "name": "PT TIA" }
+          }
+        </script>
+      </head></html>
+    `;
+    const tiaJobs = parseTechInAsiaHtml(tiaHtml, 5);
+    expect(tiaJobs).toHaveLength(1);
+    expect(tiaJobs[0]?.expiresAt).toBe("2027-01-10T00:00:00Z");
   });
 });

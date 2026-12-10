@@ -56,6 +56,7 @@ export interface RawScrapedJob {
   salaryMax?: number | null;
   salaryCurrency?: string | null;
   postedAt?: Date | string | null;
+  expiresAt?: Date | string | null;
   isFeatured?: boolean;
   rawMeta?: Record<string, unknown>;
 }
@@ -83,6 +84,7 @@ export interface NormalizedJobRecord {
   preferredSkills: string[];
   requirementsJson: JobRequirementsJson;
   postedAt: Date | null;
+  expiresAt: Date | null;
   isFeatured: boolean;
   embedding?: number[] | null;
   embeddingModel: string;

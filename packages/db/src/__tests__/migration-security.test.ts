@@ -281,6 +281,22 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("idx_saved_apps_job_id");
   });
 
+  it("0011_job_expiry_and_closure_reports.sql adds expires_at and locks job_closure_reports with RLS", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(
+      currentDir,
+      "../../drizzle/0011_job_expiry_and_closure_reports.sql",
+    );
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("ADD COLUMN IF NOT EXISTS expires_at timestamptz");
+    expect(sqlText).toContain("idx_jobs_active_expires_at");
+    expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS public.job_closure_reports");
+    expect(sqlText).toContain("ALTER TABLE public.job_closure_reports ENABLE ROW LEVEL SECURITY;");
+    expect(sqlText).toContain("REVOKE ALL ON public.job_closure_reports FROM PUBLIC;");
+    expect(sqlText).toContain("GRANT ALL ON public.job_closure_reports TO service_role;");
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -296,6 +312,7 @@ describe("security hardening migration & migration runner", () => {
       "0008_admin_polish_ops.sql",
       "0009_ai_key_error_details.sql",
       "0010_jobs_performance_indexes.sql",
+      "0011_job_expiry_and_closure_reports.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

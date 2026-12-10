@@ -216,8 +216,9 @@ export function getVisibleSortGroups(includeMatchSort: boolean): CatalogSortGrou
   })).filter((group) => group.options.length > 0);
 }
 
-export type CatalogJobCardItem = Omit<JobCardDto, "postedAt" | "lastSeenAt"> & {
+export type CatalogJobCardItem = Omit<JobCardDto, "postedAt" | "expiresAt" | "lastSeenAt"> & {
   postedAt: Date | string | null;
+  expiresAt?: Date | string | null;
   lastSeenAt: Date | string;
 };
 
@@ -1030,4 +1031,76 @@ export function selectDiverseHomeJobs<
   }
 
   return selected;
+}
+
+export const JOB_STALE_UNSEEN_DAYS = 7 as const;
+export const JOB_EXPIRING_SOON_DAYS = 7 as const;
+
+export interface JobFreshnessInfo {
+  isArchived: boolean;
+  isExpired: boolean;
+  daysSinceLastSeen: number;
+  isStaleUnseen: boolean;
+  daysUntilExpiry: number | null;
+  isExpiringSoon: boolean;
+  expiresDateLabel: string | null;
+}
+
+function toFiniteTimestampMs(value: Date | string | null | undefined): number | null {
+  if (!value) {
+    return null;
+  }
+  const ms = value instanceof Date ? value.getTime() : Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function formatIndonesianDateShort(value: Date | string | null | undefined): string | null {
+  const ms = toFiniteTimestampMs(value);
+  if (ms === null) {
+    return null;
+  }
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Jakarta",
+  }).format(new Date(ms));
+}
+
+export function getJobFreshnessInfo(
+  input: {
+    status: "active" | "archived";
+    lastSeenAt: Date | string;
+    expiresAt?: Date | string | null;
+  },
+  nowMs: number = Date.now(),
+): JobFreshnessInfo {
+  const isArchived = input.status === "archived";
+  const lastSeenMs = toFiniteTimestampMs(input.lastSeenAt);
+  const daysSinceLastSeen =
+    lastSeenMs !== null ? Math.max(0, Math.floor((nowMs - lastSeenMs) / 86_400_000)) : 0;
+
+  const expiresMs = toFiniteTimestampMs(input.expiresAt);
+  const isExpired = expiresMs !== null && expiresMs <= nowMs;
+  const daysUntilExpiry =
+    expiresMs !== null && expiresMs > nowMs
+      ? Math.max(1, Math.ceil((expiresMs - nowMs) / 86_400_000))
+      : null;
+
+  const isExpiringSoon =
+    !isArchived &&
+    !isExpired &&
+    daysUntilExpiry !== null &&
+    daysUntilExpiry <= JOB_EXPIRING_SOON_DAYS;
+  const isStaleUnseen = !isArchived && !isExpired && daysSinceLastSeen >= JOB_STALE_UNSEEN_DAYS;
+
+  return {
+    isArchived,
+    isExpired,
+    daysSinceLastSeen,
+    isStaleUnseen,
+    daysUntilExpiry,
+    isExpiringSoon,
+    expiresDateLabel: formatIndonesianDateShort(input.expiresAt),
+  };
 }

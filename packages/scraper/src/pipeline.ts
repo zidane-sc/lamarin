@@ -113,6 +113,7 @@ export interface PipelineStore {
   upsertJobs(records: readonly NormalizedJobRecord[]): Promise<UpsertBatchResult>;
   countActiveJobs(portal: PortalKey): Promise<number>;
   archiveStaleJobs(portal: PortalKey, olderThanDays: number): Promise<number>;
+  archiveExpiredJobs?: () => Promise<number>;
   cleanupExpiredRateLimits(): Promise<number>;
   cleanupAiCacheAndTelemetry?: () => Promise<{
     expiredCacheDeleted: number;
@@ -705,6 +706,7 @@ export function createPgPipelineStore(): PipelineStore {
           embedding_model: job.embeddingModel,
           is_featured: job.isFeatured,
           posted_at: job.postedAt ? job.postedAt.toISOString() : null,
+          expires_at: job.expiresAt ? job.expiresAt.toISOString() : null,
         }));
 
         const payloadJson = JSON.stringify(payload);
@@ -736,7 +738,8 @@ export function createPgPipelineStore(): PipelineStore {
               embedding_text text,
               embedding_model text,
               is_featured boolean,
-              posted_at timestamptz
+              posted_at timestamptz,
+              expires_at timestamptz
             )
           )
           INSERT INTO public.jobs (
@@ -766,6 +769,7 @@ export function createPgPipelineStore(): PipelineStore {
             is_featured,
             status,
             posted_at,
+            expires_at,
             last_seen_at,
             scraped_at
           )
@@ -794,8 +798,12 @@ export function createPgPipelineStore(): PipelineStore {
             CASE WHEN r.embedding_text IS NULL THEN NULL ELSE r.embedding_text::vector(768) END,
             r.embedding_model,
             COALESCE(r.is_featured, false),
-            'active',
+            CASE
+              WHEN r.expires_at IS NOT NULL AND r.expires_at <= now() THEN 'archived'
+              ELSE 'active'
+            END,
             r.posted_at,
+            r.expires_at,
             now(),
             now()
           FROM incoming r
@@ -831,8 +839,14 @@ export function createPgPipelineStore(): PipelineStore {
               WHEN EXCLUDED.embedding IS NOT NULL THEN EXCLUDED.embedding_model
               ELSE public.jobs.embedding_model
             END,
-            status = 'active',
+            status = CASE
+              WHEN COALESCE(EXCLUDED.expires_at, public.jobs.expires_at) IS NOT NULL
+                AND COALESCE(EXCLUDED.expires_at, public.jobs.expires_at) <= now()
+              THEN 'archived'
+              ELSE 'active'
+            END,
             posted_at = COALESCE(EXCLUDED.posted_at, public.jobs.posted_at),
+            expires_at = COALESCE(EXCLUDED.expires_at, public.jobs.expires_at),
             last_seen_at = now(),
             scraped_at = now(),
             updated_at = now()
@@ -871,6 +885,22 @@ export function createPgPipelineStore(): PipelineStore {
           WHERE source_portal = ${portal}
             AND status = 'active'
             AND last_seen_at < now() - make_interval(days => ${olderThanDays})
+          RETURNING id
+        )
+        SELECT count(*)::int AS count FROM archived
+      `;
+      return rows[0]?.count ?? 0;
+    },
+
+    async archiveExpiredJobs() {
+      const sql = getPgClient("direct");
+      const rows = await sql<{ count: number }[]>`
+        WITH archived AS (
+          UPDATE public.jobs
+          SET status = 'archived', updated_at = now()
+          WHERE status = 'active'
+            AND expires_at IS NOT NULL
+            AND expires_at <= now()
           RETURNING id
         )
         SELECT count(*)::int AS count FROM archived
@@ -1756,9 +1786,23 @@ export async function runScraperPipeline(
     let rateLimitsCleaned = 0;
     let orphanCvsDeleted = 0;
     let legacyOutOfScopeArchived = 0;
+    let expiredJobsArchived = 0;
     let revalidated = false;
 
     if (!dryRun) {
+      if (store.archiveExpiredJobs) {
+        try {
+          expiredJobsArchived = await store.archiveExpiredJobs();
+          if (expiredJobsArchived > 0) {
+            logger.info("Expired jobs archived", { expiredJobsArchived });
+          }
+        } catch (err) {
+          logger.warn("Expired jobs archive failed", {
+            error: redactScraperErrorMessage(err),
+          });
+        }
+      }
+
       if (store.cleanupLegacyActiveJobs) {
         try {
           const legacyCleanup = await store.cleanupLegacyActiveJobs();
@@ -1812,7 +1856,9 @@ export async function runScraperPipeline(
       totalInserted: portalSummaries.reduce((acc, p) => acc + p.jobsInserted, 0),
       totalUpdated: portalSummaries.reduce((acc, p) => acc + p.jobsUpdated, 0),
       totalArchived:
-        portalSummaries.reduce((acc, p) => acc + p.jobsArchived, 0) + legacyOutOfScopeArchived,
+        portalSummaries.reduce((acc, p) => acc + p.jobsArchived, 0) +
+        legacyOutOfScopeArchived +
+        expiredJobsArchived,
       totalVectorIndexed: portalSummaries.reduce((acc, p) => acc + p.vectorIndexedCount, 0),
       rateLimitsCleaned,
       orphanCvsDeleted,
@@ -1836,7 +1882,10 @@ export interface HousekeepingDependencies {
     Partial<
       Pick<
         PipelineStore,
-        "cleanupLegacyActiveJobs" | "cleanupAiCacheAndTelemetry" | "listReferencedMissionProofPaths"
+        | "archiveExpiredJobs"
+        | "cleanupLegacyActiveJobs"
+        | "cleanupAiCacheAndTelemetry"
+        | "listReferencedMissionProofPaths"
       >
     >;
   fetchImpl?: typeof fetch;
@@ -1866,6 +1915,20 @@ export async function runHousekeeping(
   const usingDefaultStore = !deps.store;
 
   try {
+    let expiredJobsArchived = 0;
+    if (store.archiveExpiredJobs) {
+      try {
+        expiredJobsArchived = await store.archiveExpiredJobs();
+        if (expiredJobsArchived > 0) {
+          logger.info("Housekeeping expired jobs archived", { expiredJobsArchived });
+        }
+      } catch (err) {
+        logger.warn("Housekeeping expired jobs archive failed", {
+          error: redactScraperErrorMessage(err),
+        });
+      }
+    }
+
     if (store.cleanupLegacyActiveJobs) {
       try {
         const legacyCleanup = await store.cleanupLegacyActiveJobs();
@@ -1914,6 +1977,7 @@ export async function runHousekeeping(
       : 0;
 
     logger.info("Housekeeping completed", {
+      expiredJobsArchived,
       rateLimitsCleaned,
       orphanCvsDeleted,
       orphanMissionProofsDeleted,

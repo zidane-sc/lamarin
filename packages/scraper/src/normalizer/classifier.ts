@@ -823,6 +823,21 @@ function parsePostedAt(value: Date | string | null | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+const MIN_EXPIRES_AT_MS = Date.UTC(2020, 0, 1);
+const MAX_EXPIRES_AT_MS = Date.UTC(2100, 0, 1);
+
+function parseExpiresAt(value: Date | string | null | undefined): Date | null {
+  if (!value) {
+    return null;
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  const ms = date.getTime();
+  if (!Number.isFinite(ms) || ms < MIN_EXPIRES_AT_MS || ms > MAX_EXPIRES_AT_MS) {
+    return null;
+  }
+  return date;
+}
+
 export function normalizeJob(raw: RawScrapedJob): NormalizedJobRecord {
   const safeSourceUrl = sanitizeExternalJobUrl(raw.sourceUrl);
   if (!safeSourceUrl) {
@@ -936,6 +951,7 @@ export function normalizeJob(raw: RawScrapedJob): NormalizedJobRecord {
       ...(raw.rawMeta ? { portalMeta: raw.rawMeta } : {}),
     },
     postedAt: parsePostedAt(raw.postedAt),
+    expiresAt: parseExpiresAt(raw.expiresAt),
     isFeatured: Boolean(raw.isFeatured),
     embeddingModel: DEFAULT_EMBEDDING_MODEL,
   };

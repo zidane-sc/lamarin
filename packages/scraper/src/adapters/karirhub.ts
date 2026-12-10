@@ -95,32 +95,49 @@ const karirhubVacancySchema = z
     published_at: z.union([z.string(), z.number()]).optional().nullable(),
     created_at: z.union([z.string(), z.number()]).optional().nullable(),
     posted_at: z.union([z.string(), z.number()]).optional().nullable(),
+    expires_at: z.union([z.string(), z.number()]).optional().nullable(),
+    canceled: z.boolean().optional().nullable(),
+    rejected: z.boolean().optional().nullable(),
   })
   .passthrough();
 
-function parseKarirhubTimestamp(...values: Array<string | number | null | undefined>): Date | null {
-  for (const val of values) {
-    if (typeof val === "number" && Number.isFinite(val) && val > 0) {
-      const ms = val > 1_000_000_000_000 ? val : val * 1000;
-      const d = new Date(ms);
-      if (!Number.isNaN(d.getTime())) {
-        // Clamp malformed far-future timestamps from external feeds to current time
-        return d.getTime() > Date.now() + 86_400_000 ? new Date() : d;
-      }
-    }
-    if (typeof val === "string" && val.trim().length > 0) {
-      const num = Number(val.trim());
-      if (Number.isFinite(num) && num > 0) {
-        const ms = num > 1_000_000_000_000 ? num : num * 1000;
-        const d = new Date(ms);
-        if (!Number.isNaN(d.getTime())) {
-          return d.getTime() > Date.now() + 86_400_000 ? new Date() : d;
-        }
-      }
+function parseKarirhubTimestampValue(
+  val: string | number | null | undefined,
+  allowFuture: boolean,
+): Date | null {
+  let ms: number | null = null;
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+    ms = val > 1_000_000_000_000 ? val : val * 1000;
+  } else if (typeof val === "string" && val.trim().length > 0) {
+    const num = Number(val.trim());
+    if (Number.isFinite(num) && num > 0) {
+      ms = num > 1_000_000_000_000 ? num : num * 1000;
+    } else {
       const parsed = Date.parse(val.trim());
       if (!Number.isNaN(parsed)) {
-        return new Date(parsed);
+        ms = parsed;
       }
+    }
+  }
+  if (ms === null || !Number.isFinite(ms)) {
+    return null;
+  }
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) {
+    return null;
+  }
+  if (!allowFuture && d.getTime() > Date.now() + 86_400_000) {
+    // Clamp malformed far-future posted_at timestamps from external feeds to current time
+    return new Date();
+  }
+  return d;
+}
+
+function parseKarirhubTimestamp(...values: Array<string | number | null | undefined>): Date | null {
+  for (const val of values) {
+    const parsed = parseKarirhubTimestampValue(val, false);
+    if (parsed) {
+      return parsed;
     }
   }
   return null;
@@ -616,7 +633,7 @@ export const karirhubAdapter: JobScraperAdapter = {
       for (const item of collectedItems) {
         const externalId = firstIdString(item.id, item.vacancy_id, item.uuid);
         const title = firstNonEmpty(item.title, item.vacancy_name, item.name, item.position);
-        if (!externalId || !title) {
+        if (!externalId || !title || item.canceled === true || item.rejected === true) {
           continue;
         }
 
@@ -709,6 +726,7 @@ export const karirhubAdapter: JobScraperAdapter = {
           salaryMax,
           salaryCurrency: salaryCurrency ?? "IDR",
           postedAt: parseKarirhubTimestamp(item.published_at, item.created_at, item.posted_at),
+          expiresAt: parseKarirhubTimestampValue(item.expires_at, true),
         });
       }
 

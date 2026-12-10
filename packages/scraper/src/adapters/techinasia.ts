@@ -37,6 +37,7 @@ const jsonLdJobPostingSchema = z
     description: z.string().optional(),
     url: z.string().optional(),
     datePosted: z.string().optional(),
+    validThrough: z.string().optional().nullable(),
     employmentType: z.union([z.string(), z.array(z.string())]).optional(),
     hiringOrganization: z
       .object({
@@ -164,6 +165,7 @@ export function parseTechInAsiaHtml(html: string, limit: number): RawScrapedJob[
           descriptionRaw: item.description?.trim() || `${item.title.trim()} at Tech in Asia.`,
           employmentTypeHint,
           postedAt: item.datePosted ?? null,
+          expiresAt: item.validThrough ?? null,
         });
       }
     } catch {
@@ -226,6 +228,8 @@ const tiaApiPostingSchema = z
     experience_min: z.number().optional().nullable(),
     experience_max: z.number().optional().nullable(),
     published_at: z.string().optional().nullable(),
+    expires_at: z.string().optional().nullable(),
+    expired_at: z.string().optional().nullable(),
     city: z
       .object({
         name: z.string().optional().nullable(),
@@ -497,6 +501,7 @@ export const techinasiaAdapter: JobScraperAdapter = {
               salaryMax,
               salaryCurrency,
               postedAt: firstNonEmpty(item.published_at),
+              expiresAt: firstNonEmpty(item.expires_at, item.expired_at),
             };
 
             if (limit > MAX_PER_COMPANY_PER_PORTAL && isOutOfScopeJobListing(record)) {

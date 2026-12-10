@@ -44,6 +44,14 @@ export type CategoryCluster =
   | "finance-admin";
 export type ExperienceLevel = "intern" | "fresh_grad" | "junior" | "mid" | "senior";
 export type JobStatus = "active" | "archived";
+export const JOB_CLOSURE_REPORT_REASONS = [
+  "closed_on_portal",
+  "broken_link",
+  "duplicate",
+  "other",
+] as const;
+export type JobClosureReportReason = (typeof JOB_CLOSURE_REPORT_REASONS)[number];
+export const JOB_CLOSURE_AUTO_ARCHIVE_THRESHOLD = 3 as const;
 export type ScrapeTriggerSource = "cron" | "manual";
 export type ScrapeRunStatus = "queued" | "running" | "success" | "partial" | "failed";
 export type TargetRoleSource = "user" | "auto_detected";
@@ -282,6 +290,7 @@ export const jobs = pgTable(
     isFeatured: boolean("is_featured").notNull().default(false),
     status: text("status").$type<JobStatus>().notNull().default("active"),
     postedAt: timestamp("posted_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
     scrapedAt: timestamp("scraped_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -364,6 +373,9 @@ export const jobs = pgTable(
       table.id.desc(),
     ),
     index("idx_jobs_created_id").on(table.createdAt.desc(), table.id.desc()),
+    index("idx_jobs_active_expires_at")
+      .on(table.expiresAt)
+      .where(sql`${table.status} = 'active' AND ${table.expiresAt} IS NOT NULL`),
   ],
 );
 
@@ -933,6 +945,42 @@ export const adminAuditLogs = pgTable(
   ],
 );
 
+export const jobClosureReports = pgTable(
+  "job_closure_reports",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    reporterUserId: uuid("reporter_user_id").references(() => profiles.id, {
+      onDelete: "set null",
+    }),
+    reporterFingerprint: text("reporter_fingerprint").notNull(),
+    reason: text("reason").$type<JobClosureReportReason>().notNull().default("closed_on_portal"),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "chk_job_closure_reports_reason",
+      sql`${table.reason} IN ('closed_on_portal', 'broken_link', 'duplicate', 'other')`,
+    ),
+    check(
+      "chk_job_closure_reports_fingerprint",
+      sql`length(btrim(${table.reporterFingerprint})) > 0`,
+    ),
+    check(
+      "chk_job_closure_reports_note_len",
+      sql`${table.note} IS NULL OR length(${table.note}) <= 300`,
+    ),
+    uniqueIndex("uq_job_closure_reports_job_fingerprint").on(
+      table.jobId,
+      table.reporterFingerprint,
+    ),
+    index("idx_job_closure_reports_job_created").on(table.jobId, table.createdAt.desc()),
+  ],
+);
+
 export const schema = {
   profiles,
   jobs,
@@ -954,6 +1002,7 @@ export const schema = {
   creditOrders,
   aiFeatureConfigs,
   adminAuditLogs,
+  jobClosureReports,
 };
 
 export type Profile = typeof profiles.$inferSelect;
@@ -996,3 +1045,5 @@ export type AiFeatureConfig = typeof aiFeatureConfigs.$inferSelect;
 export type NewAiFeatureConfig = typeof aiFeatureConfigs.$inferInsert;
 export type AdminAuditLog = typeof adminAuditLogs.$inferSelect;
 export type NewAdminAuditLog = typeof adminAuditLogs.$inferInsert;
+export type JobClosureReport = typeof jobClosureReports.$inferSelect;
+export type NewJobClosureReport = typeof jobClosureReports.$inferInsert;

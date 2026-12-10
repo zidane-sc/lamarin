@@ -1319,4 +1319,52 @@ describe("scraper pipeline & deduplication", () => {
     );
     expect(cleanDevOps).toBeUndefined();
   });
+
+  it("runScraperPipeline and runHousekeeping call archiveExpiredJobs and include expired count in totalArchived", async () => {
+    const archiveExpiredJobs = vi.fn(async () => 4);
+    const store = createMockStore({
+      archiveExpiredJobs,
+    });
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["remotive"],
+        limit: 5,
+        skipEmbedding: true,
+        logger: NOOP_LOGGER,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        adapters: {
+          remotive: makeAdapter("remotive", async () => ({
+            portal: "remotive",
+            status: "success",
+            jobs: [
+              {
+                sourcePortal: "remotive",
+                externalId: "rem-exp-1",
+                sourceUrl: "https://remotive.com/remote-jobs/software-dev/test-exp-1",
+                title: "Junior Backend Engineer",
+                companyName: "Remote Co",
+                locationRaw: "Worldwide",
+                descriptionRaw: "Build APIs.",
+                expiresAt: "2027-03-01T00:00:00.000Z",
+              },
+            ],
+            warnings: [],
+          })),
+        },
+      },
+    );
+
+    expect(archiveExpiredJobs).toHaveBeenCalledTimes(1);
+    expect(summary.totalArchived).toBe(4);
+    const upsertedRecord = (store.upsertJobs as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]?.[0];
+    expect(upsertedRecord?.expiresAt).toBeInstanceOf(Date);
+    expect(upsertedRecord?.expiresAt?.toISOString()).toBe("2027-03-01T00:00:00.000Z");
+
+    await runHousekeeping({ logger: NOOP_LOGGER }, { store });
+    expect(archiveExpiredJobs).toHaveBeenCalledTimes(2);
+  });
 });

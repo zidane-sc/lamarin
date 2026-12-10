@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSkillBadges } from "@/components/catalog/MonogramJobCard";
-import type { CatalogJobCardItem } from "@/lib/catalog/format";
+import { type CatalogJobCardItem, getJobFreshnessInfo } from "@/lib/catalog/format";
 
 function makeBaseJob(overrides: Partial<CatalogJobCardItem> = {}): CatalogJobCardItem {
   return {
@@ -100,5 +100,51 @@ describe("buildSkillBadges", () => {
     );
 
     expect(badges).toEqual([{ label: "Data & Analytics", variant: "neutral" }]);
+  });
+});
+
+describe("getJobFreshnessInfo", () => {
+  const nowMs = Date.parse("2026-12-11T00:00:00.000Z");
+
+  it("flags jobs unseen for >= 7 days as stale warning", () => {
+    const freshness = getJobFreshnessInfo(
+      {
+        status: "active",
+        lastSeenAt: "2026-12-02T00:00:00.000Z",
+        expiresAt: null,
+      },
+      nowMs,
+    );
+
+    expect(freshness.daysSinceLastSeen).toBe(9);
+    expect(freshness.isStaleUnseen).toBe(true);
+    expect(freshness.isExpired).toBe(false);
+    expect(freshness.isExpiringSoon).toBe(false);
+  });
+
+  it("flags jobs expiring within 7 days as expiring soon and hides stale warning when expired", () => {
+    const expiringSoon = getJobFreshnessInfo(
+      {
+        status: "active",
+        lastSeenAt: "2026-12-10T12:00:00.000Z",
+        expiresAt: "2026-12-14T00:00:00.000Z",
+      },
+      nowMs,
+    );
+    expect(expiringSoon.isExpiringSoon).toBe(true);
+    expect(expiringSoon.daysUntilExpiry).toBe(3);
+    expect(expiringSoon.expiresDateLabel).toBeTruthy();
+
+    const expired = getJobFreshnessInfo(
+      {
+        status: "active",
+        lastSeenAt: "2026-12-01T00:00:00.000Z",
+        expiresAt: "2026-12-10T00:00:00.000Z",
+      },
+      nowMs,
+    );
+    expect(expired.isExpired).toBe(true);
+    expect(expired.isExpiringSoon).toBe(false);
+    expect(expired.isStaleUnseen).toBe(false);
   });
 });

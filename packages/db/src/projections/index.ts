@@ -26,6 +26,7 @@ export const JOB_CARD_COLUMNS = {
   isFeatured: jobs.isFeatured,
   status: jobs.status,
   postedAt: jobs.postedAt,
+  expiresAt: jobs.expiresAt,
   lastSeenAt: jobs.lastSeenAt,
 } as const;
 

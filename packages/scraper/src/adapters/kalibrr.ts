@@ -91,6 +91,7 @@ const kalibrrJobSchema = z
     salary_currency: z.string().optional().nullable(),
     skills: z.array(kalibrrSkillSchema).optional().nullable(),
     activation_date: z.string().optional().nullable(),
+    application_end_date: z.string().optional().nullable(),
     created_at: z.string().optional().nullable(),
     updated_at: z.string().optional().nullable(),
   })
@@ -473,6 +474,7 @@ export const kalibrrAdapter: JobScraperAdapter = {
             salaryMax,
             salaryCurrency,
             postedAt: firstNonEmpty(item.activation_date, item.created_at, item.updated_at),
+            expiresAt: firstNonEmpty(item.application_end_date),
           };
 
           if (

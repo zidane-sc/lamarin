@@ -1437,6 +1437,7 @@ interface RawSearchRow {
   isFeatured: boolean;
   status: JobCardDto["status"];
   postedAt: Date | string | null;
+  expiresAt?: Date | string | null;
   lastSeenAt: Date | string;
   vectorSimilarity?: number | null;
   keywordScore: number;
@@ -1517,6 +1518,7 @@ function mapRawRowToHybridItem(
     isFeatured: Boolean(row.isFeatured),
     status: row.status,
     postedAt: toDateOrNull(row.postedAt),
+    expiresAt: toDateOrNull(row.expiresAt),
     lastSeenAt: toRequiredDate(row.lastSeenAt),
     matchSummary,
     relevanceScore: clampRelevanceScore(row.relevanceScore),
@@ -1952,6 +1954,7 @@ function buildVectorFilterClauses(filters: HybridSearchFilters): SQL[] {
     sql`j.status = 'active'`,
     sql`j.embedding IS NOT NULL`,
     sql`j.embedding_model = ${DEFAULT_EMBEDDING_MODEL}`,
+    sql`(j.expires_at IS NULL OR j.expires_at > now())`,
   ];
 
   if (filters.cluster) {
@@ -2296,6 +2299,7 @@ async function runVectorSearchPass(
         j.is_featured AS "isFeatured",
         j.status AS "status",
         j.posted_at AS "postedAt",
+        j.expires_at AS "expiresAt",
         j.last_seen_at AS "lastSeenAt",
         GREATEST(0::float8, 1::float8 - (j.embedding <=> ${vectorLiteral}::vector)) AS "vectorSimilarity"
       FROM public.jobs j
@@ -2333,6 +2337,7 @@ async function runVectorSearchPass(
         s."isFeatured",
         s."status",
         s."postedAt",
+        s."expiresAt",
         s."lastSeenAt",
         s."vectorSimilarity",
         s."keywordScore",
@@ -2364,6 +2369,7 @@ async function runVectorSearchPass(
       tr."isFeatured",
       tr."status",
       tr."postedAt",
+      tr."expiresAt",
       tr."lastSeenAt",
       tr."vectorSimilarity",
       tr."keywordScore",
@@ -2423,6 +2429,7 @@ async function runVectorSearchPass(
         j.is_featured AS "isFeatured",
         j.status AS "status",
         j.posted_at AS "postedAt",
+        j.expires_at AS "expiresAt",
         j.last_seen_at AS "lastSeenAt",
         GREATEST(0::float8, 1::float8 - (j.embedding <=> ${vectorLiteral}::vector)) AS "vectorSimilarity"
       FROM public.jobs j
@@ -2623,7 +2630,10 @@ function buildDeterministicWhereConditions(
   filters: HybridSearchFilters,
   termsCtx: SearchTermsContext,
 ): SQL[] {
-  const conditions: SQL[] = [eq(jobs.status, "active")];
+  const conditions: SQL[] = [
+    eq(jobs.status, "active"),
+    sql`(${jobs.expiresAt} IS NULL OR ${jobs.expiresAt} > now())`,
+  ];
 
   if (filters.cluster) {
     conditions.push(eq(jobs.categoryCluster, filters.cluster));

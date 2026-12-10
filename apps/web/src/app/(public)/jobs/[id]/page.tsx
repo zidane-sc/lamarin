@@ -24,6 +24,7 @@ import { CopyJobLinkButton } from "@/components/catalog/CopyJobLinkButton";
 import type { SavedBookmarkRef } from "@/components/catalog/JobBookmarkButton";
 import { JobCopilotSidebar } from "@/components/catalog/JobCopilotSidebar";
 import { MonogramJobCard } from "@/components/catalog/MonogramJobCard";
+import { ReportClosedJobButton } from "@/components/catalog/ReportClosedJobButton";
 import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Monogram } from "@/components/ui/Monogram";
@@ -36,6 +37,7 @@ import {
   formatEmploymentExperienceText,
   formatJobDescriptionDisplay,
   formatRelativeAgeId,
+  getJobFreshnessInfo,
   getPortalDisplayLabel,
   parsePlainTextDescription,
   sanitizeSummaryShortDisplay,
@@ -148,6 +150,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
       : null;
   const updatedAge = formatRelativeAgeId(job.lastSeenAt, nowMs);
   const postedAge = job.postedAt ? formatRelativeAgeId(job.postedAt, nowMs) : null;
+  const freshness = getJobFreshnessInfo(job, nowMs);
   const locationDisplay = job.city?.trim() || job.locationRaw?.trim() || "Indonesia";
   const safeApplyUrl = safeExternalUrl(job.sourceUrl);
   const isInternalDirectJob = job.sourcePortal === "manual" || job.sourcePortal === "partner";
@@ -181,6 +184,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
           <p className="text-xs font-medium text-[#5B6779]">
             Sumber Asli: <span className="font-semibold text-[#334155]">{portalLabel}</span> ·
             Diperbarui {updatedAge}
+            {freshness.expiresDateLabel ? ` · Batas lamaran ${freshness.expiresDateLabel}` : ""}
           </p>
         </div>
 
@@ -193,6 +197,23 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                 <span>
                   Lowongan ini telah diarsipkan dari katalog aktif. Periksa status terbarunya di
                   portal resmi sebelum mengirim lamaran.
+                </span>
+              </div>
+            ) : freshness.isExpired ? (
+              <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs font-medium text-[#B45309]">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Batas waktu lowongan ini berakhir pada{" "}
+                  {freshness.expiresDateLabel ?? "tanggal penutupan"}. Periksa status terbarunya di{" "}
+                  {portalLabel} sebelum mengirim lamaran.
+                </span>
+              </div>
+            ) : freshness.isStaleUnseen ? (
+              <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs font-medium text-[#B45309]">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Lowongan ini terakhir terkonfirmasi aktif {updatedAge} di {portalLabel}. Pastikan
+                  lowongan masih dibuka saat mengakses portal resmi.
                 </span>
               </div>
             ) : null}
@@ -297,6 +318,8 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
 
               <CopyJobLinkButton jobTitle={job.title} companyName={job.companyName} />
             </div>
+
+            <ReportClosedJobButton jobId={job.id} initialArchived={job.status === "archived"} />
 
             {/* Role Summary */}
             <section className="mt-8 border-t border-[#E5E7EB] pt-6">

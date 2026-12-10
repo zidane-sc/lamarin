@@ -10,6 +10,7 @@ import {
   formatCatalogSalaryDisplay,
   formatEmploymentExperienceText,
   formatRelativeAgeId,
+  getJobFreshnessInfo,
   getPortalDisplayLabel,
   WORK_MODE_LABELS,
 } from "@/lib/catalog/format";
@@ -127,6 +128,7 @@ export function MonogramJobCard({
 }: MonogramJobCardProps) {
   const portalLabel = getPortalDisplayLabel(job.sourcePortal);
   const relativeAge = formatRelativeAgeId(job.postedAt ?? job.lastSeenAt, nowMs);
+  const freshness = getJobFreshnessInfo(job, nowMs);
   const workModeLabel = WORK_MODE_LABELS[job.workMode] ?? job.workMode;
   const employmentExperienceText = formatEmploymentExperienceText(
     job.employmentType,
@@ -175,6 +177,28 @@ export function MonogramJobCard({
                   <Chip variant="amber" className="px-2 py-0 text-[11px] leading-4">
                     Unggulan
                   </Chip>
+                ) : null}
+                {freshness.isExpiringSoon && freshness.daysUntilExpiry !== null ? (
+                  <Chip
+                    variant="amber"
+                    title={
+                      freshness.expiresDateLabel
+                        ? `Batas lamaran ${freshness.expiresDateLabel}`
+                        : undefined
+                    }
+                    className="px-2 py-0 text-[11px] leading-4"
+                  >
+                    {freshness.daysUntilExpiry <= 1
+                      ? "Tutup segera"
+                      : `Tutup ${freshness.daysUntilExpiry} hr lagi`}
+                  </Chip>
+                ) : freshness.isStaleUnseen ? (
+                  <span
+                    title={`Terakhir terkonfirmasi ${formatRelativeAgeId(job.lastSeenAt, nowMs)} di ${portalLabel}`}
+                    className="text-[11px] font-medium text-[#B45309]"
+                  >
+                    · Cek status portal
+                  </span>
                 ) : null}
               </div>
               <p

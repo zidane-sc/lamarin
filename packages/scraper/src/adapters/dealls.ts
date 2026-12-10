@@ -112,6 +112,12 @@ const deallsJobSchema = z
       .nullable(),
     publishedAt: z.string().optional().nullable(),
     createdAt: z.string().optional().nullable(),
+    closed: z.boolean().optional().nullable(),
+    published: z.boolean().optional().nullable(),
+    status: z.string().optional().nullable(),
+    expiresAt: z.string().optional().nullable(),
+    expiredAt: z.string().optional().nullable(),
+    jobActivationExpiredDurationDays: z.number().optional().nullable(),
   })
   .passthrough();
 
@@ -322,6 +328,15 @@ export const deallsAdapter: JobScraperAdapter = {
             continue;
           }
           const item = parsed.data;
+          if (
+            item.closed === true ||
+            item.published === false ||
+            (typeof item.status === "string" &&
+              item.status.trim().length > 0 &&
+              item.status.trim().toLowerCase() !== "active")
+          ) {
+            continue;
+          }
 
           const externalId = firstIdString(item.id, item._id, item.slug);
           const title = firstNonEmpty(item.role, item.title, item.name);
@@ -411,6 +426,23 @@ export const deallsAdapter: JobScraperAdapter = {
           );
           const salaryCurrency = firstNonEmpty(item.salaryRange?.currency) ?? "IDR";
 
+          const postedAtValue = firstNonEmpty(item.publishedAt, item.createdAt);
+          let expiresAtValue: Date | string | null = firstNonEmpty(item.expiresAt, item.expiredAt);
+          if (
+            !expiresAtValue &&
+            typeof item.jobActivationExpiredDurationDays === "number" &&
+            Number.isFinite(item.jobActivationExpiredDurationDays) &&
+            item.jobActivationExpiredDurationDays > 0 &&
+            postedAtValue
+          ) {
+            const postedMs = Date.parse(postedAtValue);
+            if (Number.isFinite(postedMs)) {
+              expiresAtValue = new Date(
+                postedMs + item.jobActivationExpiredDurationDays * 86_400_000,
+              );
+            }
+          }
+
           const record: RawScrapedJob = {
             sourcePortal: "dealls",
             externalId,
@@ -428,7 +460,8 @@ export const deallsAdapter: JobScraperAdapter = {
             salaryMin,
             salaryMax,
             salaryCurrency,
-            postedAt: firstNonEmpty(item.publishedAt, item.createdAt),
+            postedAt: postedAtValue,
+            expiresAt: expiresAtValue,
           };
 
           if (limit > MAX_PER_COMPANY_PER_PORTAL && isOutOfScopeJobListing(record)) {

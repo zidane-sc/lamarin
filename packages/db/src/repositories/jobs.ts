@@ -16,8 +16,11 @@ import {
   type DeepMatchAdvice,
   type EmploymentType,
   type ExperienceLevel,
+  JOB_CLOSURE_AUTO_ARCHIVE_THRESHOLD,
+  type JobClosureReportReason,
   type JobRequirementsJson,
   type JobStatus,
+  jobClosureReports,
   jobMatchReviews,
   jobs,
   type SavedApplication,
@@ -95,6 +98,7 @@ export interface JobCardDto {
   isFeatured: boolean;
   status: JobStatus;
   postedAt: Date | null;
+  expiresAt?: Date | null;
   lastSeenAt: Date;
   matchSummary: JobMatchSummaryDto | null;
 }
@@ -147,6 +151,7 @@ export interface JobDetailDto {
   isFeatured: boolean;
   status: JobStatus;
   postedAt: Date | null;
+  expiresAt?: Date | null;
   lastSeenAt: Date;
   scrapedAt: Date;
   createdAt: Date;
@@ -936,6 +941,7 @@ function pickBaseJobCardFields(
     isFeatured: row.isFeatured,
     status: row.status,
     postedAt: row.postedAt,
+    expiresAt: row.expiresAt ?? null,
     lastSeenAt: row.lastSeenAt,
   };
 }
@@ -1000,6 +1006,7 @@ interface DiversifiedRawRow {
   isFeatured: boolean;
   status: JobStatus;
   postedAt: Date | string | null;
+  expiresAt?: Date | string | null;
   lastSeenAt: Date | string;
   lastSeenAtExact: string;
   scopeTier: number;
@@ -1069,7 +1076,10 @@ export async function listActiveJobs(
     throw new InvalidCursorError("Cursor sort mode does not match requested sort");
   }
 
-  const conditions = [eq(jobs.status, "active")];
+  const conditions = [
+    eq(jobs.status, "active"),
+    sql`(${jobs.expiresAt} IS NULL OR ${jobs.expiresAt} > now())`,
+  ];
 
   if (input.cluster && input.cluster !== "all") {
     conditions.push(eq(jobs.categoryCluster, input.cluster));
@@ -1240,6 +1250,7 @@ export async function listActiveJobs(
           ${jobs.isFeatured} AS "isFeatured",
           ${jobs.status} AS "status",
           ${jobs.postedAt} AS "postedAt",
+          ${jobs.expiresAt} AS "expiresAt",
           ${jobs.lastSeenAt} AS "lastSeenAt",
           to_char(${jobs.lastSeenAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "lastSeenAtExact",
           (${scopeTierExpr})::int AS "scopeTier"
@@ -1298,6 +1309,7 @@ export async function listActiveJobs(
         isFeatured: Boolean(row.isFeatured),
         status: row.status,
         postedAt: coerceDateOrNull(row.postedAt),
+        expiresAt: coerceDateOrNull(row.expiresAt),
         lastSeenAt: coerceDateOrNull(row.lastSeenAt) ?? new Date(0),
         matchSummary:
           normalizedActiveCvId && matchOverall !== null
@@ -1984,6 +1996,7 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         city
       FROM public.jobs
       WHERE status = 'active'
+        AND (expires_at IS NULL OR expires_at > now())
     ),
     agg AS (
       SELECT
@@ -2349,6 +2362,7 @@ export async function listSimilarJobs(input: ListSimilarJobsInput): Promise<JobC
     .where(
       and(
         eq(jobs.status, "active"),
+        sql`(${jobs.expiresAt} IS NULL OR ${jobs.expiresAt} > now())`,
         eq(jobs.categoryCluster, input.categoryCluster),
         ne(jobs.id, trimmedJobId),
       ),
@@ -2397,4 +2411,108 @@ export async function listSimilarJobs(input: ListSimilarJobsInput): Promise<JobC
     ...pickBaseJobCardFields(row),
     matchSummary: null,
   }));
+}
+
+export interface SubmitJobClosureReportInput {
+  jobId: string;
+  reporterUserId?: string | null;
+  reporterFingerprint: string;
+  reason?: JobClosureReportReason;
+  note?: string | null;
+}
+
+export interface SubmitJobClosureReportResult {
+  jobFound: boolean;
+  jobStatus: JobStatus | null;
+  alreadyReported: boolean;
+  reportCount: number;
+  autoArchived: boolean;
+}
+
+export async function submitJobClosureReport(
+  input: SubmitJobClosureReportInput,
+): Promise<SubmitJobClosureReportResult> {
+  if (!isValidUuid(input.jobId)) {
+    return {
+      jobFound: false,
+      jobStatus: null,
+      alreadyReported: false,
+      reportCount: 0,
+      autoArchived: false,
+    };
+  }
+
+  const trimmedJobId = input.jobId.trim();
+  const trimmedFingerprint = input.reporterFingerprint.trim();
+  if (!trimmedFingerprint) {
+    throw new Error("reporterFingerprint is required");
+  }
+  const reporterUserId =
+    input.reporterUserId && isValidUuid(input.reporterUserId) ? input.reporterUserId.trim() : null;
+  const reason: JobClosureReportReason = input.reason ?? "closed_on_portal";
+  const normalizedNote = input.note?.trim().slice(0, 300) || null;
+
+  return db.transaction(async (tx) => {
+    const existingJobs = await tx
+      .select({ id: jobs.id, status: jobs.status })
+      .from(jobs)
+      .where(eq(jobs.id, trimmedJobId))
+      .limit(1);
+
+    const jobRow = existingJobs[0];
+    if (!jobRow) {
+      return {
+        jobFound: false,
+        jobStatus: null,
+        alreadyReported: false,
+        reportCount: 0,
+        autoArchived: false,
+      };
+    }
+
+    const insertedRows = await tx
+      .insert(jobClosureReports)
+      .values({
+        jobId: trimmedJobId,
+        reporterUserId,
+        reporterFingerprint: trimmedFingerprint,
+        reason,
+        note: normalizedNote,
+      })
+      .onConflictDoNothing({
+        target: [jobClosureReports.jobId, jobClosureReports.reporterFingerprint],
+      })
+      .returning({ id: jobClosureReports.id });
+
+    const countRows = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(jobClosureReports)
+      .where(eq(jobClosureReports.jobId, trimmedJobId));
+
+    const reportCount = Math.max(0, Math.trunc(Number(countRows[0]?.count ?? 0) || 0));
+    const alreadyReported = insertedRows.length === 0;
+
+    let jobStatus: JobStatus = jobRow.status;
+    let autoArchived = false;
+
+    if (jobStatus === "active" && reportCount >= JOB_CLOSURE_AUTO_ARCHIVE_THRESHOLD) {
+      const archivedRows = await tx
+        .update(jobs)
+        .set({ status: "archived", updatedAt: new Date() })
+        .where(and(eq(jobs.id, trimmedJobId), eq(jobs.status, "active")))
+        .returning({ id: jobs.id });
+      if (archivedRows.length > 0) {
+        jobStatus = "archived";
+        autoArchived = true;
+      }
+    }
+
+    return {
+      jobFound: true,
+      jobStatus,
+      alreadyReported,
+      reportCount,
+      autoArchived,
+    };
+  });
 }

@@ -102,8 +102,12 @@ export const aiSearchRequestSchema = z
 export type AiSearchOverrides = z.infer<typeof aiSearchOverridesSchema>;
 export type AiSearchRequestBody = z.infer<typeof aiSearchRequestSchema>;
 
-export type AiSearchResultItem = Omit<HybridSearchItemDto, "postedAt" | "lastSeenAt"> & {
+export type AiSearchResultItem = Omit<
+  HybridSearchItemDto,
+  "postedAt" | "expiresAt" | "lastSeenAt"
+> & {
   postedAt: Date | string | null;
+  expiresAt?: Date | string | null;
   lastSeenAt: Date | string;
 };
 
