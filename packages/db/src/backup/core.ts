@@ -4,11 +4,6 @@ import { createReadStream, createWriteStream, openAsBlob } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import {
-  fetchTelegramWithRetry,
-  sendTelegramMessage,
-  type TelegramConfig,
-} from "../notifications/telegram";
 
 /**
  * 45 MiB safety cap per Telegram document upload (Telegram Bot API hard limit is 50 MB).
@@ -69,7 +64,12 @@ export interface PgCliEnvResult {
   cleanup: () => Promise<void>;
 }
 
-export { sendTelegramMessage, type TelegramConfig };
+export interface TelegramConfig {
+  botToken: string;
+  chatId: string;
+  messageThreadId?: number;
+  apiBaseUrl?: string;
+}
 
 export function redactDbUrl(rawUrl: string): string {
   try {
@@ -580,6 +580,87 @@ export function formatTelegramBackupSummary(params: {
   }
 
   return lines.join("\n");
+}
+
+function sanitizeTelegramError(message: string, botToken: string): string {
+  if (!botToken) {
+    return message;
+  }
+  return message.split(botToken).join("[REDACTED_BOT_TOKEN]");
+}
+
+async function fetchTelegramWithRetry(
+  url: string,
+  init: RequestInit,
+  botToken: string,
+  maxAttempts = 3,
+): Promise<void> {
+  let lastError: Error | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let retryable = true;
+    let retryAfterSec = attempt * 3;
+
+    try {
+      const response = await fetch(url, init);
+      const bodyText = await response.text();
+      if (response.ok) {
+        return;
+      }
+
+      try {
+        const parsed = JSON.parse(bodyText) as {
+          description?: string;
+          parameters?: { retry_after?: number };
+        };
+        if (typeof parsed.parameters?.retry_after === "number") {
+          retryAfterSec = Math.min(30, Math.max(1, parsed.parameters.retry_after));
+        }
+      } catch {
+        // Non-JSON response body
+      }
+
+      const safeBody = sanitizeTelegramError(bodyText.slice(0, 400), botToken);
+      lastError = new Error(`Telegram API HTTP ${response.status}: ${safeBody}`);
+      retryable = response.status === 429 || response.status >= 500;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      lastError = new Error(sanitizeTelegramError(message, botToken));
+      retryable = true;
+    }
+
+    if (!retryable) {
+      throw lastError;
+    }
+
+    if (attempt < maxAttempts) {
+      await new Promise((res) => setTimeout(res, retryAfterSec * 1000));
+    }
+  }
+
+  throw lastError ?? new Error("Telegram API request failed");
+}
+
+export async function sendTelegramMessage(config: TelegramConfig, text: string): Promise<void> {
+  const baseUrl = (config.apiBaseUrl ?? "https://api.telegram.org").replace(/\/+$/, "");
+  const endpoint = `${baseUrl}/bot${config.botToken}/sendMessage`;
+
+  await fetchTelegramWithRetry(
+    endpoint,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: config.chatId,
+        ...(config.messageThreadId !== undefined
+          ? { message_thread_id: config.messageThreadId }
+          : {}),
+        text: text.slice(0, 4000),
+        disable_web_page_preview: true,
+      }),
+    },
+    config.botToken,
+  );
 }
 
 export async function sendTelegramDocument(
