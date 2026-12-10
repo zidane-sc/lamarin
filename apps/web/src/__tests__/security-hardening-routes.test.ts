@@ -350,6 +350,61 @@ describe("Security Hardening Routes & CSP Nonce Proxy", () => {
     expect(cookieDetailRes.status).toBe(200);
     expect(cookieDetailRes.headers.get("Vary")).toBe("Cookie");
     expect(cookieDetailRes.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(checkRateLimitMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        bucketKey: expect.stringMatching(/^api:jobs:ip:[0-9a-f]{64}$/),
+        limit: 300,
+        windowSeconds: 60,
+      }),
+    );
+    expect(checkRateLimitMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        bucketKey: expect.stringMatching(/^api:jobs:ip:[0-9a-f]{64}$/),
+        limit: 300,
+        windowSeconds: 60,
+      }),
+    );
+
+    getAuthSessionContextMock.mockResolvedValue({
+      userId: "user-catalog-123",
+      email: "user@kampus.ac.id",
+      emailConfirmedAt: "2026-12-01T00:00:00.000Z",
+      isVerified: true,
+      role: "user",
+      fullName: "User Kampus",
+      avatarUrl: null,
+    });
+
+    const authJobsRes = await getJobs(
+      new Request("https://app.lamarin.id/api/jobs", {
+        headers: { cookie: "sb-proj-auth-token=valid" },
+      }),
+    );
+    expect(authJobsRes.status).toBe(200);
+    expect(checkRateLimitMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bucketKey: "api:jobs:user:user-catalog-123",
+        limit: 120,
+        windowSeconds: 60,
+      }),
+    );
+
+    const authDetailRes = await getJobDetail(
+      new Request(`https://app.lamarin.id/api/jobs/${jobId}`, {
+        headers: { cookie: "sb-proj-auth-token=valid" },
+      }),
+      { params: Promise.resolve({ id: jobId }) },
+    );
+    expect(authDetailRes.status).toBe(200);
+    expect(checkRateLimitMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bucketKey: "api:job-detail:user:user-catalog-123",
+        limit: 120,
+        windowSeconds: 60,
+      }),
+    );
   });
 
   it("proxy redirects both user_banned errors and future banned_until users on protected routes to /login?error=account_suspended", async () => {

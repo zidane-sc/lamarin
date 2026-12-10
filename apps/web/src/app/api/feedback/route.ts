@@ -10,6 +10,7 @@ import {
   ServerTiming,
 } from "@/lib/http/response";
 import {
+  buildUserOrIpBucket,
   type CheckRateLimitResult,
   checkRateLimit,
   rateLimitExceededResponse,
@@ -17,6 +18,10 @@ import {
 import { assertSameOrigin, buildOriginErrorResponse, clientIpHash } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
+
+const USER_FEEDBACK_RATE_LIMIT = 5;
+const GUEST_FEEDBACK_RATE_LIMIT = 40;
+const FEEDBACK_RATE_WINDOW_SECONDS = 900;
 
 const feedbackSchema = z
   .object({
@@ -75,13 +80,25 @@ export async function POST(req: Request) {
     });
   }
 
+  let userId: string | null = null;
+  try {
+    const session = await timing.measure("auth", () => getAuthSessionContext());
+    userId = session?.userId ?? null;
+  } catch {
+    userId = null;
+  }
+
+  const rlTarget = buildUserOrIpBucket("api:feedback", userId, ipHash, {
+    user: USER_FEEDBACK_RATE_LIMIT,
+    guestIp: GUEST_FEEDBACK_RATE_LIMIT,
+  });
+
   let rl: CheckRateLimitResult;
   try {
     rl = await timing.measure("ratelimit", () =>
       checkRateLimit({
-        bucketKey: `api:feedback:ip:${ipHash}`,
-        limit: 5,
-        windowSeconds: 900,
+        ...rlTarget,
+        windowSeconds: FEEDBACK_RATE_WINDOW_SECONDS,
       }),
     );
   } catch {
@@ -108,14 +125,6 @@ export async function POST(req: Request) {
   });
   if (!parsed.ok) {
     return parsed.response;
-  }
-
-  let userId: string | null = null;
-  try {
-    const session = await timing.measure("auth", () => getAuthSessionContext());
-    userId = session?.userId ?? null;
-  } catch {
-    userId = null;
   }
 
   const visitorName = parsed.data.visitorName ?? "Pengunjung Anonim";

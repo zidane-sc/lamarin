@@ -48,6 +48,24 @@ export async function checkRateLimit(input: ConsumeRateLimitInput): Promise<Chec
   };
 }
 
+export function buildUserOrIpBucket(
+  prefix: string,
+  userId: string | null | undefined,
+  ipHash: string,
+  limits: { user: number; guestIp: number },
+): { bucketKey: string; limit: number } {
+  if (userId) {
+    return {
+      bucketKey: `${prefix}:user:${userId}`,
+      limit: limits.user,
+    };
+  }
+  return {
+    bucketKey: `${prefix}:ip:${ipHash}`,
+    limit: limits.guestIp,
+  };
+}
+
 export function rateLimitExceededResponse(
   result: ConsumeRateLimitResult,
   message: string,

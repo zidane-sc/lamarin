@@ -65,7 +65,7 @@ export async function POST(req: Request) {
   try {
     const ipLimit = await checkRateLimit({
       bucketKey: `resend-verification:ip:${ipHash}`,
-      limit: 10,
+      limit: 40,
       windowSeconds: 900,
     });
     if (!ipLimit.allowed) {

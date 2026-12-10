@@ -1,10 +1,14 @@
 import { getActiveCvRefForUser, getJobDetailById, isValidUuid } from "@lamarin/db";
 import { getAuthSessionContext } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { buildUserOrIpBucket, checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { clientIpHash, hasSupabaseAuthCookie } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
+
+const USER_JOB_DETAIL_RATE_LIMIT = 120;
+const GUEST_JOB_DETAIL_RATE_LIMIT = 300;
+const JOB_DETAIL_RATE_WINDOW_SECONDS = 60;
 
 export async function GET(req: Request, context: { params: Promise<{ id: string }> }) {
   const requestId = generateRequestId();
@@ -23,11 +27,19 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
     }
 
     const ipHash = clientIpHash(req);
+    const hasAuthCookie = hasSupabaseAuthCookie(req);
+    const session = hasAuthCookie
+      ? await timing.measure("auth", () => getAuthSessionContext())
+      : null;
+
+    const rlTarget = buildUserOrIpBucket("api:job-detail", session?.userId, ipHash, {
+      user: USER_JOB_DETAIL_RATE_LIMIT,
+      guestIp: GUEST_JOB_DETAIL_RATE_LIMIT,
+    });
     const rl = await timing.measure("ratelimit", () =>
       checkRateLimit({
-        bucketKey: `api:job-detail:ip:${ipHash}`,
-        limit: 120,
-        windowSeconds: 60,
+        ...rlTarget,
+        windowSeconds: JOB_DETAIL_RATE_WINDOW_SECONDS,
       }),
     );
 
@@ -39,10 +51,6 @@ export async function GET(req: Request, context: { params: Promise<{ id: string 
       );
     }
 
-    const hasAuthCookie = hasSupabaseAuthCookie(req);
-    const session = hasAuthCookie
-      ? await timing.measure("auth", () => getAuthSessionContext())
-      : null;
     let activeCvId: string | null = null;
     let isCvShareUnlocked = false;
 

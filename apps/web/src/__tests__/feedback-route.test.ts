@@ -41,13 +41,13 @@ vi.mock("@/lib/rate-limit", async (importOriginal) => {
 
 const ALLOWED_RATE_LIMIT = {
   allowed: true,
-  limit: 5,
-  remaining: 4,
+  limit: 40,
+  remaining: 39,
   resetAt: new Date("2026-12-03T12:15:00.000Z"),
   retryAfterSeconds: 0,
   headers: {
-    "X-RateLimit-Limit": "5",
-    "X-RateLimit-Remaining": "4",
+    "X-RateLimit-Limit": "40",
+    "X-RateLimit-Remaining": "39",
     "X-RateLimit-Reset": "1796300100",
   },
 };
@@ -156,15 +156,15 @@ describe("POST /api/feedback", () => {
     expect(dbInsertMock).not.toHaveBeenCalled();
   });
 
-  it("enforces IP rate limit (5 / 15 min) and returns 429 RATE_LIMITED with headers", async () => {
-    checkRateLimitMock.mockResolvedValue({
+  it("enforces guest IP rate limit (40 / 15 min) and authenticated user rate limit (5 / 15 min)", async () => {
+    checkRateLimitMock.mockResolvedValueOnce({
       allowed: false,
-      limit: 5,
+      limit: 40,
       remaining: 0,
       resetAt: new Date("2026-12-03T12:15:00.000Z"),
       retryAfterSeconds: 840,
       headers: {
-        "X-RateLimit-Limit": "5",
+        "X-RateLimit-Limit": "40",
         "X-RateLimit-Remaining": "0",
         "X-RateLimit-Reset": "1796300100",
         "Retry-After": "840",
@@ -184,15 +184,55 @@ describe("POST /api/feedback", () => {
     expect(res.status).toBe(429);
     expect(json.error.code).toBe("RATE_LIMITED");
     expect(res.headers.get("Retry-After")).toBe("840");
-    expect(res.headers.get("X-RateLimit-Limit")).toBe("5");
+    expect(res.headers.get("X-RateLimit-Limit")).toBe("40");
     expect(checkRateLimitMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        limit: 5,
+        limit: 40,
         windowSeconds: 900,
         bucketKey: expect.stringMatching(/^api:feedback:ip:[0-9a-f]{64}$/),
       }),
     );
     expect(dbInsertMock).not.toHaveBeenCalled();
+
+    getAuthSessionContextMock.mockResolvedValueOnce({
+      userId: "user-rl-uuid",
+      email: "user@kampus.ac.id",
+      emailConfirmedAt: "2026-12-01T00:00:00.000Z",
+      isVerified: true,
+      role: "user",
+      fullName: "User Kampus",
+      avatarUrl: null,
+    });
+    checkRateLimitMock.mockResolvedValueOnce({
+      allowed: false,
+      limit: 5,
+      remaining: 0,
+      resetAt: new Date("2026-12-03T12:15:00.000Z"),
+      retryAfterSeconds: 840,
+      headers: {
+        "X-RateLimit-Limit": "5",
+        "X-RateLimit-Remaining": "0",
+        "X-RateLimit-Reset": "1796300100",
+        "Retry-After": "840",
+      },
+    });
+
+    const authRlRes = await POST(
+      buildFeedbackRequest({
+        visitorRole: "mahasiswa",
+        ratingUsability: 5,
+        ratingUi: 5,
+        ratingBusinessValue: 5,
+      }),
+    );
+    expect(authRlRes.status).toBe(429);
+    expect(checkRateLimitMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        limit: 5,
+        windowSeconds: 900,
+        bucketKey: "api:feedback:user:user-rl-uuid",
+      }),
+    );
   });
 
   it("accepts valid guest feedback and returns 201 with id, createdAt, and rate-limit headers", async () => {
@@ -213,8 +253,8 @@ describe("POST /api/feedback", () => {
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(json.data.id).toBe("7a7b3d86-2f5a-4d7c-9981-63480b9a9999");
     expect(json.data.createdAt).toBe("2026-12-03T12:00:00.000Z");
-    expect(res.headers.get("X-RateLimit-Limit")).toBe("5");
-    expect(res.headers.get("X-RateLimit-Remaining")).toBe("4");
+    expect(res.headers.get("X-RateLimit-Limit")).toBe("40");
+    expect(res.headers.get("X-RateLimit-Remaining")).toBe("39");
 
     expect(dbInsertMock).toHaveBeenCalledTimes(1);
     expect(dbValuesMock).toHaveBeenCalledWith({

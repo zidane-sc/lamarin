@@ -7,13 +7,14 @@ import {
 import { getAuthSessionContext } from "@/lib/auth";
 import { InvalidCatalogQueryError, parseCatalogSearchParams } from "@/lib/catalog/query";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
-import { checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
+import { buildUserOrIpBucket, checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { clientIpHash, hasSupabaseAuthCookie } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
-const GUEST_JOBS_RATE_LIMIT = 120;
-const GUEST_JOBS_WINDOW_SECONDS = 60;
+const USER_JOBS_RATE_LIMIT = 120;
+const GUEST_JOBS_RATE_LIMIT = 300;
+const JOBS_RATE_WINDOW_SECONDS = 60;
 
 export async function GET(req: Request) {
   const requestId = generateRequestId();
@@ -21,11 +22,19 @@ export async function GET(req: Request) {
 
   try {
     const ipHash = clientIpHash(req);
+    const hasAuthCookie = hasSupabaseAuthCookie(req);
+    const session = hasAuthCookie
+      ? await timing.measure("auth", () => getAuthSessionContext())
+      : null;
+
+    const rlTarget = buildUserOrIpBucket("api:jobs", session?.userId, ipHash, {
+      user: USER_JOBS_RATE_LIMIT,
+      guestIp: GUEST_JOBS_RATE_LIMIT,
+    });
     const rl = await timing.measure("ratelimit", () =>
       checkRateLimit({
-        bucketKey: `api:jobs:ip:${ipHash}`,
-        limit: GUEST_JOBS_RATE_LIMIT,
-        windowSeconds: GUEST_JOBS_WINDOW_SECONDS,
+        ...rlTarget,
+        windowSeconds: JOBS_RATE_WINDOW_SECONDS,
       }),
     );
 
@@ -40,11 +49,7 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const parsedQuery = parseCatalogSearchParams(url.searchParams, { strict: true });
 
-    const hasAuthCookie = hasSupabaseAuthCookie(req);
     let activeCvId: string | null = null;
-    const session = hasAuthCookie
-      ? await timing.measure("auth", () => getAuthSessionContext())
-      : null;
     if (session?.isVerified) {
       const cvRef = await timing.measure("cvref", () => getActiveCvRefForUser(session.userId));
       if (cvRef) {
