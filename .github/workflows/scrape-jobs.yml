@@ -2,8 +2,12 @@ name: Daily Job Scraper & Vector Indexing
 
 on:
   schedule:
-    # 02:00 WIB (19:00 UTC) daily — keeps Supabase active & updates job catalog
-    - cron: "0 19 * * *"
+    # Multi-slot pagi–malam WIB (menit berbeda & non-:00) — schedule-gate memilih 1 slot acak/hari + jitter 0-45m
+    - cron: "19 23 * * *" # ~06:19 WIB
+    - cron: "37 3 * * *" # ~10:37 WIB
+    - cron: "23 7 * * *" # ~14:23 WIB
+    - cron: "41 12 * * *" # ~19:41 WIB
+    - cron: "13 16 * * *" # ~23:13 WIB (fallback slot hari WIB)
   workflow_dispatch:
     inputs:
       portal:
@@ -32,7 +36,7 @@ concurrency:
 jobs:
   scrape-and-index:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -49,7 +53,19 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Evaluate Randomized Daily Schedule Gate
+        id: schedule_gate
+        if: github.event_name == 'schedule'
+        env:
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          DATABASE_URL: ${{ secrets.DIRECT_URL }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SCRAPE_JITTER_SEED: ${{ secrets.SCRAPE_JITTER_SEED }}
+        run: |
+          pnpm --filter @lamarin/scraper gate --slots=23,3,7,12,16 --max-jitter-minutes=45 --apply-jitter
+
       - name: Run Multi-Vendor Scraper & Embedding Pipeline
+        if: github.event_name == 'workflow_dispatch' || steps.schedule_gate.outputs.should_run == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
           DATABASE_URL: ${{ secrets.DIRECT_URL }}
@@ -90,10 +106,14 @@ jobs:
               pnpm --filter @lamarin/scraper reembed "--limit=$LIMIT_VAL"
             fi
           else
+            EXTRA_FLAGS="--concurrency=5"
+            if [ "$TRIGGERED_BY" = "cron" ]; then
+              EXTRA_FLAGS="$EXTRA_FLAGS --shuffle-portals"
+            fi
             if [ -n "$PORTAL_VAL" ] && [ "$PORTAL_VAL" != "all" ]; then
-              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=$PORTAL_VAL"
+              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=$PORTAL_VAL" $EXTRA_FLAGS
             else
-              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY"
+              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" $EXTRA_FLAGS
             fi
             pnpm --filter @lamarin/scraper reembed --limit=5000
             pnpm --filter @lamarin/scraper housekeeping

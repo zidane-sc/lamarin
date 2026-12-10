@@ -303,6 +303,7 @@ export const deallsAdapter: JobScraperAdapter = {
           allowedHosts: this.allowedHosts,
           timeoutMs: options.timeoutMs,
           delayMs: options.requestDelayMs ?? ([600, 1100] as const),
+          userAgent: options.userAgent,
           fetchImpl: options.fetchImpl,
           dnsLookup: options.dnsLookup,
           logger: options.logger,

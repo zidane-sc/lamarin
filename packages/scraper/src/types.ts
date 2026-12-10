@@ -108,6 +108,7 @@ export interface AdapterFetchOptions {
   logger?: Logger;
   requestDelayMs?: number | readonly [number, number];
   timeoutMs?: number;
+  userAgent?: string;
   fetchImpl?: typeof fetch;
   dnsLookup?: DnsLookupFn;
 }
@@ -157,6 +158,9 @@ export interface PipelineRunOptions {
   triggeredByUserId?: string | null;
   githubRunId?: string | null;
   requestDelayMs?: number | readonly [number, number];
+  concurrency?: number;
+  shufflePortals?: boolean;
+  staggerStartMs?: number | readonly [number, number];
   logger?: Logger;
 }
 

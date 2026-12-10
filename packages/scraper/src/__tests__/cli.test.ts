@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { parsePortalList } from "../adapters/index";
 import { checkPlatformQuotasAndSendDigest, parseCliArgs, runCli } from "../cli";
-import { DEFAULT_PIPELINE_LIMIT, DEFAULT_REEMBED_LIMIT } from "../pipeline";
+import {
+  DEFAULT_PIPELINE_LIMIT,
+  DEFAULT_REEMBED_LIMIT,
+  DEFAULT_SCRAPER_CONCURRENCY,
+} from "../pipeline";
+import { DEFAULT_CRON_SLOTS_UTC, DEFAULT_MAX_JITTER_MINUTES } from "../schedule-gate";
 import { PORTAL_KEYS } from "../types";
 
 describe("scraper CLI argument parsing and dispatch", () => {
@@ -13,6 +18,9 @@ describe("scraper CLI argument parsing and dispatch", () => {
       dryRun: false,
       skipEmbedding: false,
       triggeredBy: "cron",
+      concurrency: DEFAULT_SCRAPER_CONCURRENCY,
+      shufflePortals: false,
+      staggerMaxMs: 0,
     });
 
     expect(parseCliArgs(["--portal=dealls,glints", "--limit=15", "--dry-run"])).toEqual({
@@ -22,6 +30,23 @@ describe("scraper CLI argument parsing and dispatch", () => {
       dryRun: true,
       skipEmbedding: false,
       triggeredBy: "cron",
+      concurrency: DEFAULT_SCRAPER_CONCURRENCY,
+      shufflePortals: false,
+      staggerMaxMs: 0,
+    });
+
+    expect(
+      parseCliArgs(["run", "--concurrency=3", "--shuffle-portals", "--stagger-max-ms=2500"]),
+    ).toEqual({
+      command: "run",
+      portals: ["karirhub", "kalibrr", "dealls", "glints", "techinasia"],
+      limit: DEFAULT_PIPELINE_LIMIT,
+      dryRun: false,
+      skipEmbedding: false,
+      triggeredBy: "cron",
+      concurrency: 3,
+      shufflePortals: true,
+      staggerMaxMs: 2500,
     });
   });
 
@@ -36,6 +61,9 @@ describe("scraper CLI argument parsing and dispatch", () => {
       dryRun: false,
       skipEmbedding: false,
       triggeredBy: "manual",
+      concurrency: DEFAULT_SCRAPER_CONCURRENCY,
+      shufflePortals: false,
+      staggerMaxMs: 0,
     });
 
     expect(parseCliArgs(["--triggered-by", "MANUAL", "--limit", "12"])).toEqual({
@@ -45,6 +73,9 @@ describe("scraper CLI argument parsing and dispatch", () => {
       dryRun: false,
       skipEmbedding: false,
       triggeredBy: "manual",
+      concurrency: DEFAULT_SCRAPER_CONCURRENCY,
+      shufflePortals: false,
+      staggerMaxMs: 0,
     });
 
     expect(parseCliArgs(["--triggered-by=cron"])).toEqual({
@@ -54,9 +85,59 @@ describe("scraper CLI argument parsing and dispatch", () => {
       dryRun: false,
       skipEmbedding: false,
       triggeredBy: "cron",
+      concurrency: DEFAULT_SCRAPER_CONCURRENCY,
+      shufflePortals: false,
+      staggerMaxMs: 0,
     });
 
     expect(() => parseCliArgs(["--triggered-by=webhook"])).toThrow(/Invalid --triggered-by/);
+  });
+
+  it("parses gate subcommand and dispatches randomized jitter sleep when selected", async () => {
+    expect(parseCliArgs(["gate"])).toEqual({
+      command: "gate",
+      slotsUtc: [...DEFAULT_CRON_SLOTS_UTC],
+      maxJitterMinutes: DEFAULT_MAX_JITTER_MINUTES,
+      applyJitter: false,
+      dryRun: false,
+    });
+
+    expect(
+      parseCliArgs(["gate", "--slots=23,7,16", "--max-jitter-minutes=20", "--apply-jitter"]),
+    ).toEqual({
+      command: "gate",
+      slotsUtc: [23, 7, 16],
+      maxJitterMinutes: 20,
+      applyJitter: true,
+      dryRun: false,
+    });
+
+    const sleepFn = vi.fn(async () => undefined);
+    const logs: string[] = [];
+    await runCli(["gate", "--slots=23,7,16", "--max-jitter-minutes=20", "--apply-jitter"], {
+      runScheduleGate: async () => ({
+        shouldRun: true,
+        reason: "matched_random_slot",
+        wibDateKey: "2026-12-11",
+        currentSlotUtc: 7,
+        currentSlotWib: 14,
+        targetSlotUtc: 7,
+        targetSlotWib: 14,
+        isFallbackSlot: false,
+        jitterMs: 120_000,
+        jitterMinutes: 2,
+        dayStartUtc: "2026-12-10T17:00:00.000Z",
+      }),
+      sleepFn,
+      logOutput: (text) => logs.push(text),
+    });
+
+    expect(sleepFn).toHaveBeenCalledWith(120_000);
+    expect(JSON.parse(logs[0] ?? "{}")).toMatchObject({
+      command: "gate",
+      shouldRun: true,
+      reason: "matched_random_slot",
+    });
   });
 
   it("supports both positional reembed and --reembed flag with --limit=N and --dry-run", () => {

@@ -12,7 +12,8 @@
     "scrape": "tsx src/cli.ts run",
     "run": "tsx src/cli.ts run",
     "reembed": "tsx src/cli.ts reembed",
-    "housekeeping": "tsx src/cli.ts housekeeping"
+    "housekeeping": "tsx src/cli.ts housekeeping",
+    "gate": "tsx src/cli.ts gate"
   },
   "dependencies": {
     "@lamarin/ai": "workspace:*",

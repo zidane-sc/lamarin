@@ -67,6 +67,7 @@ export {
 } from "./pipeline";
 export {
   assertPublicHostname,
+  BROWSER_USER_AGENTS,
   createPinnedLookup,
   DEFAULT_MAX_REDIRECTS,
   DEFAULT_MAX_RESPONSE_BYTES,
@@ -78,6 +79,7 @@ export {
   MAX_EXTERNAL_URL_LENGTH,
   PORTAL_HOST_ALLOWLIST,
   type PoliteFetchOptions,
+  pickBrowserUserAgent,
   politeFetch,
   ResponseTooLargeError,
   resolvePublicHostnameRecords,
@@ -87,6 +89,21 @@ export {
   sanitizeLogoUrl,
   validateScraperUrl,
 } from "./polite-http";
+export {
+  DEFAULT_CRON_SLOTS_UTC,
+  DEFAULT_MAX_JITTER_MINUTES,
+  evaluateDailyScheduleGate,
+  hasDbCronRunSince,
+  normalizeCronSlotsUtc,
+  resolveWibScheduleContext,
+  type ScheduleGateDecision,
+  type ScheduleGateDependencies,
+  type ScheduleGateOptions,
+  type ScheduleGateReason,
+  type ScheduleSlotInfo,
+  selectDeterministicDailySlotIndex,
+  WIB_OFFSET_MS,
+} from "./schedule-gate";
 export {
   type AdapterFetchOptions,
   type AdapterFetchResult,

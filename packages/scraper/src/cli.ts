@@ -1,4 +1,5 @@
-import { realpathSync } from "node:fs";
+import { appendFileSync, realpathSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   closeDbClients,
@@ -13,6 +14,7 @@ import { parsePortalList } from "./adapters/index";
 import {
   DEFAULT_PIPELINE_LIMIT,
   DEFAULT_REEMBED_LIMIT,
+  DEFAULT_SCRAPER_CONCURRENCY,
   type HousekeepingDependencies,
   type HousekeepingOptions,
   type HousekeepingResult,
@@ -23,6 +25,14 @@ import {
   runHousekeeping,
   runScraperPipeline,
 } from "./pipeline";
+import {
+  DEFAULT_CRON_SLOTS_UTC,
+  DEFAULT_MAX_JITTER_MINUTES,
+  evaluateDailyScheduleGate,
+  type ScheduleGateDecision,
+  type ScheduleGateDependencies,
+  type ScheduleGateOptions,
+} from "./schedule-gate";
 import type {
   PipelineRunOptions,
   PipelineRunSummary,
@@ -32,7 +42,7 @@ import type {
   ScrapeTriggerSource,
 } from "./types";
 
-export type CliCommand = "run" | "reembed" | "housekeeping";
+export type CliCommand = "run" | "reembed" | "housekeeping" | "gate";
 
 export type ParsedCliInvocation =
   | {
@@ -42,6 +52,9 @@ export type ParsedCliInvocation =
       dryRun: boolean;
       skipEmbedding: boolean;
       triggeredBy: ScrapeTriggerSource;
+      concurrency: number;
+      shufflePortals: boolean;
+      staggerMaxMs: number;
     }
   | {
       command: "reembed";
@@ -52,6 +65,13 @@ export type ParsedCliInvocation =
     }
   | {
       command: "housekeeping";
+      dryRun: boolean;
+    }
+  | {
+      command: "gate";
+      slotsUtc: number[];
+      maxJitterMinutes: number;
+      applyJitter: boolean;
       dryRun: boolean;
     };
 
@@ -65,6 +85,11 @@ export interface CliDependencies {
     options?: HousekeepingOptions,
     deps?: HousekeepingDependencies,
   ) => Promise<HousekeepingResult>;
+  runScheduleGate?: (
+    options?: ScheduleGateOptions,
+    deps?: ScheduleGateDependencies,
+  ) => Promise<ScheduleGateDecision>;
+  sleepFn?: (ms: number) => Promise<void>;
   getQuotaSnapshot?: () => Promise<PlatformQuotaSnapshot | null>;
   sendAlert?: (event: MonitoringAlertEvent) => Promise<boolean>;
   logOutput?: (jsonText: string) => void;
@@ -104,6 +129,41 @@ function parsePositiveIntFlag(raw: string | undefined, fallback: number, name: s
   return parsed;
 }
 
+function parseNonNegativeIntFlag(raw: string | undefined, fallback: number, name: string): number {
+  if (raw === undefined) {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(`Invalid --${name} value "${raw}": expected non-negative integer`);
+  }
+  return parsed;
+}
+
+function parseSlotsFlag(raw: string | undefined): number[] {
+  if (raw === undefined || !raw.trim()) {
+    return [...DEFAULT_CRON_SLOTS_UTC];
+  }
+  const slots: number[] = [];
+  for (const token of raw.split(",")) {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const hour = Number(trimmed);
+    if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+      throw new Error(`Invalid --slots hour "${trimmed}": expected integer 0..23`);
+    }
+    if (!slots.includes(hour)) {
+      slots.push(hour);
+    }
+  }
+  if (slots.length === 0) {
+    throw new Error("Invalid --slots value: expected at least one UTC hour 0..23");
+  }
+  return slots;
+}
+
 function parseTriggeredBy(raw: string | undefined): ScrapeTriggerSource {
   if (raw === undefined) {
     return "cron";
@@ -128,18 +188,37 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
     positionalCommand !== null &&
     positionalCommand !== "run" &&
     positionalCommand !== "reembed" &&
-    positionalCommand !== "housekeeping"
+    positionalCommand !== "housekeeping" &&
+    positionalCommand !== "gate"
   ) {
     throw new Error(
-      `Unknown scraper command "${positionalCommand}". Use "run", "reembed", or "housekeeping".`,
+      `Unknown scraper command "${positionalCommand}". Use "run", "reembed", "housekeeping", or "gate".`,
     );
   }
 
   const wantsReembed = positionalCommand === "reembed" || hasFlag(args, "--reembed");
   const wantsHousekeeping = positionalCommand === "housekeeping" || hasFlag(args, "--housekeeping");
+  const wantsGate = positionalCommand === "gate" || hasFlag(args, "--gate");
 
-  if (wantsReembed && wantsHousekeeping) {
-    throw new Error("Cannot combine reembed and housekeeping commands in a single invocation.");
+  const modeCount = Number(wantsReembed) + Number(wantsHousekeeping) + Number(wantsGate);
+  if (modeCount > 1) {
+    throw new Error(
+      "Cannot combine reembed, housekeeping, or gate commands in a single invocation.",
+    );
+  }
+
+  if (wantsGate) {
+    return {
+      command: "gate",
+      slotsUtc: parseSlotsFlag(getFlagValue(args, "--slots")),
+      maxJitterMinutes: parseNonNegativeIntFlag(
+        getFlagValue(args, "--max-jitter-minutes"),
+        DEFAULT_MAX_JITTER_MINUTES,
+        "max-jitter-minutes",
+      ),
+      applyJitter: hasFlag(args, "--apply-jitter"),
+      dryRun: hasFlag(args, "--dry-run"),
+    };
   }
 
   if (wantsHousekeeping) {
@@ -179,6 +258,18 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
   const dryRun = hasFlag(args, "--dry-run");
   const skipEmbedding = hasFlag(args, "--skip-embed");
   const triggeredBy = parseTriggeredBy(getFlagValue(args, "--triggered-by"));
+  const concurrency = parsePositiveIntFlag(
+    getFlagValue(args, "--concurrency"),
+    DEFAULT_SCRAPER_CONCURRENCY,
+    "concurrency",
+  );
+  const shufflePortals = hasFlag(args, "--shuffle-portals");
+  const defaultStaggerMs = shufflePortals && concurrency > 1 ? 8000 : 0;
+  const staggerMaxMs = parseNonNegativeIntFlag(
+    getFlagValue(args, "--stagger-max-ms"),
+    defaultStaggerMs,
+    "stagger-max-ms",
+  );
 
   return {
     command: "run",
@@ -187,6 +278,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
     dryRun,
     skipEmbedding,
     triggeredBy,
+    concurrency,
+    shufflePortals,
+    staggerMaxMs,
   };
 }
 
@@ -308,6 +402,55 @@ export async function runCli(
   const parsed = parseCliArgs(argv);
   const print = deps.logOutput ?? ((text: string) => console.log(text));
 
+  if (parsed.command === "gate") {
+    const evaluateGate = deps.runScheduleGate ?? evaluateDailyScheduleGate;
+    const sleepFn = deps.sleepFn ?? ((ms: number) => delay(ms));
+    const gateDeps: ScheduleGateDependencies =
+      parsed.dryRun && !process.env.DIRECT_URL?.trim()
+        ? { hasCronRunSince: async () => false }
+        : {};
+    const decision = await evaluateGate(
+      {
+        slotsUtc: parsed.slotsUtc,
+        maxJitterMinutes: parsed.maxJitterMinutes,
+      },
+      gateDeps,
+    );
+
+    const githubOutputPath = process.env.GITHUB_OUTPUT?.trim();
+    if (!parsed.dryRun && githubOutputPath) {
+      appendFileSync(
+        githubOutputPath,
+        `should_run=${decision.shouldRun}\njitter_ms=${decision.jitterMs}\n`,
+        "utf8",
+      );
+    }
+
+    print(
+      JSON.stringify(
+        {
+          command: "gate",
+          dryRun: parsed.dryRun,
+          ...decision,
+        },
+        null,
+        2,
+      ),
+    );
+
+    if (!parsed.dryRun && parsed.applyJitter && decision.shouldRun && decision.jitterMs > 0) {
+      console.info(
+        JSON.stringify({
+          level: "info",
+          message: `Applying randomized schedule jitter (${decision.jitterMinutes} min)`,
+          jitterMs: decision.jitterMs,
+        }),
+      );
+      await sleepFn(decision.jitterMs);
+    }
+    return;
+  }
+
   if (parsed.command === "housekeeping") {
     const runTask = deps.runHousekeepingTask ?? runHousekeeping;
     const result = await runTask({ dryRun: parsed.dryRun });
@@ -371,6 +514,9 @@ export async function runCli(
     skipEmbedding: parsed.skipEmbedding,
     triggeredBy: parsed.triggeredBy,
     githubRunId: process.env.GITHUB_RUN_ID ?? null,
+    concurrency: parsed.concurrency,
+    shufflePortals: parsed.shufflePortals,
+    staggerStartMs: parsed.staggerMaxMs > 0 ? ([0, parsed.staggerMaxMs] as const) : undefined,
   });
 
   print(

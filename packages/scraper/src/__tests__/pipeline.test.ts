@@ -1359,4 +1359,96 @@ describe("scraper pipeline & deduplication", () => {
     await runHousekeeping({ logger: NOOP_LOGGER }, { store });
     expect(archiveExpiredJobs).toHaveBeenCalledTimes(2);
   });
+
+  it("fetches portals in parallel when concurrency > 1 while serializing embeddings and DB writes", async () => {
+    let activeFetches = 0;
+    let maxConcurrentFetches = 0;
+    let activePersists = 0;
+    let maxConcurrentPersists = 0;
+    const seenUserAgents: string[] = [];
+
+    const store = createMockStore({
+      upsertJobs: vi.fn(async (records) => {
+        activePersists += 1;
+        maxConcurrentPersists = Math.max(maxConcurrentPersists, activePersists);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        activePersists -= 1;
+        return { insertedCount: records.length, updatedCount: 0 };
+      }),
+    });
+
+    const embedFn = vi.fn(async (texts: readonly string[]) => {
+      activePersists += 1;
+      maxConcurrentPersists = Math.max(maxConcurrentPersists, activePersists);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      activePersists -= 1;
+      return texts.map(() => makeVector(1));
+    });
+
+    const makeConcurrentAdapter = (portal: PortalKey): JobScraperAdapter =>
+      makeAdapter(portal, async (opts) => {
+        if (opts.userAgent) {
+          seenUserAgents.push(opts.userAgent);
+        }
+        activeFetches += 1;
+        maxConcurrentFetches = Math.max(maxConcurrentFetches, activeFetches);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        activeFetches -= 1;
+
+        if (portal === "glints") {
+          throw new Error("Simulated transient portal failure");
+        }
+
+        return {
+          portal,
+          status: "success",
+          jobs: [
+            makeRawJob(1, {
+              sourcePortal: portal,
+              externalId: `${portal}-1`,
+              sourceUrl: `https://dealls.com/loker/${portal}-1`,
+            }),
+          ],
+          warnings: [],
+        };
+      });
+
+    const summary = await runScraperPipeline(
+      {
+        portals: ["karirhub", "kalibrr", "glints", "dealls"],
+        limit: 5,
+        concurrency: 4,
+        shufflePortals: true,
+        staggerStartMs: 0,
+        logger: NOOP_LOGGER,
+        requestDelayMs: 0,
+      },
+      {
+        store,
+        embedFn,
+        adapters: {
+          karirhub: makeConcurrentAdapter("karirhub"),
+          kalibrr: makeConcurrentAdapter("kalibrr"),
+          glints: makeConcurrentAdapter("glints"),
+          dealls: makeConcurrentAdapter("dealls"),
+        },
+      },
+    );
+
+    expect(maxConcurrentFetches).toBeGreaterThan(1);
+    expect(maxConcurrentPersists).toBe(1);
+    expect(summary.portals.map((p) => p.portal)).toEqual([
+      "karirhub",
+      "kalibrr",
+      "glints",
+      "dealls",
+    ]);
+    expect(summary.portals.find((p) => p.portal === "glints")?.status).toBe("failed");
+    expect(summary.totalInserted).toBe(3);
+    expect(seenUserAgents.length).toBe(4);
+    for (const ua of seenUserAgents) {
+      expect(ua).toContain("Mozilla/5.0");
+      expect(ua).not.toContain("LamarInBot");
+    }
+  });
 });

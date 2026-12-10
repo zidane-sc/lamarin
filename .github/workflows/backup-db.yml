@@ -2,8 +2,8 @@ name: Daily Encrypted Database Backup
 
 on:
   schedule:
-    # 03:00 WIB (20:00 UTC) daily — runs after the 02:00 WIB scraper & re-embedding pipeline
-    - cron: "0 20 * * *"
+    # 03:47 WIB (20:47 UTC) daily — non-:00 minute avoids GitHub cron queue spikes; runs independently of variable scraper schedule
+    - cron: "47 20 * * *"
   workflow_dispatch:
     inputs:
       lean:

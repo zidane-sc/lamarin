@@ -5,7 +5,23 @@ import { Agent, fetch as undiciFetch } from "undici";
 import { trimTrailingChar } from "./adapters/shared";
 import type { DnsAddressRecord, DnsLookupFn, Logger, PortalKey } from "./types";
 
-export const SCRAPER_USER_AGENT = "LamarInBot/1.0 (+https://lamarin.id; student-career-aggregator)";
+export const BROWSER_USER_AGENTS: readonly string[] = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0",
+];
+
+export const SCRAPER_USER_AGENT = BROWSER_USER_AGENTS[0] as string;
+
+export function pickBrowserUserAgent(randomFn: () => number = Math.random): string {
+  const index = Math.min(
+    BROWSER_USER_AGENTS.length - 1,
+    Math.max(0, Math.floor(randomFn() * BROWSER_USER_AGENTS.length)),
+  );
+  return BROWSER_USER_AGENTS[index] ?? SCRAPER_USER_AGENT;
+}
 
 export const DEFAULT_SCRAPER_TIMEOUT_MS = 12_000;
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -503,6 +519,7 @@ export interface PoliteFetchOptions {
   maxResponseBytes?: number;
   delayMs?: number | readonly [number, number];
   method?: "GET" | "HEAD";
+  userAgent?: string;
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
   dnsLookup?: DnsLookupFn;
@@ -510,20 +527,16 @@ export interface PoliteFetchOptions {
 }
 
 function resolveDelayMs(delay: number | readonly [number, number] | undefined): number {
-  if (delay === undefined) {
-    const [minMs, maxMs] = DEFAULT_POLITE_DELAY_RANGE_MS;
-    return minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
-  }
   if (typeof delay === "number") {
     return Math.max(0, Math.floor(delay));
   }
-  const [rawMin, rawMax] = delay;
+  const [rawMin, rawMax] = delay ?? DEFAULT_POLITE_DELAY_RANGE_MS;
   const minMs = Math.max(0, Math.floor(Math.min(rawMin, rawMax)));
   const maxMs = Math.max(minMs, Math.floor(Math.max(rawMin, rawMax)));
-  if (maxMs === minMs) {
-    return minMs;
-  }
-  return minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
+  const baseMs = maxMs === minMs ? minMs : minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
+  // Add occasional micro-pauses (~15%) so request cadence avoids a uniform mechanical distribution.
+  const microPauseMs = Math.random() < 0.15 ? 350 + Math.floor(Math.random() * 751) : 0;
+  return baseMs + microPauseMs;
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -689,7 +702,7 @@ export async function politeFetch(rawUrl: string, options: PoliteFetchOptions): 
     const validatedRecords = await resolvePublicHostnameRecords(validatedUrl.hostname, lookupFn);
 
     const requestHeaders: Record<string, string> = {
-      "User-Agent": SCRAPER_USER_AGENT,
+      "User-Agent": options.userAgent ?? SCRAPER_USER_AGENT,
       Accept: "application/json, text/html;q=0.9, */*;q=0.8",
       "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
       ...options.headers,

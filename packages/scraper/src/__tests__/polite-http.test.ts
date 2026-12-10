@@ -35,11 +35,13 @@ vi.mock("undici", () => {
 
 import {
   assertPublicHostname,
+  BROWSER_USER_AGENTS,
   createPinnedLookup,
   DEFAULT_MAX_RESPONSE_BYTES,
   isPrivateOrReservedIp,
   MAX_ALLOWED_REDIRECTS,
   PORTAL_HOST_ALLOWLIST,
+  pickBrowserUserAgent,
   politeFetch,
   ResponseTooLargeError,
   SCRAPER_USER_AGENT,
@@ -182,7 +184,7 @@ describe("polite-http SSRF & URL guards", () => {
     expect(loopRedirectFetch).toHaveBeenCalledTimes(4);
   });
 
-  it("sends LamarInBot User-Agent, uses manual redirect mode, and follows valid allowlisted redirect", async () => {
+  it("sends realistic browser User-Agent, uses manual redirect mode, and follows valid allowlisted redirect", async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
@@ -211,7 +213,11 @@ describe("polite-http SSRF & URL guards", () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]?.init?.redirect).toBe("manual");
     const headers = new Headers(calls[0]?.init?.headers);
-    expect(headers.get("User-Agent")).toBe(SCRAPER_USER_AGENT);
+    const ua = headers.get("User-Agent") ?? "";
+    expect(ua).toBe(SCRAPER_USER_AGENT);
+    expect(ua).toContain("Mozilla/5.0");
+    expect(ua).not.toContain("LamarInBot");
+    expect(BROWSER_USER_AGENTS).toContain(pickBrowserUserAgent(() => 0.5));
   });
 
   it("caps redirect hops at MAX_ALLOWED_REDIRECTS (<= 5) and checks DNS on every hop", async () => {

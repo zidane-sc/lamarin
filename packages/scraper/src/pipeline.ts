@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { buildJobEmbeddingText, DEFAULT_EMBEDDING_MODEL, embedTexts } from "@lamarin/ai";
 import {
   type CategoryCluster,
@@ -29,7 +30,11 @@ import {
   normalizeExperienceLevel,
   normalizeJob,
 } from "./normalizer/index";
-import { isPrivateOrReservedIp, redactScraperErrorMessage } from "./polite-http";
+import {
+  isPrivateOrReservedIp,
+  pickBrowserUserAgent,
+  redactScraperErrorMessage,
+} from "./polite-http";
 import {
   type DnsLookupFn,
   type JobScraperAdapter,
@@ -47,6 +52,7 @@ import {
 export { redactScraperErrorMessage } from "./polite-http";
 
 export const DEFAULT_PIPELINE_LIMIT = 2500;
+export const DEFAULT_SCRAPER_CONCURRENCY = 5;
 export const DEFAULT_ARCHIVE_STALE_DAYS = 30;
 export const DEFAULT_EMBED_BATCH_SIZE = 40;
 export const DEFAULT_UPSERT_CHUNK_SIZE = 50;
@@ -1427,6 +1433,47 @@ export async function cleanupOrphanMissionProofs(options: {
   });
 }
 
+function createAsyncMutex(): { runExclusive: <T>(fn: () => Promise<T>) => Promise<T> } {
+  let tail: Promise<void> = Promise.resolve();
+  return {
+    runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+      const run = tail.then(fn, fn);
+      tail = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
+    },
+  };
+}
+
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const current = copy[i];
+    const target = copy[j];
+    if (current !== undefined && target !== undefined) {
+      copy[i] = target;
+      copy[j] = current;
+    }
+  }
+  return copy;
+}
+
+function resolveStaggerMs(staggerStartMs: number | readonly [number, number] | undefined): number {
+  if (staggerStartMs === undefined) {
+    return 0;
+  }
+  if (typeof staggerStartMs === "number") {
+    return Number.isFinite(staggerStartMs) && staggerStartMs > 0 ? Math.floor(staggerStartMs) : 0;
+  }
+  const [rawMin, rawMax] = staggerStartMs;
+  const minMs = Math.max(0, Math.floor(Math.min(rawMin, rawMax)));
+  const maxMs = Math.max(minMs, Math.floor(Math.max(rawMin, rawMax)));
+  return maxMs === minMs ? minMs : minMs + Math.floor(Math.random() * (maxMs - minMs + 1));
+}
+
 export async function runScraperPipeline(
   options: PipelineRunOptions = {},
   deps: PipelineDependencies = {},
@@ -1444,6 +1491,10 @@ export async function runScraperPipeline(
   const githubRunId = options.githubRunId ?? process.env.GITHUB_RUN_ID ?? null;
   const portalsToRun =
     options.portals && options.portals.length > 0 ? [...options.portals] : [...PORTAL_KEYS];
+  const requestedConcurrency = options.concurrency ?? 1;
+  const effectiveConcurrency = Number.isFinite(requestedConcurrency)
+    ? Math.max(1, Math.min(Math.floor(requestedConcurrency), Math.max(1, portalsToRun.length)))
+    : 1;
   const store = deps.store ?? createPgPipelineStore();
   const usingDefaultStore = !deps.store;
   const embedFn =
@@ -1455,139 +1506,152 @@ export async function runScraperPipeline(
         maxKeyFailovers: 30,
       }));
 
-  const portalSummaries: PortalSyncSummary[] = [];
+  const portalSummaries = new Array<PortalSyncSummary>(portalsToRun.length);
+  const persistMutex = createAsyncMutex();
+  const indexedPortals = portalsToRun.map((portal, index) => ({ portal, index }));
+  const executionQueue = options.shufflePortals ? shuffleArray(indexedPortals) : indexedPortals;
 
-  try {
-    for (const portal of portalsToRun) {
-      const adapter = deps.adapters?.[portal] ?? ADAPTERS[portal];
-      const logs: ScrapeLogEntry[] = [];
-      let runId: string | null = null;
+  const processPortal = async (
+    portal: PortalKey,
+    executionPosition: number,
+  ): Promise<PortalSyncSummary> => {
+    const adapter = deps.adapters?.[portal] ?? ADAPTERS[portal];
+    const logs: ScrapeLogEntry[] = [];
+    let runId: string | null = null;
 
-      if (!adapter) {
-        const message = `No adapter registered for portal "${portal}"`;
-        logs.push(createLogEntry("error", message, undefined, now));
-        portalSummaries.push({
-          portal,
-          runId: null,
-          status: "failed",
-          jobsFound: 0,
-          jobsInserted: 0,
-          jobsUpdated: 0,
-          jobsArchived: 0,
-          vectorIndexedCount: 0,
-          skippedUnchangedCount: 0,
-          deduplicatedCount: 0,
-          warnings: [message],
-          errorSummary: message,
-          logs,
-        });
-        continue;
+    if (!adapter) {
+      const message = `No adapter registered for portal "${portal}"`;
+      logs.push(createLogEntry("error", message, undefined, now));
+      return {
+        portal,
+        runId: null,
+        status: "failed",
+        jobsFound: 0,
+        jobsInserted: 0,
+        jobsUpdated: 0,
+        jobsArchived: 0,
+        vectorIndexedCount: 0,
+        skippedUnchangedCount: 0,
+        deduplicatedCount: 0,
+        warnings: [message],
+        errorSummary: message,
+        logs,
+      };
+    }
+
+    if (effectiveConcurrency > 1 && executionPosition > 0) {
+      const staggerMs = resolveStaggerMs(options.staggerStartMs);
+      if (staggerMs > 0) {
+        await delay(staggerMs);
       }
+    }
 
-      if (!dryRun) {
-        try {
-          runId = await store.createScrapeRun({
-            triggeredBy,
-            triggeredByUserId,
-            githubRunId,
-            sourcePortal: portal,
-          });
-        } catch (error) {
-          logger.error("Failed to insert initial scrape_runs record", {
-            portal,
-            error: redactScraperErrorMessage(error),
-          });
-        }
-      }
-
-      let status: ScrapeRunStatus = "success";
-      let jobsFound = 0;
-      let jobsInserted = 0;
-      let jobsUpdated = 0;
-      let jobsArchived = 0;
-      let vectorIndexedCount = 0;
-      let skippedUnchangedCount = 0;
-      let deduplicatedCount = 0;
-      let warnings: string[] = [];
-      let errorSummary: string | null = null;
-
+    if (!dryRun) {
       try {
-        logs.push(createLogEntry("info", `Fetching ${portal} (limit=${limit})`, undefined, now));
-        const fetchResult = await adapter.fetchJobs({
-          limit,
-          logger,
-          requestDelayMs: options.requestDelayMs,
-          fetchImpl: deps.fetchImpl,
-          dnsLookup: deps.dnsLookup,
+        runId = await store.createScrapeRun({
+          triggeredBy,
+          triggeredByUserId,
+          githubRunId,
+          sourcePortal: portal,
         });
+      } catch (error) {
+        logger.error("Failed to insert initial scrape_runs record", {
+          portal,
+          error: redactScraperErrorMessage(error),
+        });
+      }
+    }
 
-        warnings = fetchResult.warnings.map((w) => redactScraperErrorMessage(w));
-        for (const w of warnings) {
-          logs.push(createLogEntry("warn", w, { portal }, now));
+    let status: ScrapeRunStatus = "success";
+    let jobsFound = 0;
+    let jobsInserted = 0;
+    let jobsUpdated = 0;
+    let jobsArchived = 0;
+    let vectorIndexedCount = 0;
+    let skippedUnchangedCount = 0;
+    let deduplicatedCount = 0;
+    let warnings: string[] = [];
+    let errorSummary: string | null = null;
+
+    try {
+      logs.push(createLogEntry("info", `Fetching ${portal} (limit=${limit})`, undefined, now));
+      const fetchResult = await adapter.fetchJobs({
+        limit,
+        logger,
+        requestDelayMs: options.requestDelayMs,
+        userAgent: pickBrowserUserAgent(),
+        fetchImpl: deps.fetchImpl,
+        dnsLookup: deps.dnsLookup,
+      });
+
+      warnings = fetchResult.warnings.map((w) => redactScraperErrorMessage(w));
+      for (const w of warnings) {
+        logs.push(createLogEntry("warn", w, { portal }, now));
+      }
+      status = fetchResult.status;
+      errorSummary = fetchResult.errorSummary
+        ? redactScraperErrorMessage(fetchResult.errorSummary)
+        : null;
+      jobsFound = fetchResult.jobs.length;
+
+      const normalized: NormalizedJobRecord[] = [];
+      const companyCountsInBatch = new Map<string, number>();
+      const MAX_PER_COMPANY_IN_BATCH = MAX_PER_COMPANY_PER_PORTAL;
+
+      for (const rawJob of fetchResult.jobs) {
+        if (
+          isOutOfScopeJobListing(rawJob) ||
+          isForeignLocationJob({ sourcePortal: portal, locationRaw: rawJob.locationRaw })
+        ) {
+          deduplicatedCount += 1;
+          logs.push(
+            createLogEntry(
+              "info",
+              `Skipped out-of-scope or foreign listing ${rawJob.externalId}: ${rawJob.title}`,
+              { portal, externalId: rawJob.externalId },
+              now,
+            ),
+          );
+          continue;
         }
-        status = fetchResult.status;
-        errorSummary = fetchResult.errorSummary
-          ? redactScraperErrorMessage(fetchResult.errorSummary)
-          : null;
-        jobsFound = fetchResult.jobs.length;
 
-        const normalized: NormalizedJobRecord[] = [];
-        const companyCountsInBatch = new Map<string, number>();
-        const MAX_PER_COMPANY_IN_BATCH = MAX_PER_COMPANY_PER_PORTAL;
-
-        for (const rawJob of fetchResult.jobs) {
-          if (
-            isOutOfScopeJobListing(rawJob) ||
-            isForeignLocationJob({ sourcePortal: portal, locationRaw: rawJob.locationRaw })
-          ) {
+        const companyKey = (rawJob.companyName ?? "").trim().toLowerCase();
+        if (companyKey.length > 0) {
+          const seenCount = companyCountsInBatch.get(companyKey) ?? 0;
+          if (seenCount >= MAX_PER_COMPANY_IN_BATCH) {
             deduplicatedCount += 1;
-            logs.push(
-              createLogEntry(
-                "info",
-                `Skipped out-of-scope or foreign listing ${rawJob.externalId}: ${rawJob.title}`,
-                { portal, externalId: rawJob.externalId },
-                now,
-              ),
-            );
             continue;
           }
-
-          const companyKey = (rawJob.companyName ?? "").trim().toLowerCase();
-          if (companyKey.length > 0) {
-            const seenCount = companyCountsInBatch.get(companyKey) ?? 0;
-            if (seenCount >= MAX_PER_COMPANY_IN_BATCH) {
-              deduplicatedCount += 1;
-              continue;
-            }
-            companyCountsInBatch.set(companyKey, seenCount + 1);
-          }
-
-          try {
-            normalized.push(normalizeJob(rawJob));
-          } catch (normErr) {
-            const msg = redactScraperErrorMessage(normErr);
-            warnings.push(`Skipped invalid job ${rawJob.externalId}: ${msg}`);
-            logs.push(
-              createLogEntry(
-                "warn",
-                `Normalization failed for ${rawJob.externalId}: ${msg}`,
-                { portal, externalId: rawJob.externalId },
-                now,
-              ),
-            );
-          }
+          companyCountsInBatch.set(companyKey, seenCount + 1);
         }
 
-        if (fetchResult.jobs.length > 0 && normalized.length === 0 && deduplicatedCount === 0) {
-          status = "failed";
-          errorSummary =
-            errorSummary ?? `All ${fetchResult.jobs.length} fetched items failed normalization`;
+        try {
+          normalized.push(normalizeJob(rawJob));
+        } catch (normErr) {
+          const msg = redactScraperErrorMessage(normErr);
+          warnings.push(`Skipped invalid job ${rawJob.externalId}: ${msg}`);
+          logs.push(
+            createLogEntry(
+              "warn",
+              `Normalization failed for ${rawJob.externalId}: ${msg}`,
+              { portal, externalId: rawJob.externalId },
+              now,
+            ),
+          );
         }
+      }
 
-        const deduped = deduplicateNormalizedJobs(normalized, now);
-        deduplicatedCount += deduped.deduplicatedCount;
-        logs.push(...deduped.logs);
+      if (fetchResult.jobs.length > 0 && normalized.length === 0 && deduplicatedCount === 0) {
+        status = "failed";
+        errorSummary =
+          errorSummary ?? `All ${fetchResult.jobs.length} fetched items failed normalization`;
+      }
 
+      const deduped = deduplicateNormalizedJobs(normalized, now);
+      deduplicatedCount += deduped.deduplicatedCount;
+      logs.push(...deduped.logs);
+
+      await persistMutex.runExclusive(async () => {
         let activeCount: number | null = null;
         if (!dryRun && status === "success" && jobsFound > 0) {
           activeCount = await store.countActiveJobs(portal);
@@ -1718,19 +1782,22 @@ export async function runScraperPipeline(
             ),
           );
         }
-      } catch (portalErr) {
-        status = "failed";
-        errorSummary = redactScraperErrorMessage(portalErr);
-        warnings.push(errorSummary);
-        logs.push(
-          createLogEntry("error", `Portal ${portal} failed: ${errorSummary}`, undefined, now),
-        );
-      }
+      });
+    } catch (portalErr) {
+      status = "failed";
+      errorSummary = redactScraperErrorMessage(portalErr);
+      warnings.push(errorSummary);
+      logs.push(
+        createLogEntry("error", `Portal ${portal} failed: ${errorSummary}`, undefined, now),
+      );
+    }
 
-      if (!dryRun && runId) {
+    if (!dryRun && runId) {
+      const currentRunId = runId;
+      await persistMutex.runExclusive(async () => {
         try {
           await store.finishScrapeRun({
-            runId,
+            runId: currentRunId,
             status,
             jobsFound,
             jobsInserted,
@@ -1743,28 +1810,46 @@ export async function runScraperPipeline(
         } catch (finishErr) {
           logger.error("Failed to finalize scrape_runs record", {
             portal,
-            runId,
+            runId: currentRunId,
             error: redactScraperErrorMessage(finishErr),
           });
         }
-      }
-
-      portalSummaries.push({
-        portal,
-        runId,
-        status,
-        jobsFound,
-        jobsInserted,
-        jobsUpdated,
-        jobsArchived,
-        vectorIndexedCount,
-        skippedUnchangedCount,
-        deduplicatedCount,
-        warnings,
-        errorSummary,
-        logs,
       });
     }
+
+    return {
+      portal,
+      runId,
+      status,
+      jobsFound,
+      jobsInserted,
+      jobsUpdated,
+      jobsArchived,
+      vectorIndexedCount,
+      skippedUnchangedCount,
+      deduplicatedCount,
+      warnings,
+      errorSummary,
+      logs,
+    };
+  };
+
+  try {
+    let nextCursor = 0;
+    const workerCount = Math.min(effectiveConcurrency, executionQueue.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (true) {
+          const execPos = nextCursor;
+          nextCursor += 1;
+          const item = executionQueue[execPos];
+          if (!item) {
+            break;
+          }
+          portalSummaries[item.index] = await processPortal(item.portal, execPos);
+        }
+      }),
+    );
 
     let rateLimitsCleaned = 0;
     let orphanCvsDeleted = 0;

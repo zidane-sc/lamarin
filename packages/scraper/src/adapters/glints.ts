@@ -861,6 +861,7 @@ export const glintsAdapter: JobScraperAdapter = {
             allowedHosts: this.allowedHosts,
             timeoutMs: options.timeoutMs ?? 20_000,
             delayMs: options.requestDelayMs,
+            userAgent: options.userAgent,
             fetchImpl: options.fetchImpl,
             dnsLookup: options.dnsLookup,
             logger: options.logger,
