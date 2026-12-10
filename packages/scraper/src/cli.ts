@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  closeDbClients,
   getPlatformQuotaSnapshot,
   PLATFORM_QUOTA_WARNING_RATIO,
   type PlatformQuotaSnapshot,
@@ -212,9 +213,17 @@ function buildGithubRunUrl(): string | undefined {
 export async function checkPlatformQuotasAndSendDigest(
   deps: Pick<CliDependencies, "getQuotaSnapshot" | "sendAlert"> = {},
 ): Promise<PlatformQuotaSnapshot | null> {
-  const readSnapshot = deps.getQuotaSnapshot ?? getPlatformQuotaSnapshot;
+  const usingDefaultSnapshot = !deps.getQuotaSnapshot;
+  const readSnapshot = deps.getQuotaSnapshot ?? (() => getPlatformQuotaSnapshot("direct"));
   const sendAlert = deps.sendAlert ?? sendTelegramMonitoringAlert;
-  const snapshot = await readSnapshot().catch(() => null);
+  let snapshot: PlatformQuotaSnapshot | null = null;
+  try {
+    snapshot = await readSnapshot().catch(() => null);
+  } finally {
+    if (usingDefaultSnapshot) {
+      await closeDbClients().catch(() => {});
+    }
+  }
   if (!snapshot) {
     return null;
   }

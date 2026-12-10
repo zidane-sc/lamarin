@@ -44,9 +44,11 @@ function toNullableNonNegInt(value: unknown): number | null {
  * Supabase PostgreSQL DB size, tracked Storage bucket object sizes,
  * 24h Gemini 429/auth events, and 24h signup count (Brevo daily email proxy).
  */
-export async function getPlatformQuotaSnapshot(): Promise<PlatformQuotaSnapshot | null> {
+export async function getPlatformQuotaSnapshot(
+  mode: "pooler" | "direct" = "pooler",
+): Promise<PlatformQuotaSnapshot | null> {
   try {
-    const client = getPgClient("pooler");
+    const client = getPgClient(mode);
     const rows = await client<
       Array<{
         dbSizeBytes: string | number | null;
@@ -87,7 +89,7 @@ export async function getPlatformQuotaSnapshot(): Promise<PlatformQuotaSnapshot 
           FROM public.profiles
         ) AS "newSignups24h",
         (
-          SELECT count(*) FILTER (WHERE is_active = true)::int
+          SELECT count(*) FILTER (WHERE status = 'active')::int
           FROM public.jobs
         ) AS "activeJobs"
     `;
@@ -113,7 +115,11 @@ export async function getPlatformQuotaSnapshot(): Promise<PlatformQuotaSnapshot 
       brevoDailyLimitEstimate: BREVO_FREE_DAILY_EMAIL_LIMIT,
       activeJobs: toNonNegInt(row.activeJobs),
     };
-  } catch {
+  } catch (error) {
+    if (!process.env.VITEST && process.env.NODE_ENV !== "test") {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn("[platform-quota] failed to read snapshot:", msg.slice(0, 200));
+    }
     return null;
   }
 }
