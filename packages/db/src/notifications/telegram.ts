@@ -8,6 +8,7 @@ export interface TelegramConfig {
 export interface TelegramRequestOptions {
   maxAttempts?: number;
   timeoutMs?: number;
+  parseMode?: "HTML";
 }
 
 export type MonitoringAlertCategory =
@@ -54,14 +55,14 @@ const DEFAULT_COOLDOWN_MS: Record<MonitoringAlertCategory, number> = {
   scraper: 0,
 };
 
-const CATEGORY_BADGE: Record<MonitoringAlertCategory, string> = {
-  api_5xx: "[API 5XX]",
-  server_error: "[SERVER ERROR]",
-  gemini_limit: "[GEMINI LIMIT]",
-  high_latency: "[HIGH LATENCY]",
-  client_crash: "[UI CRASH]",
-  db_storage: "[DB STORAGE]",
-  scraper: "[SCRAPER]",
+const CATEGORY_HEADER: Record<MonitoringAlertCategory, { icon: string; label: string }> = {
+  api_5xx: { icon: "🚨", label: "API 5XX" },
+  server_error: { icon: "🚨", label: "SERVER ERROR" },
+  client_crash: { icon: "🚨", label: "UI CRASH" },
+  gemini_limit: { icon: "⚠️", label: "GEMINI LIMIT" },
+  high_latency: { icon: "🐢", label: "HIGH LATENCY" },
+  db_storage: { icon: "💾", label: "DB STORAGE" },
+  scraper: { icon: "🕷️", label: "SCRAPER" },
 };
 
 const MAX_COOLDOWN_ENTRIES = 500;
@@ -231,39 +232,76 @@ function shouldSuppressForCooldown(key: string, cooldownMs: number, nowMs: numbe
   return false;
 }
 
-export function formatTelegramAlertMessage(event: MonitoringAlertEvent): string {
-  const badge = CATEGORY_BADGE[event.category];
-  const envLabel = getAlertEnvironmentLabel();
-  const safeTitle = redactMonitoringSensitiveText(event.title, 140);
+function escapeTelegramHtml(raw: string): string {
+  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 
-  const lines = [`LamarIn ${badge} ${safeTitle}`, `Env: ${envLabel}`];
+function formatWibTimestamp(date: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat("id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(date);
+    const get = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value ?? "";
+    const formatted = `${get("day")} ${get("month")} ${get("year")}, ${get("hour")}:${get("minute")}:${get("second")} WIB`;
+    if (formatted.trim().length > 10) {
+      return formatted;
+    }
+  } catch {
+    // Fallback to ISO string if ICU data is unavailable.
+  }
+  return date.toISOString();
+}
+
+export function formatTelegramAlertMessage(event: MonitoringAlertEvent): string {
+  const { icon, label } = CATEGORY_HEADER[event.category];
+  const envLabel = getAlertEnvironmentLabel();
+  const safeTitle = escapeTelegramHtml(redactMonitoringSensitiveText(event.title, 140));
+
+  const lines: string[] = [
+    `${icon} <b>LamarIn · ${label}</b>`,
+    `<b>${safeTitle}</b>`,
+    "",
+    `<b>Env:</b> <code>${escapeTelegramHtml(envLabel)}</code>`,
+  ];
 
   if (event.route) {
-    lines.push(`Route: ${redactMonitoringSensitiveText(event.route, 180)}`);
+    lines.push(
+      `<b>Route:</b> <code>${escapeTelegramHtml(redactMonitoringSensitiveText(event.route, 180))}</code>`,
+    );
   }
 
   const statusParts: string[] = [];
   if (typeof event.status === "number") {
-    statusParts.push(`HTTP ${event.status}`);
+    statusParts.push(`<code>HTTP ${event.status}</code>`);
   }
   if (event.code) {
-    statusParts.push(`Code ${event.code}`);
+    statusParts.push(`<code>${escapeTelegramHtml(event.code)}</code>`);
   }
   if (typeof event.durationMs === "number" && Number.isFinite(event.durationMs)) {
-    statusParts.push(`Latency ${Math.round(event.durationMs)} ms`);
+    statusParts.push(`<code>${Math.round(event.durationMs)} ms</code>`);
   }
   if (statusParts.length > 0) {
-    lines.push(statusParts.join(" | "));
+    lines.push(`<b>Info:</b> ${statusParts.join(" · ")}`);
   }
 
   if (event.requestId) {
-    lines.push(`Request ID: ${redactMonitoringSensitiveText(event.requestId, 64)}`);
+    lines.push(
+      `<b>Req ID:</b> <code>${escapeTelegramHtml(redactMonitoringSensitiveText(event.requestId, 64))}</code>`,
+    );
   }
 
   if (event.detail) {
     const safeDetail = redactMonitoringSensitiveText(event.detail, 500);
     if (safeDetail) {
-      lines.push(`Detail: ${safeDetail}`);
+      lines.push("", `<b>Detail:</b>\n${escapeTelegramHtml(safeDetail)}`);
     }
   }
 
@@ -274,11 +312,11 @@ export function formatTelegramAlertMessage(event: MonitoringAlertEvent): string 
       .filter(Boolean)
       .slice(0, 6);
     if (redactedLines.length > 0) {
-      lines.push(`Stack:\n${redactedLines.join("\n")}`);
+      lines.push("", `<b>Stack:</b>\n<pre>${escapeTelegramHtml(redactedLines.join("\n"))}</pre>`);
     }
   }
 
-  lines.push(`Waktu (UTC): ${new Date().toISOString()}`);
+  lines.push("", `🕒 <code>${escapeTelegramHtml(formatWibTimestamp())}</code>`);
   return lines.join("\n");
 }
 
@@ -365,7 +403,8 @@ export async function sendTelegramMessage(
         ...(config.messageThreadId !== undefined
           ? { message_thread_id: config.messageThreadId }
           : {}),
-        text: text.slice(0, 4000),
+        ...(options.parseMode ? { parse_mode: options.parseMode } : {}),
+        text: options.parseMode ? text : text.slice(0, 4000),
         disable_web_page_preview: true,
       }),
     },
@@ -403,6 +442,7 @@ export async function sendTelegramMonitoringAlert(
     await sender(config, messageText, {
       maxAttempts: ALERT_MAX_ATTEMPTS,
       timeoutMs: ALERT_REQUEST_TIMEOUT_MS,
+      parseMode: "HTML",
     });
     return true;
   } catch {

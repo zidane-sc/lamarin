@@ -115,9 +115,10 @@ describe("telegram monitoring alerts", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
 
     const formatted = formatTelegramAlertMessage(event);
-    expect(formatted).toContain("LamarIn [GEMINI LIMIT]");
-    expect(formatted).toContain("HTTP 429 | Code 429_rate");
+    expect(formatted).toContain("<b>LamarIn · GEMINI LIMIT</b>");
+    expect(formatted).toContain("<code>HTTP 429</code> · <code>429_rate</code>");
     expect(formatted).toContain("[REDACTED_EMAIL]");
+    expect(formatted).toContain("WIB</code>");
   });
 
   it("never throws when Telegram sender fails", async () => {
@@ -156,14 +157,17 @@ describe("telegram monitoring alerts", () => {
 
     const msg = formatTelegramAlertMessage({
       category: "api_5xx",
-      title: "Endpoint Error 500 (INTERNAL_ERROR)",
+      title: "Endpoint Error 500 (INTERNAL_ERROR) <script>",
       fingerprint: "500:/api/jobs",
       route: "/api/jobs",
       status: 500,
       code: "INTERNAL_ERROR",
+      detail: "A & B <tag>",
       stack: compact ?? undefined,
     });
-    expect(msg).toContain("Stack:\nError: DB fail at [REDACTED_DB_URL]");
+    expect(msg).toContain("&lt;script&gt;");
+    expect(msg).toContain("A &amp; B &lt;tag&gt;");
+    expect(msg).toContain("<b>Stack:</b>\n<pre>Error: DB fail at [REDACTED_DB_URL]");
     expect(msg).toContain("at queryJobs");
     expect(formatCompactSafeStack(null)).toBeNull();
   });
