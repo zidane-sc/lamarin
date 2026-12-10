@@ -245,6 +245,7 @@ describe("ai-monitoring repository", () => {
             model: "gemini-embedding-001",
             operation: "embed",
             httpStatus: 429,
+            errorMessage: "429 RESOURCE_EXHAUSTED: free_tier_requests per day exceeded",
             createdAt: nowIso,
           },
         ],
@@ -292,6 +293,47 @@ describe("ai-monitoring repository", () => {
         ["aaaaaaaa", 3, "idle"],
       ]);
       expect(summary.recentKeyIssues).toHaveLength(1);
+      expect(summary.recentKeyIssues[0]?.errorMessage).toBe(
+        "429 RESOURCE_EXHAUSTED: free_tier_requests per day exceeded",
+      );
+    });
+
+    it("sanitizes errorMessage on recordGeminiKeyEvent and ignores errorMessage on ok events", async () => {
+      await recordGeminiKeyEvent({
+        keySha8: "1918bf3f",
+        eventType: "error",
+        model: "gemini-3.5-flash-lite",
+        operation: "generate",
+        httpStatus: 503,
+        errorMessage: "503 UNAVAILABLE for ?key=AIzaFakeSecretKey1234567890",
+      });
+
+      await recordGeminiKeyEvent({
+        keySha8: "1918bf3f",
+        eventType: "ok",
+        model: "gemini-3.5-flash-lite",
+        operation: "generate",
+        httpStatus: 200,
+        errorMessage: "should be ignored",
+      });
+
+      expect(mockState.insertValues).toEqual([
+        {
+          keySha8: "1918bf3f",
+          eventType: "error",
+          model: "gemini-3.5-flash-lite",
+          operation: "generate",
+          httpStatus: 503,
+          errorMessage: "503 UNAVAILABLE for ?key=[REDACTED]",
+        },
+        {
+          keySha8: "1918bf3f",
+          eventType: "ok",
+          model: "gemini-3.5-flash-lite",
+          operation: "generate",
+          httpStatus: 200,
+        },
+      ]);
     });
   });
 });

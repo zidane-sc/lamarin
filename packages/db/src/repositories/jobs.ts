@@ -961,6 +961,23 @@ const CATALOG_SCOPE_IN_REGEX_PG =
 const CATALOG_SCOPE_HARD_OUT_REGEX_PG =
   "\\m(?:field\\s+collect(?:or|ion)|debt\\s+collect(?:or)?|credit\\s+marketing\\s+officer|penagihan\\s+lapangan)\\M";
 
+const CATALOG_SCOPE_OUT_RE = new RegExp(CATALOG_SCOPE_OUT_REGEX_PG.replace(/\\m|\\M/g, "\\b"), "i");
+const CATALOG_SCOPE_IN_RE = new RegExp(CATALOG_SCOPE_IN_REGEX_PG.replace(/\\m|\\M/g, "\\b"), "i");
+const CATALOG_SCOPE_HARD_OUT_RE = new RegExp(
+  CATALOG_SCOPE_HARD_OUT_REGEX_PG.replace(/\\m|\\M/g, "\\b"),
+  "i",
+);
+
+function getCatalogScopeTier(title: string): 0 | 1 {
+  if (
+    CATALOG_SCOPE_OUT_RE.test(title) &&
+    (!CATALOG_SCOPE_IN_RE.test(title) || CATALOG_SCOPE_HARD_OUT_RE.test(title))
+  ) {
+    return 1;
+  }
+  return 0;
+}
+
 interface DiversifiedRawRow {
   id: string;
   sourcePortal: string;
@@ -1954,7 +1971,21 @@ interface RawFacetRow {
 export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
   const client = getPgClient("pooler");
   const rows = await client<RawFacetRow[]>`
-    WITH agg AS (
+    WITH base_active AS MATERIALIZED (
+      SELECT
+        category_cluster,
+        employment_type,
+        experience_level,
+        work_mode,
+        source_portal,
+        salary_min,
+        salary_max,
+        salary_currency,
+        city
+      FROM public.jobs
+      WHERE status = 'active'
+    ),
+    agg AS (
       SELECT
         count(*)::int AS "totalActive",
         count(*) FILTER (WHERE category_cluster = 'software-it')::int AS "softwareIt",
@@ -1983,8 +2014,7 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         count(*) FILTER (WHERE source_portal = 'dealls')::int AS "dealls",
         count(*) FILTER (WHERE source_portal = 'remotive')::int AS "remotive",
         count(*) FILTER (WHERE (salary_min IS NOT NULL OR salary_max IS NOT NULL) AND NOT (source_portal = 'kalibrr' AND upper(salary_currency) = 'PHP') AND NOT (upper(salary_currency) = 'IDR' AND COALESCE(salary_max, salary_min, 0) < 100000))::int AS "withSalaryCount"
-      FROM public.jobs
-      WHERE status = 'active'
+      FROM base_active
     ),
     top_cities AS (
       SELECT COALESCE(
@@ -1993,9 +2023,8 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
       ) AS cities
       FROM (
         SELECT city, count(*)::int AS cnt
-        FROM public.jobs
-        WHERE status = 'active'
-          AND city IS NOT NULL
+        FROM base_active
+        WHERE city IS NOT NULL
           AND length(trim(city)) > 0
           AND lower(trim(city)) NOT IN ('indonesia', 'usa', 'united states', 'worldwide', 'anywhere', 'anywhere in the world', 'global', 'remote', 'remote global', 'americas', 'latam', 'europe', 'asia', 'apac')
         GROUP BY city
@@ -2310,19 +2339,11 @@ export async function listSimilarJobs(input: ListSimilarJobsInput): Promise<JobC
   const trimmedJobId = input.jobId.trim();
   const limit = Math.max(1, Math.min(6, Math.trunc(input.limit ?? 4)));
   const normalizedCompany = input.companyName?.trim().toLowerCase() ?? "";
+  const candidateLimit = Math.min(60, Math.max(40, limit * 10));
 
-  const scopeTierClause = sql`CASE WHEN ${jobs.title} ~* ${CATALOG_SCOPE_OUT_REGEX_PG} AND (${jobs.title} !~* ${CATALOG_SCOPE_IN_REGEX_PG} OR ${jobs.title} ~* ${CATALOG_SCOPE_HARD_OUT_REGEX_PG}) THEN 1 ELSE 0 END ASC`;
-  const orderByClauses = normalizedCompany
-    ? [
-        scopeTierClause,
-        sql`CASE WHEN lower(${jobs.companyName}) = ${normalizedCompany} THEN 1 ELSE 0 END ASC`,
-        desc(jobs.isFeatured),
-        desc(jobs.lastSeenAt),
-        desc(jobs.id),
-      ]
-    : [scopeTierClause, desc(jobs.isFeatured), desc(jobs.lastSeenAt), desc(jobs.id)];
-
-  const rows = await db
+  // Query recent/featured cluster candidates strictly via `idx_jobs_active_cluster_keyset`
+  // and rank scope/company diversity in JS to avoid full-cluster regex table scans.
+  const rawRows = await db
     .select(JOB_CARD_COLUMNS)
     .from(jobs)
     .where(
@@ -2332,8 +2353,23 @@ export async function listSimilarJobs(input: ListSimilarJobsInput): Promise<JobC
         ne(jobs.id, trimmedJobId),
       ),
     )
-    .orderBy(...orderByClauses)
-    .limit(Math.min(24, limit * 4));
+    .orderBy(desc(jobs.isFeatured), desc(jobs.lastSeenAt), desc(jobs.id))
+    .limit(candidateLimit);
+
+  const rows = [...rawRows].sort((a, b) => {
+    const scopeDiff = getCatalogScopeTier(a.title) - getCatalogScopeTier(b.title);
+    if (scopeDiff !== 0) {
+      return scopeDiff;
+    }
+    if (normalizedCompany) {
+      const aSame = a.companyName.trim().toLowerCase() === normalizedCompany ? 1 : 0;
+      const bSame = b.companyName.trim().toLowerCase() === normalizedCompany ? 1 : 0;
+      if (aSame !== bSame) {
+        return aSame - bSame;
+      }
+    }
+    return 0;
+  });
 
   const distinctPicks: typeof rows = [];
   const seenCompanies = new Set<string>();

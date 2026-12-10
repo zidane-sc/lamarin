@@ -18,6 +18,7 @@ import {
   refundCreditsForAiAction,
   reserveCreditsForAiAction,
 } from "@lamarin/db";
+import { buildAiErrorMetadata, getSafeAiErrorDetails } from "@/lib/ai/error-log";
 import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import {
@@ -307,12 +308,16 @@ export async function POST(req: Request) {
             query: cacheQuery,
             sharedCache: postgresQueryEmbeddingCache,
           });
-        } catch {
+        } catch (err) {
+          const details = getSafeAiErrorDetails(err);
           return {
             embedding: null,
             cacheHit: false,
             usedVectorSearch: false,
             degradedReason: "embedding_unavailable",
+            errorMessage: details.errorMessage,
+            httpStatus: details.httpStatus,
+            errorCode: details.errorCode,
           };
         }
       }),
@@ -350,11 +355,12 @@ export async function POST(req: Request) {
           actionType: "nl_search",
           status: "error",
           latencyMs: failureLatencyMs,
-          metadataJson: {
+          metadataJson: buildAiErrorMetadata(searchError, {
             usedVectorSearch: true,
             cacheHit: false,
             postEmbedError: true,
-          },
+            reason: "hybrid_search_failed",
+          }),
         }).catch(() => undefined);
       }
       throw searchError;
@@ -406,6 +412,11 @@ export async function POST(req: Request) {
             resultCount: searchResult.items.length,
             degradedReason: embedRes.degradedReason ?? "vector_unavailable",
             creditsRefunded,
+            ...(embedRes.errorMessage ? { errorMessage: embedRes.errorMessage } : {}),
+            ...(embedRes.httpStatus !== null && embedRes.httpStatus !== undefined
+              ? { httpStatus: embedRes.httpStatus }
+              : {}),
+            ...(embedRes.errorCode ? { errorCode: embedRes.errorCode } : {}),
           },
         }).catch(() => undefined),
       );

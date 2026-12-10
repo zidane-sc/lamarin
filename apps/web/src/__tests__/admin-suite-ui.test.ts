@@ -575,7 +575,18 @@ describe("Admin Suite UI Rendering & Navigation", () => {
       ],
       topFailureReasons7d: [],
       keyPool: [],
-      recentKeyIssues: [],
+      recentKeyIssues: [
+        {
+          id: "evt-503",
+          keySha8: "1918bf3f",
+          eventType: "error",
+          model: "gemini-3.5-flash-lite",
+          operation: "generate",
+          httpStatus: 503,
+          errorMessage: "503 UNAVAILABLE: model overloaded",
+          createdAt: new Date(NOW_MS - 60_000).toISOString(),
+        },
+      ],
     };
 
     const overviewMarkup = renderToStaticMarkup(
@@ -585,6 +596,7 @@ describe("Admin Suite UI Rendering & Navigation", () => {
         initialTab: "overview",
       }),
     );
+    expect(overviewMarkup).toContain("503 UNAVAILABLE: model overloaded");
     for (const tabLabel of [
       "Overview &amp; Key Pool",
       "AI CV Review",

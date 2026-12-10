@@ -912,24 +912,31 @@ export function AdminAiUsageWorkspace({
                       return (
                         <li
                           key={ev.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-2.5 text-xs"
+                          className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-2.5 text-xs"
                         >
-                          <div className="flex flex-wrap items-center gap-2">
-                            <code className="rounded bg-white px-2 py-0.5 font-mono font-bold text-[#111827]">
-                              {ev.keySha8}
-                            </code>
-                            <Chip variant={meta.variant}>{meta.label}</Chip>
-                            <span className="font-medium text-[#334155]">{ev.model}</span>
-                            <span className="text-[#5B6779]">({ev.operation})</span>
-                            {ev.httpStatus !== null ? (
-                              <span className="tnum-strict text-[#5B6779]">
-                                HTTP {ev.httpStatus}
-                              </span>
-                            ) : null}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <code className="rounded bg-white px-2 py-0.5 font-mono font-bold text-[#111827]">
+                                {ev.keySha8}
+                              </code>
+                              <Chip variant={meta.variant}>{meta.label}</Chip>
+                              <span className="font-medium text-[#334155]">{ev.model}</span>
+                              <span className="text-[#5B6779]">({ev.operation})</span>
+                              {ev.httpStatus !== null ? (
+                                <span className="tnum-strict text-[#5B6779]">
+                                  HTTP {ev.httpStatus}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="text-[#5B6779]">
+                              {wib ?? formatRelativeAgeId(ev.createdAt, nowMs)}
+                            </span>
                           </div>
-                          <span className="text-[#5B6779]">
-                            {wib ?? formatRelativeAgeId(ev.createdAt, nowMs)}
-                          </span>
+                          {ev.errorMessage ? (
+                            <p className="mt-1.5 break-all rounded bg-white px-2 py-1 font-mono text-[11px] text-[#BE123C]">
+                              {ev.errorMessage}
+                            </p>
+                          ) : null}
                         </li>
                       );
                     })}

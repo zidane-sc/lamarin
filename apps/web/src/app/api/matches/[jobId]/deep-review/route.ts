@@ -14,6 +14,7 @@ import {
   saveDeepMatchAdvice,
   type UserJobPreferencesRecord,
 } from "@lamarin/db";
+import { buildAiErrorMetadata } from "@/lib/ai/error-log";
 import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
@@ -406,17 +407,17 @@ export async function POST(req: Request, context: RouteContext) {
               : {}),
           }),
         );
-      } catch {
+      } catch (err) {
         try {
           await recordAiUsageLog({
             userId,
             actionType: "deep_match",
             status: "error",
             latencyMs: Date.now() - startedAt,
-            metadataJson: {
+            metadataJson: buildAiErrorMetadata(err, {
               jobId,
               reason: "deep_advice_failed",
-            },
+            }),
           });
         } catch {
           // Best-effort error log
@@ -442,7 +443,21 @@ export async function POST(req: Request, context: RouteContext) {
             scores,
           }),
         );
-      } catch {
+      } catch (err) {
+        try {
+          await recordAiUsageLog({
+            userId,
+            actionType: "deep_match",
+            status: "error",
+            latencyMs: Date.now() - startedAt,
+            metadataJson: buildAiErrorMetadata(err, {
+              jobId,
+              reason: "deep_advice_save_failed",
+            }),
+          });
+        } catch {
+          // Best-effort error log
+        }
         const refundedBalance = await refundReservedCredits("gagal_simpan");
         return apiError({
           code: "INTERNAL_ERROR",

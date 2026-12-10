@@ -24,7 +24,12 @@ import {
   sanitizeErrorMessage,
   setGeminiKeyEventReporter,
 } from "../provider/gemini";
-import { createTokenPacer, isRetryableGeminiError, withRetry } from "../provider/retry";
+import {
+  createTokenPacer,
+  extractSafeErrorDetails,
+  isRetryableGeminiError,
+  withRetry,
+} from "../provider/retry";
 
 function makeUnnormalizedVector(seed: number, length = EMBEDDING_DIMENSIONS): number[] {
   return Array.from({ length }, (_, idx) => ((idx + seed) % 7) + 1);
@@ -855,6 +860,7 @@ describe("Gemini provider & retry resilience", () => {
       model: GEMINI_EMBEDDING_MODEL,
       operation: "embed",
       httpStatus: 429,
+      errorMessage: "429 RESOURCE_EXHAUSTED: free_tier_requests per day exceeded",
     });
     expect(events[1]).toMatchObject({
       keySha8: fingerprints[1],
@@ -863,6 +869,7 @@ describe("Gemini provider & retry resilience", () => {
       operation: "embed",
       httpStatus: 200,
     });
+    expect(events[1]?.errorMessage).toBeUndefined();
 
     // Broken reporter must never break Gemini execution
     setGeminiKeyEventReporter(async () => {
@@ -881,5 +888,22 @@ describe("Gemini provider & retry resilience", () => {
       }),
     });
     expect(vecs).toHaveLength(1);
+  });
+
+  it("extractSafeErrorDetails redacts credentials while keeping httpStatus, errorCode, and causeMessage", () => {
+    const inner = Object.assign(new Error("503 UNAVAILABLE for ?key=AIzaFakeSecretKey1234567890"), {
+      status: 503,
+      code: "UNAVAILABLE",
+    });
+    const outer = new Error("Upstream Gemini call failed with Bearer secret-jwt-token", {
+      cause: inner,
+    });
+
+    const details = extractSafeErrorDetails(outer);
+    expect(details.errorMessage).toBe("Upstream Gemini call failed with Bearer [REDACTED]");
+    expect(details.errorName).toBe("Error");
+    expect(details.httpStatus).toBe(503);
+    expect(details.errorCode).toBe("UNAVAILABLE");
+    expect(details.causeMessage).toBe("503 UNAVAILABLE for ?key=[REDACTED]");
   });
 });

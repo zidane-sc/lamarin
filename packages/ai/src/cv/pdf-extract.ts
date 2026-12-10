@@ -30,9 +30,9 @@ export class UnreadablePdfError extends Error {
 
   constructor(
     message = "Teks di dalam PDF tidak dapat terbaca. Pastikan file CV jelas dan tidak terkunci kata sandi.",
-    options?: { ocrAttempted?: boolean },
+    options?: { ocrAttempted?: boolean; cause?: unknown },
   ) {
-    super(message);
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "UnreadablePdfError";
     this.ocrAttempted = options?.ocrAttempted ?? false;
     Object.setPrototypeOf(this, UnreadablePdfError.prototype);
@@ -44,8 +44,9 @@ export class PdfOcrUnavailableError extends Error {
 
   constructor(
     message = "Layanan AI untuk membaca PDF hasil pindai sedang tidak tersedia. Silakan coba lagi sebentar lagi.",
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "PdfOcrUnavailableError";
     Object.setPrototypeOf(this, PdfOcrUnavailableError.prototype);
   }
@@ -290,7 +291,7 @@ export async function extractTextFromPdfBuffer(
     if (err instanceof UnreadablePdfError) {
       throw err;
     }
-    throw new UnreadablePdfError();
+    throw new UnreadablePdfError(undefined, { cause: err });
   }
 
   let rawText = sanitizeExtractedCvText(digitalText, maxChars);
@@ -328,9 +329,11 @@ export async function extractTextFromPdfBuffer(
     } catch (err) {
       if (rawText.length < MIN_READABLE_PDF_CHARS) {
         if (isOcrServiceUnavailableError(err)) {
-          throw err instanceof PdfOcrUnavailableError ? err : new PdfOcrUnavailableError();
+          throw err instanceof PdfOcrUnavailableError
+            ? err
+            : new PdfOcrUnavailableError(undefined, { cause: err });
         }
-        throw new UnreadablePdfError(undefined, { ocrAttempted: true });
+        throw new UnreadablePdfError(undefined, { ocrAttempted: true, cause: err });
       }
     }
   }

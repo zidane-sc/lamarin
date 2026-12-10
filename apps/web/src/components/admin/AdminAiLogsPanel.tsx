@@ -137,7 +137,7 @@ export function AdminAiLogsPanel() {
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari email user, alasan error, atau operation..."
+            placeholder="Cari email user, alasan error, pesan error, atau operation..."
             aria-label="Cari log eksekusi AI"
             className="min-h-[42px] w-full rounded-lg border border-[#CBD5E1] bg-white pl-9 pr-3 text-sm text-[#111827]"
           />
@@ -210,6 +210,18 @@ export function AdminAiLogsPanel() {
               {data.items.map((item) => {
                 const actionMeta = ACTION_BADGES[item.actionType];
                 const statusMeta = STATUS_BADGES[item.status];
+                const rawErrorMsg =
+                  typeof item.metadataJson.errorMessage === "string"
+                    ? item.metadataJson.errorMessage
+                    : null;
+                const rawCauseMsg =
+                  typeof item.metadataJson.causeMessage === "string"
+                    ? item.metadataJson.causeMessage
+                    : null;
+                const rawHttpStatus =
+                  typeof item.metadataJson.httpStatus === "number"
+                    ? item.metadataJson.httpStatus
+                    : null;
                 return (
                   <tr key={item.id} className="align-top hover:bg-[#F9FAFB]">
                     <td className="py-2.5 pr-3 text-xs text-[#5B6779]">
@@ -231,7 +243,14 @@ export function AdminAiLogsPanel() {
                       {item.latencyMs !== null ? `${item.latencyMs} ms` : "—"}
                     </td>
                     <td className="pl-3 py-2.5">
-                      <code className="block max-w-[320px] break-all rounded bg-[#F8FAFC] px-2 py-1 font-mono text-[11px] text-[#334155]">
+                      {rawErrorMsg ? (
+                        <p className="mb-1.5 max-w-[360px] break-words rounded border border-[#FECDD3] bg-[#FFF1F2] px-2 py-1 text-[11px] font-medium text-[#BE123C]">
+                          {rawHttpStatus !== null ? `HTTP ${rawHttpStatus} · ` : ""}
+                          {rawErrorMsg}
+                          {rawCauseMsg ? ` (${rawCauseMsg})` : ""}
+                        </p>
+                      ) : null}
+                      <code className="block max-w-[360px] break-all rounded bg-[#F8FAFC] px-2 py-1 font-mono text-[11px] text-[#334155]">
                         {JSON.stringify(item.metadataJson)}
                       </code>
                     </td>

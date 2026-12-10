@@ -849,7 +849,7 @@ export async function listAdminJobsFull(
   if (normalizedQuery && normalizedQuery.length > 0) {
     const qPattern = `%${escapeLikePattern(normalizedQuery)}%`;
     conditions.push(
-      sql`(${jobs.title} ILIKE ${qPattern} ESCAPE '\\' OR ${jobs.companyName} ILIKE ${qPattern} ESCAPE '\\' OR COALESCE(${jobs.city}, '') ILIKE ${qPattern} ESCAPE '\\')`,
+      sql`(${jobs.title} || ' ' || ${jobs.companyName} || ' ' || COALESCE(${jobs.city}, '')) ILIKE ${qPattern} ESCAPE '\\'`,
     );
   }
 

@@ -69,6 +69,7 @@ export interface GeminiKeyEventPayload {
   model: string;
   operation: string;
   httpStatus: number | null;
+  errorMessage?: string | null;
 }
 
 export type GeminiKeyEventReporter = (event: GeminiKeyEventPayload) => void | Promise<void>;
@@ -356,22 +357,25 @@ function recordKeyCooldownIfNeeded(key: string, err: unknown): void {
 function classifyGeminiKeyFailure(err: unknown): {
   eventType: GeminiKeyEventType;
   httpStatus: number | null;
+  errorMessage: string | null;
 } {
   const httpStatus = extractHttpStatus(err);
+  const cleanedMessage = sanitizeErrorMessage(err).replace(/\s+/g, " ").trim().slice(0, 400);
+  const errorMessage = cleanedMessage.length > 0 ? cleanedMessage : null;
   if (isAuthKeyError(err)) {
-    return { eventType: "auth_error", httpStatus };
+    return { eventType: "auth_error", httpStatus, errorMessage };
   }
   if (isDailyQuotaExhaustedError(err)) {
-    return { eventType: "429_daily", httpStatus };
+    return { eventType: "429_daily", httpStatus, errorMessage };
   }
   const message = err instanceof Error ? err.message : String(err ?? "");
   if (
     httpStatus === 429 ||
     /\b(?:429|RESOURCE_EXHAUSTED|rate\s*limit|too many requests)\b/i.test(message)
   ) {
-    return { eventType: "429_rate", httpStatus };
+    return { eventType: "429_rate", httpStatus, errorMessage };
   }
-  return { eventType: "error", httpStatus };
+  return { eventType: "error", httpStatus, errorMessage };
 }
 
 function queueKeyTelemetryEvent(
@@ -381,6 +385,7 @@ function queueKeyTelemetryEvent(
   eventType: GeminiKeyEventType,
   httpStatus: number | null,
   telemetryContext?: GeminiExecutionTelemetryContext,
+  errorMessage?: string | null,
 ): void {
   if (!reporter) {
     return;
@@ -388,17 +393,17 @@ function queueKeyTelemetryEvent(
   const keySha8 = createHash("sha256").update(key).digest("hex").slice(0, 8);
   const model = telemetryContext?.model?.trim() || "unknown";
   const operation = telemetryContext?.operation?.trim() || "unknown";
+  const payload: GeminiKeyEventPayload = {
+    keySha8,
+    eventType,
+    model,
+    operation,
+    httpStatus,
+    ...(eventType !== "ok" && errorMessage ? { errorMessage } : {}),
+  };
 
   const promise = Promise.resolve()
-    .then(() =>
-      reporter({
-        keySha8,
-        eventType,
-        model,
-        operation,
-        httpStatus,
-      }),
-    )
+    .then(() => reporter(payload))
     .catch(() => undefined);
 
   pending.push(promise);
@@ -474,6 +479,7 @@ export async function executeWithGeminiClient<T>(
         failure.eventType,
         failure.httpStatus,
         options.telemetryContext,
+        failure.errorMessage,
       );
       await flushKeyTelemetry(pendingTelemetry);
       throw sanitizeThrownError(err);
@@ -513,6 +519,7 @@ export async function executeWithGeminiClient<T>(
         failure.eventType,
         failure.httpStatus,
         options.telemetryContext,
+        failure.errorMessage,
       );
       lastError = err;
       if (!isLastAttemptedKey && isKeyFailoverError(err)) {

@@ -103,8 +103,10 @@ export {
 export {
   createTokenPacer,
   extractRetryDelayMs,
+  extractSafeErrorDetails,
   isRetryableGeminiError,
   type RetryOptions,
+  type SafeErrorDetails,
   sanitizeErrorMessage,
   type TokenPacer,
   withRetry,

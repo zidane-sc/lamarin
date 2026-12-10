@@ -130,7 +130,8 @@ vi.mock("@lamarin/db", () => ({
   claimAutoMissionForUser: mocks.claimAutoMissionForUser,
 }));
 
-vi.mock("@lamarin/ai", () => {
+vi.mock("@lamarin/ai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@lamarin/ai")>();
   class InvalidPdfError extends Error {
     constructor(message = "Invalid PDF") {
       super(message);
@@ -157,6 +158,7 @@ vi.mock("@lamarin/ai", () => {
     InvalidPdfError,
     UnreadablePdfError,
     PdfOcrUnavailableError,
+    extractSafeErrorDetails: actual.extractSafeErrorDetails,
     validatePdfMagicBytes: mocks.validatePdfMagicBytes,
     computeBufferSha256: mocks.computeBufferSha256,
     extractTextFromPdfBuffer: mocks.extractTextFromPdfBuffer,
@@ -663,7 +665,14 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(json503.error.details).toEqual({ refunded: true, creditBalance: 25 });
     expect(mocks.refundCreditsForAiAction).toHaveBeenCalledTimes(2);
     expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "error", actionType: "cv_review" }),
+      expect.objectContaining({
+        status: "error",
+        actionType: "cv_review",
+        metadataJson: expect.objectContaining({
+          reason: "ocr_unavailable",
+          errorName: "PdfOcrUnavailableError",
+        }),
+      }),
     );
   });
 
@@ -754,7 +763,15 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(mocks.refundCreditsForAiAction).toHaveBeenCalledTimes(1);
     expect(mocks.saveAnalyzedCvProfile).not.toHaveBeenCalled();
     expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "error", actionType: "cv_review" }),
+      expect.objectContaining({
+        status: "error",
+        actionType: "cv_review",
+        metadataJson: expect.objectContaining({
+          reason: "cv_analysis_failed",
+          errorMessage: "503 UNAVAILABLE",
+          errorName: "Error",
+        }),
+      }),
     );
 
     vi.clearAllMocks();
@@ -1582,7 +1599,14 @@ describe("M4 CV & Job Matches API routes", () => {
     expect(json.error.code).toBe("AI_UNAVAILABLE");
     expect(mocks.saveAnalyzedCvProfile).not.toHaveBeenCalled();
     expect(mocks.recordAiUsageLog).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "error", actionType: "cv_review" }),
+      expect.objectContaining({
+        status: "error",
+        actionType: "cv_review",
+        metadataJson: expect.objectContaining({
+          reason: "cv_embedding_failed",
+          errorMessage: "GEMINI_API_KEY missing",
+        }),
+      }),
     );
     expect(mocks.releaseInFlightLock).toHaveBeenCalledWith(
       `inflight:cv:${USER_ID}`,

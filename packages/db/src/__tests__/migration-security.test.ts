@@ -257,6 +257,30 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("'export'");
   });
 
+  it("0009_ai_key_error_details.sql adds error_message column to gemini_key_events", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(currentDir, "../../drizzle/0009_ai_key_error_details.sql");
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("ALTER TABLE public.gemini_key_events");
+    expect(sqlText).toContain("ADD COLUMN IF NOT EXISTS error_message text");
+  });
+
+  it("0010_jobs_performance_indexes.sql creates jobs sorting, trigram search, missing-embedding, and FK indexes", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(
+      currentDir,
+      "../../drizzle/0010_jobs_performance_indexes.sql",
+    );
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("idx_jobs_active_newest");
+    expect(sqlText).toContain("idx_jobs_active_salary_desc");
+    expect(sqlText).toContain("idx_jobs_active_cluster_keyset");
+    expect(sqlText).toContain("idx_jobs_admin_search_trgm");
+    expect(sqlText).toContain("idx_saved_apps_job_id");
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -270,6 +294,8 @@ describe("security hardening migration & migration runner", () => {
       "0006_admin_suite.sql",
       "0007_ai_control_center.sql",
       "0008_admin_polish_ops.sql",
+      "0009_ai_key_error_details.sql",
+      "0010_jobs_performance_indexes.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

@@ -25,6 +25,7 @@ import {
   saveAnalyzedCvProfile,
   tryCompleteReferralAfterCvReview,
 } from "@lamarin/db";
+import { buildAiErrorMetadata } from "@/lib/ai/error-log";
 import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
@@ -526,11 +527,11 @@ export async function POST(req: Request) {
               actionType: "cv_review",
               status: "error",
               latencyMs: Date.now() - startedAt,
-              metadataJson: {
+              metadataJson: buildAiErrorMetadata(err, {
                 reason: "ocr_unreadable",
                 ocrAttempted: true,
                 fileSha256,
-              },
+              }),
             });
           } catch {
             // Best-effort error log
@@ -553,10 +554,10 @@ export async function POST(req: Request) {
             actionType: "cv_review",
             status: "error",
             latencyMs: Date.now() - startedAt,
-            metadataJson: {
+            metadataJson: buildAiErrorMetadata(err, {
               reason: "ocr_unavailable",
               fileSha256,
-            },
+            }),
           });
         } catch {
           // Best-effort error log
@@ -594,18 +595,18 @@ export async function POST(req: Request) {
       if (analysis.usedFallback) {
         throw new Error("Fallback CV analysis cannot be cached");
       }
-    } catch {
+    } catch (err) {
       try {
         await recordAiUsageLog({
           userId,
           actionType: "cv_review",
           status: "error",
           latencyMs: Date.now() - startedAt,
-          metadataJson: {
+          metadataJson: buildAiErrorMetadata(err, {
             reason: "cv_analysis_failed",
             usedOcrFallback: extracted.usedOcrFallback,
             fileSha256,
-          },
+          }),
         });
       } catch {
         // Best-effort error log
@@ -637,18 +638,18 @@ export async function POST(req: Request) {
       ) {
         throw new Error("Invalid empty or zero embedding vector");
       }
-    } catch {
+    } catch (err) {
       try {
         await recordAiUsageLog({
           userId,
           actionType: "cv_review",
           status: "error",
           latencyMs: Date.now() - startedAt,
-          metadataJson: {
+          metadataJson: buildAiErrorMetadata(err, {
             reason: "cv_embedding_failed",
             usedOcrFallback: extracted.usedOcrFallback,
             fileSha256,
-          },
+          }),
         });
       } catch {
         // Best-effort error log
@@ -699,18 +700,18 @@ export async function POST(req: Request) {
           embedding,
         }),
       );
-    } catch {
+    } catch (err) {
       try {
         await recordAiUsageLog({
           userId,
           actionType: "cv_review",
           status: "error",
           latencyMs: Date.now() - startedAt,
-          metadataJson: {
+          metadataJson: buildAiErrorMetadata(err, {
             reason: "cv_save_failed",
             usedOcrFallback: extracted.usedOcrFallback,
             fileSha256,
-          },
+          }),
         });
       } catch {
         // Best-effort error log
@@ -783,7 +784,20 @@ export async function POST(req: Request) {
         },
       },
     );
-  } catch {
+  } catch (err) {
+    try {
+      await recordAiUsageLog({
+        userId,
+        actionType: "cv_review",
+        status: "error",
+        metadataJson: buildAiErrorMetadata(err, {
+          reason: "cv_unexpected_error",
+          fileSha256,
+        }),
+      });
+    } catch {
+      // Best-effort error log
+    }
     return apiError({
       code: "INTERNAL_ERROR",
       status: 500,

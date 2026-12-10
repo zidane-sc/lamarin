@@ -174,6 +174,62 @@ export function extractHttpStatus(err: unknown): number | null {
   return null;
 }
 
+export interface SafeErrorDetails {
+  errorMessage: string;
+  errorName: string | null;
+  httpStatus: number | null;
+  errorCode: string | null;
+  causeMessage: string | null;
+}
+
+function collapseAndTruncate(text: string, maxLen: number): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+
+/**
+ * Extracts sanitized, bounded error details suitable for operational logs without leaking secrets.
+ */
+export function extractSafeErrorDetails(err: unknown): SafeErrorDetails {
+  const errorMessage = collapseAndTruncate(sanitizeErrorMessage(err), 400) || "Unknown error";
+  const errorName =
+    err instanceof Error && typeof err.name === "string" && err.name.trim().length > 0
+      ? err.name.trim().slice(0, 80)
+      : null;
+  const httpStatus = extractHttpStatus(err);
+
+  let errorCode: string | null = null;
+  for (const node of collectErrorNodes(err)) {
+    for (const candidate of [node.code, node.rpcStatus, node.status]) {
+      if (typeof candidate === "string") {
+        const trimmed = candidate.trim();
+        if (trimmed.length > 0 && !/^\d+$/.test(trimmed)) {
+          errorCode = trimmed.slice(0, 64);
+          break;
+        }
+      }
+    }
+    if (errorCode) {
+      break;
+    }
+  }
+
+  let causeMessage: string | null = null;
+  if (err instanceof Error && err.cause !== undefined) {
+    const rawCause = collapseAndTruncate(sanitizeErrorMessage(err.cause), 300);
+    if (rawCause.length > 0 && rawCause !== errorMessage) {
+      causeMessage = rawCause;
+    }
+  }
+
+  return {
+    errorMessage,
+    errorName,
+    httpStatus,
+    errorCode,
+    causeMessage,
+  };
+}
+
 function parseDurationStringToMs(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) {

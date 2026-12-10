@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_EMBEDDING_MODEL } from "@lamarin/db";
 import { embedSingleText } from "../provider/gemini";
+import { extractSafeErrorDetails } from "../provider/retry";
 
 const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_CACHE_MAX_ENTRIES = 500;
@@ -28,6 +29,9 @@ export interface EmbedSearchQueryResult {
   cacheHit: boolean;
   usedVectorSearch: boolean;
   degradedReason: string | null;
+  errorMessage?: string | null;
+  httpStatus?: number | null;
+  errorCode?: string | null;
 }
 
 export interface EmbedSearchQueryInput {
@@ -396,11 +400,15 @@ export async function embedSearchQueryWithCache(
         degradedReason: null,
       };
     } catch (err) {
+      const details = extractSafeErrorDetails(err);
       return {
         embedding: null,
         cacheHit: false,
         usedVectorSearch: false,
         degradedReason: classifyDegradedReason(err),
+        errorMessage: details.errorMessage,
+        httpStatus: details.httpStatus,
+        errorCode: details.errorCode,
       };
     }
   };

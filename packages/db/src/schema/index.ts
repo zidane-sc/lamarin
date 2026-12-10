@@ -326,6 +326,44 @@ export const jobs = pgTable(
     index("idx_jobs_active_search_trgm")
       .using("gin", sql`(${table.title} || ' ' || ${table.companyName}) gin_trgm_ops`)
       .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_active_newest")
+      .on(
+        sql`COALESCE(${table.postedAt}, ${table.lastSeenAt}) DESC`,
+        table.lastSeenAt.desc(),
+        table.id.desc(),
+      )
+      .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_active_salary_desc")
+      .on(
+        sql`(${table.salaryMax} IS NOT NULL OR ${table.salaryMin} IS NOT NULL) DESC`,
+        sql`COALESCE(${table.salaryMax}, ${table.salaryMin}, 0) DESC`,
+        table.isFeatured.desc(),
+        table.lastSeenAt.desc(),
+        table.id.desc(),
+      )
+      .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_active_cluster_keyset")
+      .on(table.categoryCluster, table.isFeatured.desc(), table.lastSeenAt.desc(), table.id.desc())
+      .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_active_title_trgm")
+      .using("gin", sql`${table.title} gin_trgm_ops`)
+      .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_active_city_trgm")
+      .using("gin", sql`${table.city} gin_trgm_ops`)
+      .where(sql`${table.status} = 'active' AND ${table.city} IS NOT NULL`),
+    index("idx_jobs_admin_search_trgm").using(
+      "gin",
+      sql`(${table.title} || ' ' || ${table.companyName} || ' ' || COALESCE(${table.city}, '')) gin_trgm_ops`,
+    ),
+    index("idx_jobs_missing_embedding")
+      .on(table.lastSeenAt.desc(), table.id.desc())
+      .where(sql`${table.embedding} IS NULL`),
+    index("idx_jobs_portal_last_seen").on(
+      table.sourcePortal,
+      table.lastSeenAt.desc(),
+      table.id.desc(),
+    ),
+    index("idx_jobs_created_id").on(table.createdAt.desc(), table.id.desc()),
   ],
 );
 
@@ -442,6 +480,8 @@ export const jobMatchReviews = pgTable(
     check("chk_job_match_reviews_vector_score", sql`${table.vectorScore} BETWEEN 0 AND 100`),
     check("chk_job_match_reviews_skill_score", sql`${table.skillScore} BETWEEN 0 AND 100`),
     check("chk_job_match_reviews_fit_score", sql`${table.fitScore} BETWEEN 0 AND 100`),
+    index("idx_job_match_reviews_job_id").on(table.jobId),
+    index("idx_job_match_reviews_user_created").on(table.userId, table.createdAt.desc()),
   ],
 );
 
@@ -469,6 +509,7 @@ export const coverLetters = pgTable(
     check("chk_cover_letters_language", sql`${table.language} IN ('id', 'en')`),
     index("idx_cover_letters_user_created").on(table.userId, table.createdAt.desc()),
     index("idx_cover_letters_user_job").on(table.userId, table.jobId, table.createdAt.desc()),
+    index("idx_cover_letters_job_id").on(table.jobId),
   ],
 );
 
@@ -500,6 +541,7 @@ export const savedApplications = pgTable(
       table.updatedAt.desc(),
       table.id.desc(),
     ),
+    index("idx_saved_apps_job_id").on(table.jobId),
   ],
 );
 

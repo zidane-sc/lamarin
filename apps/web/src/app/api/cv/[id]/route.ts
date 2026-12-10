@@ -12,6 +12,7 @@ import {
   updateCvParsedProfileForUser,
 } from "@lamarin/db";
 import { z } from "zod";
+import { buildAiErrorMetadata } from "@/lib/ai/error-log";
 import { resolveAiFeatureConfig } from "@/lib/ai/runtime-config";
 import { requireVerifiedUser } from "@/lib/auth";
 import {
@@ -388,7 +389,7 @@ export async function PATCH(req: Request, context: RouteContext) {
                 },
               }).catch(() => undefined);
             }
-          } catch {
+          } catch (err) {
             const embedLatencyMs = Math.max(0, Date.now() - embedStartedAt);
             embeddingWarning =
               "Perubahan profil tersimpan, namun layanan AI sementara sibuk sehingga vektor kecocokan belum diperbarui.";
@@ -397,10 +398,11 @@ export async function PATCH(req: Request, context: RouteContext) {
               actionType: "cv_review",
               status: "error",
               latencyMs: embedLatencyMs,
-              metadataJson: {
+              metadataJson: buildAiErrorMetadata(err, {
                 operation: "cv_reembed",
                 cvId: id,
-              },
+                reason: "cv_reembed_failed",
+              }),
             }).catch(() => undefined);
             // Skip embedding update cleanly if Gemini is temporarily unavailable
           }

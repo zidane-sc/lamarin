@@ -77,10 +77,14 @@ vi.mock("@/lib/rate-limit", async (importOriginal) => {
   };
 });
 
-vi.mock("@lamarin/ai", () => ({
-  parseNaturalLanguageQuery: parseNaturalLanguageQueryMock,
-  embedSearchQueryWithCache: embedSearchQueryWithCacheMock,
-}));
+vi.mock("@lamarin/ai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@lamarin/ai")>();
+  return {
+    extractSafeErrorDetails: actual.extractSafeErrorDetails,
+    parseNaturalLanguageQuery: parseNaturalLanguageQueryMock,
+    embedSearchQueryWithCache: embedSearchQueryWithCacheMock,
+  };
+});
 
 vi.mock("@lamarin/db", async (importOriginal) => {
   const actual = await importOriginal<typeof DbModule>();
