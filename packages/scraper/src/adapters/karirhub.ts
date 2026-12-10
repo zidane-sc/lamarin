@@ -96,8 +96,6 @@ const karirhubVacancySchema = z
     created_at: z.union([z.string(), z.number()]).optional().nullable(),
     posted_at: z.union([z.string(), z.number()]).optional().nullable(),
     expires_at: z.union([z.string(), z.number()]).optional().nullable(),
-    canceled: z.boolean().optional().nullable(),
-    rejected: z.boolean().optional().nullable(),
   })
   .passthrough();
 
@@ -633,7 +631,7 @@ export const karirhubAdapter: JobScraperAdapter = {
       for (const item of collectedItems) {
         const externalId = firstIdString(item.id, item.vacancy_id, item.uuid);
         const title = firstNonEmpty(item.title, item.vacancy_name, item.name, item.position);
-        if (!externalId || !title || item.canceled === true || item.rejected === true) {
+        if (!externalId || !title) {
           continue;
         }
 

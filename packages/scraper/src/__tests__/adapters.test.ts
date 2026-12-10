@@ -1232,7 +1232,7 @@ describe("portal adapters & registry", () => {
     expect(res.jobs[1]?.rawSkills).toEqual(["Power BI", "Python"]);
   });
 
-  it("extracts expiresAt and skips canceled/closed listings across karirhub, kalibrr, dealls, and techinasia", async () => {
+  it("extracts expiresAt and handles numeric applicant counts / closed listings across karirhub, kalibrr, dealls, and techinasia", async () => {
     const futureEpochSec = Math.floor(Date.UTC(2027, 1, 15, 0, 0, 0) / 1000);
     const karirhubRes = await karirhubAdapter.fetchJobs({
       limit: 5,
@@ -1246,15 +1246,8 @@ describe("portal adapters & registry", () => {
               company_name: "PT Aktif",
               city_name: "Jakarta",
               expires_at: futureEpochSec,
-              canceled: false,
-            },
-            {
-              id: "kh-canceled",
-              title: "Canceled Intern",
-              company_name: "PT Batal",
-              city_name: "Jakarta",
-              expires_at: futureEpochSec,
-              canceled: true,
+              canceled: 2,
+              rejected: 1,
             },
           ],
         }),
