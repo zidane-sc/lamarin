@@ -10,6 +10,7 @@ import {
   type BackupManifest,
   decryptFileOpenSsl,
   encryptFileOpenSsl,
+  filterRestoreToc,
   formatTelegramBackupSummary,
   isRemoteSupabaseHost,
   parsePgMajorVersion,
@@ -118,6 +119,20 @@ describe("PG version & TOC validation", () => {
     const badResult = validateDumpToc(missingToc);
     expect(badResult.ok).toBe(false);
     expect(badResult.missingTables).toEqual(["profiles", "credit_wallets", "_lamarin_migrations"]);
+  });
+
+  it("strips public schema creation and comment entries from restore TOC list", () => {
+    const rawToc = [
+      "; Archive header",
+      "7; 2615 2200 SCHEMA - public pg_database_owner",
+      "4122; 0 0 COMMENT - SCHEMA public pg_database_owner",
+      "234; 1259 16401 TABLE public jobs postgres",
+    ].join("\n");
+
+    const filtered = filterRestoreToc(rawToc);
+    expect(filtered).not.toContain("SCHEMA - public");
+    expect(filtered).not.toContain("COMMENT - SCHEMA public");
+    expect(filtered).toContain("234; 1259 16401 TABLE public jobs postgres");
   });
 });
 
@@ -279,11 +294,13 @@ describe("CLI argument parsing", () => {
       "--file=./backups/test.tar.gz.enc",
       "--dry-run",
       "--clean",
+      "--local-compat",
       "--allow-remote",
       "--confirm-restore=LAMARIN_RESTORE",
     ]);
     expect(restoreOpts.dryRun).toBe(true);
     expect(restoreOpts.clean).toBe(true);
+    expect(restoreOpts.localCompat).toBe(true);
     expect(restoreOpts.allowRemote).toBe(true);
     expect(restoreOpts.confirmRestore).toBe("LAMARIN_RESTORE");
   });

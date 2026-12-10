@@ -279,6 +279,25 @@ export function validateDumpToc(
   };
 }
 
+/**
+ * Strips `SCHEMA - public` and `COMMENT - SCHEMA public` TOC entries so `pg_restore`
+ * can restore cleanly into an existing `public` schema without failing on `CREATE SCHEMA public`
+ * or `DROP SCHEMA public` (e.g. when `pgvector` extension already lives in `public`).
+ */
+export function filterRestoreToc(tocOutput: string): string {
+  return tocOutput
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith(";")) {
+        return false;
+      }
+      return !/\b(?:COMMENT\s+-\s+)?SCHEMA\s+(?:-\s+)?public(?:\s|$)/i.test(trimmed);
+    })
+    .join("\n")
+    .concat("\n");
+}
+
 export async function sha256File(filePath: string): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const hash = createHash("sha256");

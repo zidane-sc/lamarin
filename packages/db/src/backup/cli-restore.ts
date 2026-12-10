@@ -1,12 +1,15 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import postgres from "postgres";
+import { resolvePgSslOption } from "../client";
 import {
   assertDirectBackupUrl,
   assertEncryptionPassphrase,
   type BackupManifest,
   decryptFileOpenSsl,
+  filterRestoreToc,
   isRemoteSupabaseHost,
   preparePgCliEnv,
   reassembleFileChunks,
@@ -23,6 +26,7 @@ export interface RestoreCliOptions {
   dryRun: boolean;
   clean: boolean;
   includeAuth: boolean;
+  localCompat: boolean;
   allowRemote: boolean;
   confirmRestore: string | null;
   targetUrl?: string;
@@ -33,6 +37,7 @@ export function parseRestoreArgs(argv: readonly string[]): RestoreCliOptions {
   let dryRun = false;
   let clean = false;
   let includeAuth = false;
+  let localCompat = false;
   let allowRemote = false;
   let confirmRestore: string | null = null;
   let targetUrl: string | undefined;
@@ -46,6 +51,8 @@ export function parseRestoreArgs(argv: readonly string[]): RestoreCliOptions {
       clean = true;
     } else if (arg === "--include-auth") {
       includeAuth = true;
+    } else if (arg === "--local-compat") {
+      localCompat = true;
     } else if (arg === "--allow-remote") {
       allowRemote = true;
     } else if (arg.startsWith("--confirm-restore=")) {
@@ -67,10 +74,41 @@ export function parseRestoreArgs(argv: readonly string[]): RestoreCliOptions {
     dryRun,
     clean,
     includeAuth,
+    localCompat,
     allowRemote,
     confirmRestore,
     targetUrl,
   };
+}
+
+async function applyLocalSupabaseCompat(targetUrl: string): Promise<void> {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const compatScriptPath = path.resolve(
+    currentDir,
+    "..",
+    "..",
+    "scripts",
+    "init-local-supabase-compat.sql",
+  );
+  const compatSql = await readFile(compatScriptPath, "utf8");
+  const ssl = resolvePgSslOption(targetUrl);
+  const sql = postgres(targetUrl, {
+    max: 1,
+    prepare: false,
+    connect_timeout: 15,
+    ...(ssl !== undefined ? { ssl } : {}),
+    onnotice: () => {},
+  });
+
+  try {
+    await sql.begin(async (tx) => {
+      await tx.unsafe("CREATE EXTENSION IF NOT EXISTS vector;");
+      await tx.unsafe("CREATE EXTENSION IF NOT EXISTS pg_trgm;");
+      await tx.unsafe(compatSql);
+    });
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
 }
 
 export async function runRestoreCli(options: RestoreCliOptions): Promise<{
@@ -143,27 +181,17 @@ export async function runRestoreCli(options: RestoreCliOptions): Promise<{
       );
     }
 
+    if (options.localCompat && isRemoteSupabaseHost(targetUrl)) {
+      throw new Error("--local-compat cannot be used against a remote Supabase host.");
+    }
+
     console.log(`[db:restore] restoring public schema to ${redactDbUrl(targetUrl)}...`);
     const pgEnv = await preparePgCliEnv(targetUrl);
 
     try {
-      const restoreArgs = [
-        "--no-owner",
-        "--no-privileges",
-        "--exit-on-error",
-        "--dbname",
-        targetUrl,
-      ];
-      if (options.clean) {
-        restoreArgs.push("--clean", "--if-exists");
-      }
-      restoreArgs.push(publicDumpPath);
-
-      const restoreRes = await runCliCommand("pg_restore", restoreArgs, { env: pgEnv.env });
-      if (restoreRes.exitCode !== 0) {
-        throw new Error(
-          `pg_restore failed (exit ${restoreRes.exitCode}): ${sanitizeDbError(restoreRes.stderr.trim(), targetUrl)}`,
-        );
+      if (options.localCompat) {
+        await applyLocalSupabaseCompat(targetUrl);
+        console.log("[db:restore] initialized local Supabase compatibility schema and extensions");
       }
 
       if (options.includeAuth && manifest.authDumpFilename) {
@@ -185,6 +213,30 @@ export async function runRestoreCli(options: RestoreCliOptions): Promise<{
           );
         }
         console.log("[db:restore] restored optional auth.users/auth.identities rows");
+      }
+
+      const tocListPath = path.join(workDir, "restore-toc.list");
+      await writeFile(tocListPath, filterRestoreToc(tocRes.stdout), "utf8");
+
+      const restoreArgs = [
+        "--no-owner",
+        "--no-privileges",
+        "--exit-on-error",
+        "--use-list",
+        tocListPath,
+        "--dbname",
+        targetUrl,
+      ];
+      if (options.clean) {
+        restoreArgs.push("--clean", "--if-exists");
+      }
+      restoreArgs.push(publicDumpPath);
+
+      const restoreRes = await runCliCommand("pg_restore", restoreArgs, { env: pgEnv.env });
+      if (restoreRes.exitCode !== 0) {
+        throw new Error(
+          `pg_restore failed (exit ${restoreRes.exitCode}): ${sanitizeDbError(restoreRes.stderr.trim(), targetUrl)}`,
+        );
       }
     } finally {
       await pgEnv.cleanup();

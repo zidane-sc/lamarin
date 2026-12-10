@@ -184,11 +184,27 @@ Karena Supabase Free Tier tidak menyediakan *automated daily backup* / PITR, wor
 
    # Verifikasi arsip backup tanpa mengubah DB (mendukung file tunggal .enc atau .part000 / folder parts)
    BACKUP_ENCRYPTION_KEY="<PASSPHRASE>" \
-     pnpm db:restore -- --file=./backups/lamarin-backup-YYYYMMDD-HHMMSSZ.tar.gz.enc --dry-run
+     pnpm db:restore -- --file=./backups/lamarin-backup-YYYYMMDD-HHMMSSZ.tar.gz.enc.part000 --dry-run
 
-   # Restore ke Postgres lokal / staging
+   # Restore ke Postgres lokal kosong (mis. container pgvector/pgvector:pg17)
+   # Catatan: cukup arahkan --file ke .part000 atau folder berisi semua part; CLI otomatis menggabungkan seluruh part!
    DIRECT_URL="postgresql://postgres:postgres@localhost:5432/lamarin" \
    BACKUP_ENCRYPTION_KEY="<PASSPHRASE>" \
-     pnpm db:restore -- --file=./backups/lamarin-backup-YYYYMMDD-HHMMSSZ.tar.gz.enc --clean
+     pnpm db:restore -- --file=./backups/lamarin-backup-YYYYMMDD-HHMMSSZ.tar.gz.enc.part000 --local-compat --include-auth --clean
    ```
    > Untuk restore langsung ke host Supabase produksi, CLI mewajibkan flag pengaman ganda `--allow-remote --confirm-restore=LAMARIN_RESTORE`.
+
+---
+
+## 8. Monitoring Traffic, Web Vitals, & Alert Error Telegram
+
+1. **Vercel Web Analytics & Speed Insights (`@vercel/analytics` + `@vercel/speed-insights`):**
+   - Buka **Vercel Project -> Analytics** dan **Speed Insights**, lalu klik **Enable** (gratis di Hobby plan: kuota `50,000` events/bulan untuk Web Analytics dan `10,000` events/30 hari untuk Speed Insights, otomatis *pause* tanpa biaya tambahan bila tercapai).
+   - Header CSP di `apps/web/src/proxy.ts` sudah mengizinkan beacon Vercel (`https://vitals.vercel-insights.com`, `https://va.vercel-scripts.com`).
+2. **Real-Time Alert Telegram (1 Bot + Topic Terpisah):**
+   - Di grup Telegram Forum yang sama dengan backup DB, buat topic baru khusus alert (mis. `#alerts`) dan catat `message_thread_id`-nya sebagai `TELEGRAM_ALERT_THREAD_ID`.
+   - Tambahkan env berikut di **Vercel (Production & Preview)** serta **GitHub Repository Secrets**:
+     - `TELEGRAM_BACKUP_BOT_TOKEN` & `TELEGRAM_BACKUP_CHAT_ID` *(atau pisah lewat `TELEGRAM_ALERT_BOT_TOKEN` & `TELEGRAM_ALERT_CHAT_ID`)*
+     - `TELEGRAM_ALERT_THREAD_ID` *(opsional — direkomendasikan agar alert tidak tercampur file backup `.enc`)*
+     - `ALERT_HIGH_LATENCY_MS` *(opsional, default `4000` ms untuk endpoint reguler dan `12000` ms untuk endpoint AI)*
+   - Alert mencakup: API `5xx` (`500`/`502`/`503`), unhandled server error (`instrumentation.ts`), crash client boundary (`error.tsx`/`global-error.tsx`), Gemini `429` (`429_daily`/`429_rate`/`auth_error`), high latency `ServerTiming`, kegagalan pipeline `scrape-jobs.yml`, dan peringatan ukuran DB Supabase `>= 400 MB` (dari limit `500 MB` Free Tier).
