@@ -183,4 +183,30 @@ describe("telegram monitoring alerts", () => {
     expect(digestMsg).toContain("Ringkasan Kuota Platform Harian");
     expect(digestMsg).toContain("DB Supabase: 120.0/500 MB (24%)");
   });
+
+  it("labels GitHub Actions alerts as production (github-actions) instead of development", () => {
+    const prevVercelEnv = process.env.VERCEL_ENV;
+    const prevGithubActions = process.env.GITHUB_ACTIONS;
+    const prevAlertEnv = process.env.ALERT_ENV;
+
+    delete process.env.VERCEL_ENV;
+    delete process.env.ALERT_ENV;
+    process.env.GITHUB_ACTIONS = "true";
+
+    try {
+      const msg = formatTelegramAlertMessage({
+        category: "platform_digest",
+        title: "Test GH Actions Env",
+        fingerprint: "test-gh-env",
+      });
+      expect(msg).toContain("<code>production (github-actions)</code>");
+    } finally {
+      if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = prevVercelEnv;
+      if (prevGithubActions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = prevGithubActions;
+      if (prevAlertEnv === undefined) delete process.env.ALERT_ENV;
+      else process.env.ALERT_ENV = prevAlertEnv;
+    }
+  });
 });

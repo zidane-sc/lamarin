@@ -203,9 +203,16 @@ export function resolveTelegramAlertConfig(
 }
 
 function getAlertEnvironmentLabel(): string {
+  const explicitEnv = process.env.ALERT_ENV?.trim();
+  if (explicitEnv) {
+    return explicitEnv;
+  }
   const vercelEnv = process.env.VERCEL_ENV?.trim();
   if (vercelEnv) {
     return vercelEnv;
+  }
+  if (process.env.GITHUB_ACTIONS === "true") {
+    return "production (github-actions)";
   }
   const nodeEnv = process.env.NODE_ENV?.trim();
   return nodeEnv || "development";
