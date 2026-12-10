@@ -97,6 +97,25 @@ export interface AdminScraperDashboardData {
   scrapeRuns: AdminPaginatedRunsData;
 }
 
+export function toIsoTimestamp(value: Date | string): string {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? new Date(0).toISOString() : value.toISOString();
+  }
+  const parsed = Date.parse(String(value));
+  return Number.isNaN(parsed) ? String(value) : new Date(parsed).toISOString();
+}
+
+export function toIsoTimestampOrNull(value: Date | string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  const parsed = Date.parse(String(value));
+  return Number.isNaN(parsed) ? String(value) : new Date(parsed).toISOString();
+}
+
 export function serializeAdminJobItem(
   item: AdminJobCurationItemDto,
 ): SerializedAdminJobCurationItem {
@@ -108,10 +127,8 @@ export function serializeAdminJobItem(
     categoryCluster: item.categoryCluster,
     status: item.status,
     isFeatured: item.isFeatured,
-    lastSeenAt:
-      item.lastSeenAt instanceof Date ? item.lastSeenAt.toISOString() : String(item.lastSeenAt),
-    createdAt:
-      item.createdAt instanceof Date ? item.createdAt.toISOString() : String(item.createdAt),
+    lastSeenAt: toIsoTimestamp(item.lastSeenAt),
+    createdAt: toIsoTimestamp(item.createdAt),
   };
 }
 
@@ -127,8 +144,7 @@ export function serializeAdminFeedbackItem(
     ratingUi: item.ratingUi,
     ratingBusinessValue: item.ratingBusinessValue,
     comment: item.comment,
-    createdAt:
-      item.createdAt instanceof Date ? item.createdAt.toISOString() : String(item.createdAt),
+    createdAt: toIsoTimestamp(item.createdAt),
   };
 }
 
@@ -190,20 +206,11 @@ export function serializeAdminJobManageItem(
 ): SerializedAdminJobManageItem {
   return {
     ...item,
-    postedAt:
-      item.postedAt instanceof Date
-        ? item.postedAt.toISOString()
-        : item.postedAt
-          ? String(item.postedAt)
-          : null,
-    lastSeenAt:
-      item.lastSeenAt instanceof Date ? item.lastSeenAt.toISOString() : String(item.lastSeenAt),
-    scrapedAt:
-      item.scrapedAt instanceof Date ? item.scrapedAt.toISOString() : String(item.scrapedAt),
-    createdAt:
-      item.createdAt instanceof Date ? item.createdAt.toISOString() : String(item.createdAt),
-    updatedAt:
-      item.updatedAt instanceof Date ? item.updatedAt.toISOString() : String(item.updatedAt),
+    postedAt: toIsoTimestampOrNull(item.postedAt),
+    lastSeenAt: toIsoTimestamp(item.lastSeenAt),
+    scrapedAt: toIsoTimestamp(item.scrapedAt),
+    createdAt: toIsoTimestamp(item.createdAt),
+    updatedAt: toIsoTimestamp(item.updatedAt),
   };
 }
 
@@ -237,8 +244,7 @@ export function serializeAdminAuditLogItem(
 ): SerializedAdminAuditLogItem {
   return {
     ...item,
-    createdAt:
-      item.createdAt instanceof Date ? item.createdAt.toISOString() : String(item.createdAt),
+    createdAt: toIsoTimestamp(item.createdAt),
   };
 }
 

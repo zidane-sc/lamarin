@@ -332,7 +332,7 @@ export async function listAdminJobsForCuration(
             lastSeenAt:
               typeof lastRow?.lastSeenAtExact === "string" && lastRow.lastSeenAtExact.length > 0
                 ? lastRow.lastSeenAtExact
-                : lastItem.lastSeenAt.toISOString(),
+                : (toIsoOrNull(lastItem.lastSeenAt) ?? ""),
             id: lastItem.id,
           },
           adminJobsCursorSchema,
@@ -433,7 +433,7 @@ export async function listAdminFeedback(
             createdAt:
               typeof lastRow?.createdAtExact === "string" && lastRow.createdAtExact.length > 0
                 ? lastRow.createdAtExact
-                : lastItem.createdAt.toISOString(),
+                : (toIsoOrNull(lastItem.createdAt) ?? ""),
             id: lastItem.id,
           },
           adminFeedbackCursorSchema,
@@ -922,7 +922,7 @@ export async function listAdminJobsFull(
 
   const countQuery = whereExpr
     ? db.select({ count: sql<number>`count(*)::int` }).from(jobs).where(whereExpr)
-    : db.select({ count: sql<number>`count(*)::int` }).from(jobs);
+    : Promise.resolve(null);
 
   const baseListQuery = db.select(ADMIN_JOB_MANAGE_SELECT).from(jobs);
   const filteredListQuery = whereExpr ? baseListQuery.where(whereExpr) : baseListQuery;
@@ -936,7 +936,9 @@ export async function listAdminJobsFull(
       .offset(offset),
   ]);
 
-  const totalCount = Math.max(0, Math.trunc(Number(countRows[0]?.count ?? 0) || 0));
+  const summaryRow = summaryRows[0];
+  const rawTotalCount = countRows ? countRows[0]?.count : summaryRow?.totalJobs;
+  const totalCount = Math.max(0, Math.trunc(Number(rawTotalCount ?? 0) || 0));
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
   const pageJobIds = itemRows.map((row) => row.id);
@@ -971,7 +973,6 @@ export async function listAdminJobsFull(
     }
   }
 
-  const summaryRow = summaryRows[0];
   return {
     summary: {
       totalJobs: Math.max(0, Math.trunc(Number(summaryRow?.totalJobs ?? 0) || 0)),

@@ -423,6 +423,7 @@ export function AdminOverviewWorkspace({
 
                 <Link
                   href={alert.href}
+                  prefetch={false}
                   className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F9FAFB]"
                 >
                   <span>{alert.cta}</span>
@@ -893,6 +894,7 @@ export function AdminOverviewWorkspace({
               </div>
               <Link
                 href="/admin/jobs"
+                prefetch={false}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline"
               >
                 <span>Kelola Loker</span>
@@ -1131,6 +1133,7 @@ export function AdminOverviewWorkspace({
                       <div className="min-w-0">
                         <Link
                           href={`/jobs/${job.jobId}`}
+                          prefetch={false}
                           className="block truncate font-bold text-[#111827] hover:text-[#0F766E]"
                         >
                           {job.title}
@@ -1168,6 +1171,7 @@ export function AdminOverviewWorkspace({
               </div>
               <Link
                 href="/admin/credits"
+                prefetch={false}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline"
               >
                 <span>Buka Kredit &amp; Order</span>
@@ -1298,6 +1302,7 @@ export function AdminOverviewWorkspace({
               </div>
               <Link
                 href="/admin/ai-usage"
+                prefetch={false}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline"
               >
                 <span>Detail AI</span>
@@ -1369,6 +1374,7 @@ export function AdminOverviewWorkspace({
                 </div>
                 <Link
                   href="/admin/feedback"
+                  prefetch={false}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F766E] hover:underline"
                 >
                   <span>Moderasi Masukan</span>
@@ -1412,6 +1418,7 @@ export function AdminOverviewWorkspace({
             <div className="mt-4 flex flex-wrap gap-2 border-t border-[#E5E7EB] pt-4">
               <Link
                 href="/admin/jobs"
+                prefetch={false}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F8FAFC]"
               >
                 <BriefcaseBusiness className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
@@ -1419,6 +1426,7 @@ export function AdminOverviewWorkspace({
               </Link>
               <Link
                 href="/admin/users"
+                prefetch={false}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F8FAFC]"
               >
                 <Users className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
@@ -1426,6 +1434,7 @@ export function AdminOverviewWorkspace({
               </Link>
               <Link
                 href="/admin/scraper"
+                prefetch={false}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 text-xs font-semibold text-[#111827] hover:bg-[#F8FAFC]"
               >
                 <Activity className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />

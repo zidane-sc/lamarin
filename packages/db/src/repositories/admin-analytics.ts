@@ -325,62 +325,82 @@ export async function getAdminAnalyticsDashboard(
       topCitiesJson: unknown;
     }>
   >`
-    WITH totals AS (
+    WITH base AS MATERIALIZED (
+      SELECT
+        status,
+        is_featured,
+        (embedding IS NOT NULL) AS has_embedding,
+        (salary_min IS NOT NULL OR salary_max IS NOT NULL) AS has_salary,
+        source_portal,
+        category_cluster,
+        work_mode,
+        employment_type,
+        experience_level,
+        last_seen_at,
+        CASE
+          WHEN city IS NOT NULL
+            AND length(trim(city)) > 0
+            AND lower(trim(city)) NOT IN ('indonesia', 'worldwide', 'anywhere', 'global', 'remote')
+          THEN city
+          ELSE NULL
+        END AS clean_city
+      FROM public.jobs
+    ),
+    totals AS (
       SELECT
         count(*)::int AS "total",
         count(*) FILTER (WHERE status = 'active')::int AS "active",
         count(*) FILTER (WHERE status = 'archived')::int AS "archived",
         count(*) FILTER (WHERE status = 'active' AND is_featured = true)::int AS "featured",
-        count(*) FILTER (WHERE status = 'active' AND embedding IS NOT NULL)::int AS "vectorReady",
-        count(*) FILTER (WHERE status = 'active' AND (salary_min IS NOT NULL OR salary_max IS NOT NULL))::int AS "salaryDisclosed",
+        count(*) FILTER (WHERE status = 'active' AND has_embedding)::int AS "vectorReady",
+        count(*) FILTER (WHERE status = 'active' AND has_salary)::int AS "salaryDisclosed",
         count(*) FILTER (WHERE source_portal IN ('manual', 'partner'))::int AS "manualOrPartner",
         count(*) FILTER (WHERE status = 'active' AND last_seen_at < now() - interval '14 days')::int AS "stale14d"
-      FROM public.jobs
+      FROM base
     ),
-    portal_agg AS (
-      SELECT source_portal AS key, count(*)::int AS count
-      FROM public.jobs WHERE status = 'active'
-      GROUP BY 1 ORDER BY 2 DESC
-    ),
-    cluster_agg AS (
-      SELECT category_cluster AS key, count(*)::int AS count
-      FROM public.jobs WHERE status = 'active'
-      GROUP BY 1 ORDER BY 2 DESC
-    ),
-    mode_agg AS (
-      SELECT work_mode AS key, count(*)::int AS count
-      FROM public.jobs WHERE status = 'active'
-      GROUP BY 1 ORDER BY 2 DESC
-    ),
-    type_agg AS (
-      SELECT employment_type AS key, count(*)::int AS count
-      FROM public.jobs WHERE status = 'active'
-      GROUP BY 1 ORDER BY 2 DESC
-    ),
-    level_agg AS (
-      SELECT experience_level AS key, count(*)::int AS count
-      FROM public.jobs WHERE status = 'active'
-      GROUP BY 1 ORDER BY 2 DESC
-    ),
-    city_agg AS (
-      SELECT city, count(*)::int AS count
-      FROM public.jobs
+    gs AS (
+      SELECT
+        GROUPING(source_portal) AS g_portal,
+        GROUPING(category_cluster) AS g_cluster,
+        GROUPING(work_mode) AS g_mode,
+        GROUPING(employment_type) AS g_type,
+        GROUPING(experience_level) AS g_level,
+        GROUPING(clean_city) AS g_city,
+        source_portal,
+        category_cluster,
+        work_mode,
+        employment_type,
+        experience_level,
+        clean_city,
+        count(*)::int AS count
+      FROM base
       WHERE status = 'active'
-        AND city IS NOT NULL
-        AND length(trim(city)) > 0
-        AND lower(trim(city)) NOT IN ('indonesia', 'worldwide', 'anywhere', 'global', 'remote')
-      GROUP BY city
-      ORDER BY count DESC, city ASC
-      LIMIT 8
+      GROUP BY GROUPING SETS (
+        (source_portal),
+        (category_cluster),
+        (work_mode),
+        (employment_type),
+        (experience_level),
+        (clean_city)
+      )
     )
     SELECT
       t.*,
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'count', x.count)) FROM portal_agg x), '[]'::jsonb) AS "byPortalJson",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'count', x.count)) FROM cluster_agg x), '[]'::jsonb) AS "byClusterJson",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'count', x.count)) FROM mode_agg x), '[]'::jsonb) AS "byWorkModeJson",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'count', x.count)) FROM type_agg x), '[]'::jsonb) AS "byEmploymentTypeJson",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', x.key, 'count', x.count)) FROM level_agg x), '[]'::jsonb) AS "byExperienceLevelJson",
-      COALESCE((SELECT jsonb_agg(jsonb_build_object('city', x.city, 'count', x.count)) FROM city_agg x), '[]'::jsonb) AS "topCitiesJson"
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', source_portal, 'count', count) ORDER BY count DESC) FROM gs WHERE g_portal = 0), '[]'::jsonb) AS "byPortalJson",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', category_cluster, 'count', count) ORDER BY count DESC) FROM gs WHERE g_cluster = 0), '[]'::jsonb) AS "byClusterJson",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', work_mode, 'count', count) ORDER BY count DESC) FROM gs WHERE g_mode = 0), '[]'::jsonb) AS "byWorkModeJson",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', employment_type, 'count', count) ORDER BY count DESC) FROM gs WHERE g_type = 0), '[]'::jsonb) AS "byEmploymentTypeJson",
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('key', experience_level, 'count', count) ORDER BY count DESC) FROM gs WHERE g_level = 0), '[]'::jsonb) AS "byExperienceLevelJson",
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object('city', sub.clean_city, 'count', sub.count) ORDER BY sub.count DESC, sub.clean_city ASC)
+        FROM (
+          SELECT clean_city, count
+          FROM gs
+          WHERE g_city = 0 AND clean_city IS NOT NULL
+          ORDER BY count DESC, clean_city ASC
+          LIMIT 8
+        ) sub
+      ), '[]'::jsonb) AS "topCitiesJson"
     FROM totals t
   `;
 

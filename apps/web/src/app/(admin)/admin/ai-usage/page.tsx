@@ -12,6 +12,7 @@ import {
   AdminAiUsageWorkspace,
   type AdminAiWorkspaceTab,
 } from "@/components/admin/AdminAiUsageWorkspace";
+import { toIsoTimestamp } from "@/lib/admin/types";
 import { getAuthSessionContext } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -180,7 +181,7 @@ export default async function AdminAiUsagePage({ searchParams }: AdminAiUsagePag
       initialLoadError={initialLoadError}
       initialConfigs={initialConfigs.map((cfg) => ({
         ...cfg,
-        updatedAt: cfg.updatedAt.toISOString(),
+        updatedAt: toIsoTimestamp(cfg.updatedAt),
       }))}
       initialConfigsTableMissing={initialConfigsTableMissing}
       initialTab={initialTab}

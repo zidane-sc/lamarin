@@ -15,6 +15,7 @@ export function Footer() {
         <div className="flex min-w-0 items-center gap-2.5">
           <Link
             href="/"
+            prefetch={false}
             aria-label="LamarIn Beranda"
             className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
           >
@@ -37,6 +38,7 @@ export function Footer() {
             <Link
               key={link.href}
               href={link.href}
+              prefetch={false}
               className="inline-flex min-h-[44px] items-center text-xs font-medium text-[#334155] transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
             >
               {link.label}

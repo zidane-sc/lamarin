@@ -145,6 +145,7 @@ export function MobileNav({ session, creditBalance = null, onDrawerOpen }: Mobil
             <div className="flex h-16 items-center justify-between border-b border-[#E5E7EB] px-4">
               <Link
                 href="/"
+                prefetch={false}
                 onClick={() => setOpen(false)}
                 className="flex min-h-[44px] items-center rounded-lg"
               >
@@ -169,6 +170,7 @@ export function MobileNav({ session, creditBalance = null, onDrawerOpen }: Mobil
                     <li key={item.href}>
                       <Link
                         href={item.href}
+                        prefetch={false}
                         onClick={() => setOpen(false)}
                         className={cn(
                           "flex min-h-[44px] items-center justify-between rounded-lg px-3.5 py-2.5 text-sm transition-colors",
@@ -191,6 +193,7 @@ export function MobileNav({ session, creditBalance = null, onDrawerOpen }: Mobil
                 <div className="flex flex-col gap-2.5">
                   <Link
                     href="/cv"
+                    prefetch={false}
                     onClick={() => setOpen(false)}
                     className={buttonVariants({
                       variant: "primary",
@@ -203,6 +206,7 @@ export function MobileNav({ session, creditBalance = null, onDrawerOpen }: Mobil
                   </Link>
                   <Link
                     href="/login"
+                    prefetch={false}
                     onClick={() => setOpen(false)}
                     className={buttonVariants({
                       variant: "secondary",
@@ -221,6 +225,7 @@ export function MobileNav({ session, creditBalance = null, onDrawerOpen }: Mobil
                   </div>
                   <Link
                     href="/verify-email"
+                    prefetch={false}
                     onClick={() => setOpen(false)}
                     className={buttonVariants({
                       variant: "primary",
@@ -246,6 +251,7 @@ export function MobileNav({ session, creditBalance = null, onDrawerOpen }: Mobil
                     return (
                       <Link
                         href="/profile"
+                        prefetch={false}
                         onClick={() => setOpen(false)}
                         aria-current={isProfileRoute ? "page" : undefined}
                         className={cn(
@@ -277,6 +283,7 @@ export function MobileNav({ session, creditBalance = null, onDrawerOpen }: Mobil
 
                   <Link
                     href="/credits"
+                    prefetch={false}
                     onClick={() => setOpen(false)}
                     className={cn(
                       "flex min-h-[44px] items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-sm font-semibold transition-colors",
@@ -297,6 +304,7 @@ export function MobileNav({ session, creditBalance = null, onDrawerOpen }: Mobil
                   {session.role === "admin" ? (
                     <Link
                       href="/admin"
+                      prefetch={false}
                       onClick={() => setOpen(false)}
                       aria-current={pathname.startsWith("/admin") ? "page" : undefined}
                       className={buttonVariants({

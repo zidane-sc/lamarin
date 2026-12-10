@@ -7,6 +7,7 @@ import {
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { formatAdminUserCsvRow, formatAdminUsersCsvHeaderRow } from "@/lib/admin/csv";
+import { toIsoTimestamp, toIsoTimestampOrNull } from "@/lib/admin/types";
 import { requireAdmin } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import {
@@ -246,9 +247,9 @@ export async function GET(req: Request) {
         summary: result.summary,
         items: result.items.map((item) => ({
           ...item,
-          emailVerifiedAt: item.emailVerifiedAt ? item.emailVerifiedAt.toISOString() : null,
-          createdAt: item.createdAt.toISOString(),
-          updatedAt: item.updatedAt.toISOString(),
+          emailVerifiedAt: toIsoTimestampOrNull(item.emailVerifiedAt),
+          createdAt: toIsoTimestamp(item.createdAt),
+          updatedAt: toIsoTimestamp(item.updatedAt),
         })),
         totalCount: result.totalCount,
         page: result.page,

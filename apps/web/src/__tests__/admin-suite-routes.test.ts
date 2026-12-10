@@ -603,8 +603,31 @@ describe("Admin Suite API Routes & Extended CSV Export Guards", () => {
         usersWithCv: 0,
         totalCirculatingCredits: 20,
       },
-      items: [],
-      totalCount: 0,
+      items: [
+        {
+          id: USER_ID,
+          email: "user@lamarin.id",
+          fullName: "Rina Putri",
+          role: "user",
+          emailVerifiedAt: "2026-12-01 00:00:00+00",
+          preferredCity: "Jakarta",
+          preferredWorkMode: "remote",
+          creditBalance: 20,
+          lifetimeEarned: 30,
+          lifetimeSpent: 10,
+          referralCode: "LMR-TEST01",
+          cvCount: 1,
+          activeCvScore: 84,
+          savedAppsCount: 2,
+          coverLettersCount: 1,
+          aiCalls30d: 3,
+          paidOrdersCount: 0,
+          totalSpentIdr: 0,
+          createdAt: "2026-12-01 00:00:00+00",
+          updatedAt: "2026-12-02 00:00:00+00",
+        },
+      ],
+      totalCount: 1,
       page: 1,
       pageSize: 25,
       totalPages: 1,
@@ -613,6 +636,8 @@ describe("Admin Suite API Routes & Extended CSV Export Guards", () => {
       sameOriginReq("http://localhost:3000/api/admin/users?page=1"),
     );
     expect(usersRes.status).toBe(200);
+    const usersJson = await usersRes.json();
+    expect(usersJson.data.items[0]?.emailVerifiedAt).toBe("2026-12-01T00:00:00.000Z");
 
     getAdminUserDetailMock.mockResolvedValue({
       profile: { id: USER_ID, email: "user@lamarin.id", role: "user" },

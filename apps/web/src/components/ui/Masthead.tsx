@@ -211,6 +211,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
       <div className="mx-auto flex h-full w-full max-w-[1840px] items-center justify-between gap-3 px-4 sm:px-5 lg:gap-4 lg:px-7">
         <Link
           href="/"
+          prefetch={false}
           className="flex min-h-[44px] min-w-0 shrink-0 items-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
         >
           <BrandLogo
@@ -231,6 +232,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={false}
                 className={cn(
                   "inline-flex h-full items-center whitespace-nowrap border-b-[2.5px] px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0F766E] xl:px-3.5",
                   active
@@ -247,10 +249,18 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
         <div className="hidden shrink-0 items-center gap-2.5 lg:flex">
           {!liveSession ? (
             <>
-              <Link href="/login" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+              <Link
+                href="/login"
+                prefetch={false}
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+              >
                 Masuk
               </Link>
-              <Link href="/cv" className={buttonVariants({ variant: "primary", size: "sm" })}>
+              <Link
+                href="/cv"
+                prefetch={false}
+                className={buttonVariants({ variant: "primary", size: "sm" })}
+              >
                 AI CV Review ✦
               </Link>
             </>
@@ -258,6 +268,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
             <>
               <Link
                 href="/verify-email"
+                prefetch={false}
                 className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 text-xs font-semibold text-[#B45309] transition-colors hover:bg-[#FEF3C7]"
               >
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
@@ -269,6 +280,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
             <>
               <Link
                 href="/credits"
+                prefetch={false}
                 title="Dompet Kredit AI, Misi Gratis & Top Up"
                 aria-current={isCreditsRoute ? "page" : undefined}
                 className={cn(
@@ -295,6 +307,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
               {liveSession.role === "admin" ? (
                 <Link
                   href="/admin"
+                  prefetch={false}
                   aria-current={isAdminRoute ? "page" : undefined}
                   className={buttonVariants({
                     variant: isAdminRoute ? "primary" : "soft",
@@ -308,6 +321,7 @@ export function Masthead({ session, creditBalance = null }: MastheadProps) {
 
               <Link
                 href="/profile"
+                prefetch={false}
                 title={`Profil & Pengaturan — ${displayName}`}
                 aria-label={`Buka profil dan pengaturan akun ${displayName}`}
                 aria-current={isProfileRoute ? "page" : undefined}
