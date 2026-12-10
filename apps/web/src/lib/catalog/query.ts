@@ -379,7 +379,7 @@ export const getCachedCatalogFacets: () => Promise<CatalogFacetsDto> = unstable_
 
 export const getCachedPortalStatus: () => Promise<PublicPortalStatusSummaryDto> = unstable_cache(
   async () => getPublicPortalStatusSummary(),
-  ["lamarin-portal-status-public-v2"],
+  ["lamarin-portal-status-public-v3"],
   {
     tags: ["portal-status"],
     revalidate: 300,

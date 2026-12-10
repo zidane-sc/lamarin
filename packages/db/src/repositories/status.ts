@@ -1,4 +1,4 @@
-import { desc, sql } from "drizzle-orm";
+import { desc, inArray, sql } from "drizzle-orm";
 import { db, getPgClient } from "../client";
 import { PUBLIC_SCRAPE_RUN_COLUMNS, SCRAPE_RUN_SUMMARY_COLUMNS } from "../projections/index";
 import {
@@ -15,6 +15,8 @@ export const CANONICAL_PORTALS = [
   { key: "kalibrr", name: "Kalibrr" },
   { key: "dealls", name: "Dealls" },
 ] as const;
+
+const CANONICAL_PORTAL_KEYS = CANONICAL_PORTALS.map((portal) => portal.key);
 
 export interface PortalHealthDto {
   portal: string;
@@ -375,6 +377,7 @@ export async function getPortalStatusSummary(): Promise<PortalStatusSummaryDto> 
   const recentRunsPromise = db
     .select(SCRAPE_RUN_SUMMARY_COLUMNS)
     .from(scrapeRuns)
+    .where(inArray(scrapeRuns.sourcePortal, CANONICAL_PORTAL_KEYS))
     .orderBy(desc(scrapeRuns.startedAt), desc(scrapeRuns.id))
     .limit(15);
 
@@ -563,6 +566,7 @@ export async function getPublicPortalStatusSummary(): Promise<PublicPortalStatus
       hasError: sql<boolean>`(${scrapeRuns.errorSummary} IS NOT NULL AND length(trim(${scrapeRuns.errorSummary})) > 0)`,
     })
     .from(scrapeRuns)
+    .where(inArray(scrapeRuns.sourcePortal, CANONICAL_PORTAL_KEYS))
     .orderBy(desc(scrapeRuns.startedAt), desc(scrapeRuns.id))
     .limit(15);
 
