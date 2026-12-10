@@ -249,6 +249,7 @@ import {
   findCvBySha256ForUser,
   getActiveCvProfileForUser,
   getCvProfileByIdForUser,
+  getCvStoragePathByIdForUser,
   InvalidCvVectorError,
   listUserCvStoragePaths,
   projectCvProfileForClient,
@@ -410,6 +411,12 @@ describe("cv & matches repositories", () => {
       expect("embedding" in dto).toBe(false);
       expect("storagePath" in dto).toBe(false);
       expect("fileSha256" in dto).toBe(false);
+      expect(dto.hasStoredFile).toBe(true);
+
+      const dtoWithoutStorage = projectCvProfileForClient(
+        makeSampleCvRecord({ storagePath: null }),
+      );
+      expect(dtoWithoutStorage.hasStoredFile).toBe(false);
 
       expect(dto.id).toBe(CV_ID);
       expect(dto.isShareUnlocked).toBe(false);
@@ -512,13 +519,26 @@ describe("cv & matches repositories", () => {
       expect(byIdSelect?.whereParams).toEqual([CV_ID, USER_ID]);
 
       mockState.selectQueue.push([
+        { id: CV_ID, storagePath: `${USER_ID}/cv-main.pdf`, fileName: "cv-main.pdf" },
+      ]);
+      const storageMeta = await getCvStoragePathByIdForUser(USER_ID, CV_ID);
+      expect(storageMeta).toEqual({
+        id: CV_ID,
+        storagePath: `${USER_ID}/cv-main.pdf`,
+        fileName: "cv-main.pdf",
+      });
+      const storageSelect = mockState.queries[1];
+      expect(storageSelect?.projectionKeys).toEqual(["id", "storagePath", "fileName"]);
+      expect(storageSelect?.whereParams).toEqual([CV_ID, USER_ID]);
+
+      mockState.selectQueue.push([
         { storagePath: "11111111/a.pdf" },
         { storagePath: "11111111/a.pdf" },
         { storagePath: "11111111/b.pdf" },
       ]);
       const paths = await listUserCvStoragePaths(USER_ID);
       expect(paths).toEqual(["11111111/a.pdf", "11111111/b.pdf"]);
-      expect(mockState.queries[1]?.limitRequested).toBe(0);
+      expect(mockState.queries[2]?.limitRequested).toBe(0);
 
       const overHundredRows = Array.from({ length: 125 }, (_, i) => ({
         storagePath: `11111111/cv-${i + 1}.pdf`,
@@ -528,7 +548,7 @@ describe("cv & matches repositories", () => {
       expect(allPaths).toHaveLength(125);
       expect(allPaths[0]).toBe("11111111/cv-1.pdf");
       expect(allPaths[124]).toBe("11111111/cv-125.pdf");
-      expect(mockState.queries[2]?.limitRequested).toBe(0);
+      expect(mockState.queries[3]?.limitRequested).toBe(0);
     });
 
     it("findCvBySha256ForUser matches same PDF + same target role, reactivates inactive CV, and rejects mismatched target role", async () => {

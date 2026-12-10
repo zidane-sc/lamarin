@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => ({
   acquireInFlightLock: vi.fn(),
   releaseInFlightLock: vi.fn(),
   storageUpload: vi.fn(),
+  storageDownload: vi.fn(),
   storageRemove: vi.fn(),
 }));
 
@@ -83,6 +84,7 @@ vi.mock("@/lib/supabase/admin", () => ({
     storage: {
       from: () => ({
         upload: mocks.storageUpload,
+        download: mocks.storageDownload,
         remove: mocks.storageRemove,
       }),
     },
@@ -168,6 +170,7 @@ vi.mock("@lamarin/ai", () => {
 
 import { PdfOcrUnavailableError, UnreadablePdfError } from "@lamarin/ai";
 import { DELETE as deleteAccountCvData } from "@/app/api/account/cv-data/route";
+import { GET as getCvFile } from "@/app/api/cv/[id]/file/route";
 import { DELETE as deleteCvById, PATCH as patchCvById } from "@/app/api/cv/[id]/route";
 import { POST as postUnlockShare } from "@/app/api/cv/[id]/unlock-share/route";
 import { POST as postAnalyzeCv } from "@/app/api/cv/analyze/route";
@@ -2084,5 +2087,127 @@ describe("M4 CV & Job Matches API routes", () => {
       }),
     );
     expect(mocks.batchUpsertJobMatchReviews).toHaveBeenCalledTimes(1);
+  });
+
+  describe("GET /api/cv/[id]/file", () => {
+    it("blocks unauthenticated/unverified callers, invalid UUIDs, rate limits, and cross-user paths", async () => {
+      mocks.requireVerifiedUser.mockResolvedValueOnce({
+        ok: false,
+        response: apiError({
+          code: "EMAIL_NOT_VERIFIED",
+          status: 403,
+          message: "Verifikasi email terlebih dahulu.",
+        }),
+      });
+      const unverifiedRes = await getCvFile(
+        new Request(`http://localhost:3000/api/cv/${CV_ID}/file`),
+        { params: Promise.resolve({ id: CV_ID }) },
+      );
+      expect(unverifiedRes.status).toBe(403);
+      expect(mocks.storageDownload).not.toHaveBeenCalled();
+
+      const badIdRes = await getCvFile(
+        new Request("http://localhost:3000/api/cv/not-a-uuid/file"),
+        { params: Promise.resolve({ id: "not-a-uuid" }) },
+      );
+      expect(badIdRes.status).toBe(400);
+
+      mocks.checkRateLimit.mockResolvedValueOnce({
+        allowed: false,
+        limit: 60,
+        remaining: 0,
+        resetAt: new Date(Date.now() + 60_000),
+        retryAfterSeconds: 60,
+        headers: {
+          "X-RateLimit-Limit": "60",
+          "X-RateLimit-Remaining": "0",
+          "Retry-After": "60",
+        },
+      });
+      const rlRes = await getCvFile(new Request(`http://localhost:3000/api/cv/${CV_ID}/file`), {
+        params: Promise.resolve({ id: CV_ID }),
+      });
+      expect(rlRes.status).toBe(429);
+
+      mocks.getCvStoragePathByIdForUser.mockResolvedValueOnce({
+        id: CV_ID,
+        storagePath: "99999999-9999-4999-8999-999999999999/other.pdf",
+        fileName: "other.pdf",
+      });
+      const forbiddenRes = await getCvFile(
+        new Request(`http://localhost:3000/api/cv/${CV_ID}/file`),
+        { params: Promise.resolve({ id: CV_ID }) },
+      );
+      expect(forbiddenRes.status).toBe(403);
+      expect(mocks.storageDownload).not.toHaveBeenCalled();
+    });
+
+    it("returns 404 when storagePath or storage object is missing, and streams PDF inline or as attachment", async () => {
+      mocks.getCvStoragePathByIdForUser.mockResolvedValueOnce({
+        id: CV_ID,
+        storagePath: null,
+        fileName: "old.pdf",
+      });
+      const missingMetaRes = await getCvFile(
+        new Request(`http://localhost:3000/api/cv/${CV_ID}/file`),
+        { params: Promise.resolve({ id: CV_ID }) },
+      );
+      expect(missingMetaRes.status).toBe(404);
+
+      mocks.getCvStoragePathByIdForUser.mockResolvedValueOnce({
+        id: CV_ID,
+        storagePath: `${USER_ID}/cv-active.pdf`,
+        fileName: "CV Budi 2026.pdf",
+      });
+      mocks.storageDownload.mockResolvedValueOnce({
+        data: null,
+        error: { message: "Object not found" },
+      });
+      const missingObjRes = await getCvFile(
+        new Request(`http://localhost:3000/api/cv/${CV_ID}/file`),
+        { params: Promise.resolve({ id: CV_ID }) },
+      );
+      expect(missingObjRes.status).toBe(404);
+
+      const pdfBytes = new TextEncoder().encode("%PDF-1.7 sample pdf content");
+      mocks.getCvStoragePathByIdForUser.mockResolvedValueOnce({
+        id: CV_ID,
+        storagePath: `${USER_ID}/cv-active.pdf`,
+        fileName: "CV Budi 2026.pdf",
+      });
+      mocks.storageDownload.mockResolvedValueOnce({
+        data: new Blob([pdfBytes], { type: "application/pdf" }),
+        error: null,
+      });
+
+      const inlineRes = await getCvFile(new Request(`http://localhost:3000/api/cv/${CV_ID}/file`), {
+        params: Promise.resolve({ id: CV_ID }),
+      });
+      expect(inlineRes.status).toBe(200);
+      expect(inlineRes.headers.get("Content-Type")).toBe("application/pdf");
+      expect(inlineRes.headers.get("Content-Disposition")).toContain("inline;");
+      expect(inlineRes.headers.get("Content-Disposition")).toContain('filename="CV Budi 2026.pdf"');
+      expect(inlineRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(inlineRes.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(new Uint8Array(await inlineRes.arrayBuffer())).toEqual(pdfBytes);
+
+      mocks.getCvStoragePathByIdForUser.mockResolvedValueOnce({
+        id: CV_ID,
+        storagePath: `${USER_ID}/cv-active.pdf`,
+        fileName: 'CV "Budi"\r\n.pdf',
+      });
+      mocks.storageDownload.mockResolvedValueOnce({
+        data: new Blob([pdfBytes], { type: "application/pdf" }),
+        error: null,
+      });
+      const downloadRes = await getCvFile(
+        new Request(`http://localhost:3000/api/cv/${CV_ID}/file?download=1`),
+        { params: Promise.resolve({ id: CV_ID }) },
+      );
+      expect(downloadRes.status).toBe(200);
+      expect(downloadRes.headers.get("Content-Disposition")).toMatch(/^attachment; /);
+      expect(downloadRes.headers.get("Content-Disposition")).not.toContain("\r");
+      expect(downloadRes.headers.get("Content-Disposition")).not.toContain("\n");
+    });
   });
 });

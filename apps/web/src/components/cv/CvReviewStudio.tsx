@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Coins,
   Compass,
+  Download,
   Edit3,
   Eye,
   FileText,
@@ -42,6 +43,11 @@ import {
 import type { SavedBookmarkRef } from "@/components/catalog/JobBookmarkButton";
 import { MonogramJobCard } from "@/components/catalog/MonogramJobCard";
 import { CreditConfirmDialog } from "@/components/credits/CreditConfirmDialog";
+import {
+  PdfDocumentPreview,
+  type PdfPreviewSource,
+  PdfReaderModal,
+} from "@/components/cv/PdfDocumentPreview";
 import { Button, buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
@@ -51,6 +57,7 @@ import {
   computeFileSha256Hex,
   dispatchCreditsUpdated,
 } from "@/lib/credits/client";
+import { type PdfInspectionResult, validatePdfFileHeader } from "@/lib/cv/pdf-preview";
 
 export interface CvReviewStudioProps {
   initialCv: CvProfileClientDto | null;
@@ -261,6 +268,10 @@ export function CvReviewStudio({
   aiDisabledMessage = null,
 }: CvReviewStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fileSelectionSeqRef = useRef(0);
+  const pdfBytesCacheRef = useRef<Map<string, Uint8Array>>(new Map());
+  const pdfInFlightRef = useRef<Map<string, Promise<Uint8Array>>>(new Map());
+  const pdfCacheEpochRef = useRef(0);
 
   const [cv, setCv] = useState<CvProfileClientDto | null>(initialCv);
   const [creditBalance, setCreditBalance] = useState<number | null>(initialCreditBalance);
@@ -271,6 +282,8 @@ export function CvReviewStudio({
   const [savedJobMap, setSavedJobMap] =
     useState<Record<string, SavedBookmarkRef>>(initialSavedJobMap);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [preFlightPdfError, setPreFlightPdfError] = useState<string | null>(null);
+  const [pdfModalMode, setPdfModalMode] = useState<"selected" | "active" | null>(null);
   const [targetRoleInput, setTargetRoleInput] = useState<string>(
     initialCv?.targetRole ?? preferredRoles[0] ?? "",
   );
@@ -340,7 +353,7 @@ export function CvReviewStudio({
     return () => window.removeEventListener(CREDITS_UPDATED_EVENT, handleCreditsUpdated);
   }, []);
 
-  const [extractTab, setExtractTab] = useState<"structured" | "raw">("structured");
+  const [extractTab, setExtractTab] = useState<"structured" | "pdf" | "raw">("structured");
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -439,26 +452,184 @@ export function CvReviewStudio({
     }
   }, [cv?.id, fetchMatches, hasLoadedMatchesForCvId]);
 
-  const handleFilePicked = (file: File | null) => {
-    setUploadError(null);
-    setUploadNotice(null);
+  const loadRemotePdfBytes = useCallback((cvId: string): Promise<Uint8Array> => {
+    const cached = pdfBytesCacheRef.current.get(cvId);
+    if (cached && cached.byteLength > 0) {
+      return Promise.resolve(cached);
+    }
+
+    const existing = pdfInFlightRef.current.get(cvId);
+    if (existing) {
+      return existing;
+    }
+
+    const epoch = pdfCacheEpochRef.current;
+
+    const fetchPromise = (async () => {
+      const res = await fetch(`/api/cv/${encodeURIComponent(cvId)}/file`, {
+        method: "GET",
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        throw new Error(
+          errJson?.error?.message ??
+            (res.status === 404
+              ? "Berkas PDF asli tidak ditemukan di penyimpanan."
+              : "Gagal memuat pratinjau file PDF."),
+        );
+      }
+      const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (epoch === pdfCacheEpochRef.current && bytes.byteLength > 0) {
+        pdfBytesCacheRef.current.set(cvId, bytes);
+      }
+      return bytes;
+    })();
+
+    pdfInFlightRef.current.set(cvId, fetchPromise);
+    void fetchPromise
+      .finally(() => {
+        if (pdfInFlightRef.current.get(cvId) === fetchPromise) {
+          pdfInFlightRef.current.delete(cvId);
+        }
+      })
+      .catch(() => {});
+
+    return fetchPromise;
+  }, []);
+
+  const activeRemotePdfSource = useMemo<PdfPreviewSource | null>(() => {
+    if (!cv) {
+      return null;
+    }
+    return {
+      kind: "remote",
+      cvId: cv.id,
+      fileName: cv.fileName,
+      hasStoredFile: cv.hasStoredFile,
+      cachedBytes: pdfBytesCacheRef.current.get(cv.id) ?? null,
+      loadBytes: () => loadRemotePdfBytes(cv.id),
+    };
+  }, [cv, loadRemotePdfBytes]);
+
+  const modalSource = useMemo<PdfPreviewSource | null>(() => {
+    if (pdfModalMode === "selected" && selectedFile) {
+      return { kind: "file", file: selectedFile };
+    }
+    if (pdfModalMode === "active" && cv) {
+      return {
+        kind: "remote",
+        cvId: cv.id,
+        fileName: cv.fileName,
+        hasStoredFile: cv.hasStoredFile,
+        cachedBytes: pdfBytesCacheRef.current.get(cv.id) ?? null,
+        loadBytes: () => loadRemotePdfBytes(cv.id),
+      };
+    }
+    return null;
+  }, [pdfModalMode, selectedFile, cv, loadRemotePdfBytes]);
+
+  const handlePdfInspectionResult = useCallback((result: PdfInspectionResult) => {
+    if (result.ok) {
+      setPreFlightPdfError(null);
+    } else {
+      setPreFlightPdfError(result.message);
+    }
+  }, []);
+
+  const handleFilePicked = useCallback(async (file: File | null) => {
     if (!file) {
       return;
     }
+
+    fileSelectionSeqRef.current += 1;
+    const seq = fileSelectionSeqRef.current;
+
+    setUploadError(null);
+    setInsufficientCreditsError(false);
+    setUploadNotice(null);
+    setPreFlightPdfError(null);
+
     const validationError = validateSelectedPdf(file);
     if (validationError) {
       setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
       setUploadError(validationError);
       return;
     }
-    setSelectedFile(file);
-  };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    const hasValidHeader = await validatePdfFileHeader(file).catch(() => false);
+    if (fileSelectionSeqRef.current !== seq) {
+      return;
+    }
+    if (!hasValidHeader) {
+      setSelectedFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      setUploadError(
+        "File yang dipilih bukan dokumen PDF asli (%PDF- tidak ditemukan). Ekspor ulang sebagai PDF yang valid.",
+      );
+      return;
+    }
+
+    setSelectedFile(file);
+  }, []);
+
+  useEffect(() => {
+    function handleWindowPaste(event: ClipboardEvent) {
+      if (
+        isAnalyzing ||
+        isCheckingDuplicate ||
+        confirmNewOpen ||
+        duplicateDialogState ||
+        pdfModalMode
+      ) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const files = event.clipboardData?.files;
+      if (!files || files.length === 0) {
+        return;
+      }
+      const pastedFile = files[0];
+      if (!pastedFile) {
+        return;
+      }
+      if (pastedFile.type === "application/pdf" || pastedFile.name.toLowerCase().endsWith(".pdf")) {
+        event.preventDefault();
+        void handleFilePicked(pastedFile);
+      }
+    }
+
+    window.addEventListener("paste", handleWindowPaste);
+    return () => window.removeEventListener("paste", handleWindowPaste);
+  }, [
+    confirmNewOpen,
+    duplicateDialogState,
+    handleFilePicked,
+    isAnalyzing,
+    isCheckingDuplicate,
+    pdfModalMode,
+  ]);
+
+  const handleDrop = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
     setIsDragActive(false);
     const droppedFile = event.dataTransfer.files?.[0] ?? null;
-    handleFilePicked(droppedFile);
+    void handleFilePicked(droppedFile);
   };
 
   const executeActivateExisting = async (cvId: string) => {
@@ -497,9 +668,11 @@ export function CvReviewStudio({
         dispatchCreditsUpdated(json.data.creditBalance);
       }
 
+      fileSelectionSeqRef.current += 1;
       setCv(json.data.cv);
       setDuplicateDialogState(null);
       setSelectedFile(null);
+      setPreFlightPdfError(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -528,7 +701,14 @@ export function CvReviewStudio({
     setUploadNotice(null);
     setIsAnalyzing(true);
 
+    const cacheEpoch = pdfCacheEpochRef.current;
+
     try {
+      const uploadedBytesPromise = fileToUpload
+        .arrayBuffer()
+        .then((buf) => new Uint8Array(buf))
+        .catch(() => null);
+
       const formData = new FormData();
       formData.append("file", fileToUpload);
       if (cleanedTarget.length > 0) {
@@ -608,8 +788,19 @@ export function CvReviewStudio({
       }
 
       const nextCv = json.data.cv;
+      const uploadedBytes = await uploadedBytesPromise;
+      if (
+        cacheEpoch === pdfCacheEpochRef.current &&
+        uploadedBytes &&
+        uploadedBytes.byteLength > 0
+      ) {
+        pdfBytesCacheRef.current.set(nextCv.id, uploadedBytes);
+      }
+
+      fileSelectionSeqRef.current += 1;
       setCv(nextCv);
       setSelectedFile(null);
+      setPreFlightPdfError(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
@@ -665,6 +856,11 @@ export function CvReviewStudio({
     const validationError = validateSelectedPdf(selectedFile);
     if (validationError) {
       setUploadError(validationError);
+      return;
+    }
+
+    if (preFlightPdfError) {
+      setUploadError(preFlightPdfError);
       return;
     }
 
@@ -769,10 +965,19 @@ export function CvReviewStudio({
         return;
       }
 
+      pdfCacheEpochRef.current += 1;
+      pdfBytesCacheRef.current.clear();
+      pdfInFlightRef.current.clear();
+      fileSelectionSeqRef.current += 1;
       setCv(null);
       setMatches([]);
       setHasLoadedMatchesForCvId(null);
       setSelectedFile(null);
+      setPreFlightPdfError(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+      setPdfModalMode(null);
       setTargetRoleInput("");
       setConfirmDeleteOpen(false);
       setUploadNotice("Semua data CV dan riwayat kecocokan lowongan telah dihapus permanen.");
@@ -929,7 +1134,7 @@ export function CvReviewStudio({
               </Chip>
               <Link
                 href="/credits"
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3 py-1 text-xs font-bold text-[#92400E] transition-colors hover:bg-[#FEF3C7]"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2 text-xs font-bold text-[#92400E] transition-colors hover:bg-[#FEF3C7] sm:min-h-0 sm:px-3 sm:py-1"
               >
                 <Coins className="h-3.5 w-3.5 text-[#D97706]" aria-hidden="true" />
                 <span>
@@ -1060,19 +1265,30 @@ export function CvReviewStudio({
             <form onSubmit={handleAnalyzeSubmit} className="mt-4 space-y-4">
               <section
                 aria-label="Area unggah file PDF CV"
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  setIsDragActive(true);
+                }}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setIsDragActive(true);
                 }}
-                onDragLeave={() => setIsDragActive(false)}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setIsDragActive(false);
+                  }
+                }}
                 onDrop={handleDrop}
                 className={cn(
-                  "rounded-xl border-2 border-dashed p-5 text-center transition-colors",
+                  "rounded-xl border-2 border-dashed transition-colors",
+                  selectedFile ? "p-3.5 text-left sm:p-4" : "p-5 text-center",
                   isDragActive
                     ? "border-[#0F766E] bg-[#F0FDFA]"
                     : selectedFile
-                      ? "border-[#86EFAC] bg-[#DCFCE7]/35"
-                      : "border-[#CBD5E1] bg-[#F9FAFB] hover:border-[#0F766E]/60",
+                      ? preFlightPdfError
+                        ? "border-[#FECDD3] bg-[#FFF1F2]/60"
+                        : "border-[#86EFAC] bg-[#DCFCE7]/25"
+                      : "border-[#CBD5E1] bg-[#F9FAFB] focus-within:border-[#0F766E] hover:border-[#0F766E]/60",
                 )}
               >
                 <input
@@ -1083,67 +1299,107 @@ export function CvReviewStudio({
                   className="sr-only"
                   onChange={(e) => {
                     const picked = e.target.files?.[0] ?? null;
-                    handleFilePicked(picked);
+                    e.currentTarget.value = "";
+                    void handleFilePicked(picked);
                   }}
                 />
 
-                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
-                  <FileUp className="h-5 w-5" aria-hidden="true" />
-                </div>
-
                 {selectedFile ? (
-                  <div className="mt-3 space-y-1">
-                    <p className="break-all text-sm font-bold text-[#111827]">
-                      {selectedFile.name}
-                    </p>
-                    {selectedFileSize ? (
-                      <p className="text-xs font-medium text-[#15803D]">
-                        Siap dianalisis ·{" "}
-                        <span className="tnum-strict">{selectedFileSize.value}</span>{" "}
-                        {selectedFileSize.unit}
-                      </p>
-                    ) : null}
+                  <div className="space-y-3">
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F0FDFA] text-[#0F766E]">
+                          <FileText className="h-4 w-4" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-[#111827]">
+                            {selectedFile.name}
+                          </p>
+                          {selectedFileSize ? (
+                            <p
+                              className={cn(
+                                "text-xs font-medium",
+                                preFlightPdfError ? "text-[#BE123C]" : "text-[#15803D]",
+                              )}
+                            >
+                              {preFlightPdfError ? "Periksa dokumen PDF" : "Siap dianalisis"} ·{" "}
+                              <span className="tnum-strict">{selectedFileSize.value}</span>{" "}
+                              {selectedFileSize.unit}
+                            </p>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <label
+                          htmlFor="cv-pdf-input"
+                          className={buttonVariants({
+                            variant: "secondary",
+                            size: "sm",
+                            className: "min-h-[44px] cursor-pointer sm:min-h-[36px]",
+                          })}
+                        >
+                          <span>Ganti PDF</span>
+                        </label>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="min-h-[44px] sm:min-h-[36px]"
+                          onClick={() => {
+                            fileSelectionSeqRef.current += 1;
+                            setSelectedFile(null);
+                            setPreFlightPdfError(null);
+                            setUploadError(null);
+                            setInsufficientCreditsError(false);
+                            setUploadNotice(null);
+                            if (fileInputRef.current) {
+                              fileInputRef.current.value = "";
+                            }
+                          }}
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Batal</span>
+                        </Button>
+                      </div>
+                    </div>
+
+                    <PdfDocumentPreview
+                      source={{ kind: "file", file: selectedFile }}
+                      variant="compact"
+                      onInspectionResult={handlePdfInspectionResult}
+                      onExpand={() => setPdfModalMode("selected")}
+                    />
                   </div>
                 ) : (
-                  <div className="mt-3 space-y-1">
-                    <p className="text-sm font-semibold text-[#111827]">
-                      Tarik file PDF ke sini atau pilih dari perangkat
-                    </p>
-                    <p className="text-xs text-[#5B6779]">
-                      Khusus format .pdf · Maksimal 3 MB · Mendukung PDF ekspor Canva &amp; hasil
-                      pindai.
-                    </p>
-                  </div>
-                )}
-
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                   <label
                     htmlFor="cv-pdf-input"
-                    className={buttonVariants({
-                      variant: selectedFile ? "secondary" : "soft",
-                      size: "sm",
-                      className: "min-h-[44px] cursor-pointer sm:min-h-[38px]",
-                    })}
+                    className="flex cursor-pointer flex-col items-center justify-center py-1"
                   >
-                    <span>{selectedFile ? "Ganti File PDF" : "Pilih File PDF"}</span>
-                  </label>
-                  {selectedFile ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="min-h-[44px] sm:min-h-[38px]"
-                      onClick={() => {
-                        setSelectedFile(null);
-                        if (fileInputRef.current) {
-                          fileInputRef.current.value = "";
-                        }
-                      }}
+                    <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
+                      <FileUp className="h-5 w-5" aria-hidden="true" />
+                    </div>
+
+                    <div className="mt-3 space-y-1">
+                      <p className="text-sm font-semibold text-[#111827]">
+                        Tarik file PDF ke sini, tempel, atau klik untuk memilih
+                      </p>
+                      <p className="text-xs text-[#5B6779]">
+                        Format .pdf · Maks. 3 MB &amp; 15 halaman · Mendukung PDF Canva &amp; hasil
+                        pindai.
+                      </p>
+                    </div>
+
+                    <span
+                      className={buttonVariants({
+                        variant: "soft",
+                        size: "sm",
+                        className: "mt-4 min-h-[44px] sm:min-h-[38px]",
+                      })}
                     >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Batal</span>
-                    </Button>
-                  ) : null}
-                </div>
+                      Pilih File PDF
+                    </span>
+                  </label>
+                )}
               </section>
 
               {/* Optional Target Role + Quick Pills */}
@@ -1178,7 +1434,7 @@ export function CvReviewStudio({
                         type="button"
                         onClick={() => setTargetRoleInput(isAuto ? "" : role)}
                         className={cn(
-                          "inline-flex min-h-[44px] cursor-pointer items-center rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors sm:min-h-[32px] sm:px-2.5",
+                          "inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors sm:min-h-[32px] sm:min-w-0 sm:px-2.5",
                           isSelected
                             ? "border-[#0F766E] bg-[#F0FDFA] text-[#0F766E]"
                             : "border-[#E5E7EB] bg-[#F9FAFB] text-[#334155] hover:border-[#CBD5E1]",
@@ -1207,7 +1463,7 @@ export function CvReviewStudio({
                         className={buttonVariants({
                           variant: "secondary",
                           size: "sm",
-                          className: "min-h-[38px]",
+                          className: "min-h-[44px] sm:min-h-[38px]",
                         })}
                       >
                         <Gift className="h-3.5 w-3.5 text-[#0F766E]" aria-hidden="true" />
@@ -1218,7 +1474,7 @@ export function CvReviewStudio({
                         className={buttonVariants({
                           variant: "primary",
                           size: "sm",
-                          className: "min-h-[38px]",
+                          className: "min-h-[44px] sm:min-h-[38px]",
                         })}
                       >
                         <span>Top Up Kredit</span>
@@ -1233,6 +1489,19 @@ export function CvReviewStudio({
                 <div className="flex items-start gap-2 rounded-xl border border-[#86EFAC] bg-[#DCFCE7] p-3 text-xs font-medium text-[#15803D]">
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 break-words">{uploadNotice}</span>
+                </div>
+              ) : null}
+
+              {preFlightPdfError && !uploadError ? (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] p-3 text-xs font-medium text-[#BE123C]"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    File PDF belum dapat diproses AI. Perbaiki atau ganti file PDF di atas untuk
+                    melanjutkan.
+                  </span>
                 </div>
               ) : null}
 
@@ -1254,6 +1523,7 @@ export function CvReviewStudio({
                   isAnalyzing ||
                   isCheckingDuplicate ||
                   !selectedFile ||
+                  Boolean(preFlightPdfError) ||
                   Boolean(liveAiDisabledMessage)
                 }
                 className="min-h-[44px] w-full"
@@ -1264,7 +1534,9 @@ export function CvReviewStudio({
                     ? "Memeriksa Riwayat PDF..."
                     : isAnalyzing
                       ? "Sedang Menganalisis CV..."
-                      : `Mulai AI CV Review (-${liveCvReviewCost} Kredit)`}
+                      : liveCvReviewCost > 0
+                        ? `Mulai AI CV Review (-${liveCvReviewCost} Kredit)`
+                        : "Mulai AI CV Review (Gratis)"}
                 </span>
               </Button>
             </form>
@@ -1273,51 +1545,80 @@ export function CvReviewStudio({
           {/* Active File Card */}
           {cv ? (
             <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
-                    <FileText className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-[#5B6779]">
-                      CV Aktif Saat Ini
-                    </p>
-                    <p className="truncate text-sm font-bold text-[#111827]">
-                      {cv.fileName ?? "Profil_CV.pdf"}
-                    </p>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      {activeFileSize ? (
-                        <Chip variant="neutral">
-                          <span className="tnum-strict">{activeFileSize.value}</span>{" "}
-                          <span>{activeFileSize.unit}</span>
-                        </Chip>
-                      ) : null}
-                      <Chip variant="teal">
-                        <span>PDF</span>
+              <div className="flex items-start gap-3.5">
+                {activeRemotePdfSource ? (
+                  <PdfDocumentPreview
+                    source={activeRemotePdfSource}
+                    variant="thumbnail"
+                    onExpand={() => setPdfModalMode("active")}
+                  />
+                ) : null}
+
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#5B6779]">
+                    CV Aktif Saat Ini
+                  </p>
+                  <p className="mt-0.5 truncate text-sm font-bold text-[#111827]">
+                    {cv.fileName ?? "Profil_CV.pdf"}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {activeFileSize ? (
+                      <Chip variant="neutral">
+                        <span className="tnum-strict">{activeFileSize.value}</span>{" "}
+                        <span>{activeFileSize.unit}</span>
                       </Chip>
-                      <Chip variant="match">
-                        <span>Review Lengkap Aktif</span>
-                      </Chip>
-                    </div>
+                    ) : null}
+                    <Chip variant="teal">
+                      <span>PDF</span>
+                    </Chip>
+                    <Chip variant="match">
+                      <span>Review Lengkap Aktif</span>
+                    </Chip>
                   </div>
                 </div>
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setExtractTab("raw");
-                    document
-                      .getElementById("cv-extracted-profile")
-                      ?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  }}
-                  className="min-h-[44px] sm:min-h-[38px]"
-                >
-                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Lihat Teks PDF</span>
-                </Button>
+                {cv.hasStoredFile !== false || pdfBytesCacheRef.current.has(cv.id) ? (
+                  <Button
+                    variant="soft"
+                    size="sm"
+                    onClick={() => setPdfModalMode("active")}
+                    className="min-h-[44px] sm:min-h-[38px]"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Lihat File PDF</span>
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setExtractTab("raw");
+                      document
+                        .getElementById("cv-extracted-profile")
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
+                    className="min-h-[44px] sm:min-h-[38px]"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Lihat Teks PDF</span>
+                  </Button>
+                )}
+
+                {cv.hasStoredFile !== false ? (
+                  <a
+                    href={`/api/cv/${encodeURIComponent(cv.id)}/file?download=1`}
+                    className={buttonVariants({
+                      variant: "secondary",
+                      size: "sm",
+                      className: "min-h-[44px] sm:min-h-[38px]",
+                    })}
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Unduh</span>
+                  </a>
+                ) : null}
 
                 {!confirmDeleteOpen ? (
                   <Button
@@ -1634,11 +1935,11 @@ export function CvReviewStudio({
                     2. Informasi Terekstrak dari CV
                   </h2>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                     <div
                       role="tablist"
                       aria-label="Mode tampilan data CV"
-                      className="inline-flex rounded-lg border border-[#E5E7EB] bg-[#F1F5F9] p-1"
+                      className="grid w-full grid-cols-3 rounded-lg border border-[#E5E7EB] bg-[#F1F5F9] p-1 sm:inline-flex sm:w-auto"
                     >
                       <button
                         type="button"
@@ -1646,7 +1947,7 @@ export function CvReviewStudio({
                         aria-selected={extractTab === "structured"}
                         onClick={() => setExtractTab("structured")}
                         className={cn(
-                          "min-h-[44px] cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:min-h-[36px]",
+                          "inline-flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center rounded-md px-1.5 py-1.5 text-center text-[11px] font-semibold leading-tight transition-colors sm:min-h-[36px] sm:whitespace-nowrap sm:px-3 sm:text-xs",
                           extractTab === "structured"
                             ? "bg-white text-[#0F766E] shadow-xs"
                             : "text-[#5B6779] hover:text-[#111827]",
@@ -1657,10 +1958,24 @@ export function CvReviewStudio({
                       <button
                         type="button"
                         role="tab"
+                        aria-selected={extractTab === "pdf"}
+                        onClick={() => setExtractTab("pdf")}
+                        className={cn(
+                          "inline-flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center rounded-md px-1.5 py-1.5 text-center text-[11px] font-semibold leading-tight transition-colors sm:min-h-[36px] sm:whitespace-nowrap sm:px-3 sm:text-xs",
+                          extractTab === "pdf"
+                            ? "bg-white text-[#0F766E] shadow-xs"
+                            : "text-[#5B6779] hover:text-[#111827]",
+                        )}
+                      >
+                        Dokumen PDF
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
                         aria-selected={extractTab === "raw"}
                         onClick={() => setExtractTab("raw")}
                         className={cn(
-                          "min-h-[44px] cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:min-h-[36px]",
+                          "inline-flex min-h-[44px] min-w-0 cursor-pointer items-center justify-center rounded-md px-1.5 py-1.5 text-center text-[11px] font-semibold leading-tight transition-colors sm:min-h-[36px] sm:whitespace-nowrap sm:px-3 sm:text-xs",
                           extractTab === "raw"
                             ? "bg-white text-[#0F766E] shadow-xs"
                             : "text-[#5B6779] hover:text-[#111827]",
@@ -1680,7 +1995,7 @@ export function CvReviewStudio({
                           setProfileSaveSuccess(null);
                           setProfileSaveWarning(null);
                         }}
-                        className="min-h-[44px] sm:min-h-[36px]"
+                        className="min-h-[44px] w-full sm:min-h-[36px] sm:w-auto"
                       >
                         <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{isEditingProfile ? "Tutup Editor" : "Edit Profil"}</span>
@@ -1706,7 +2021,25 @@ export function CvReviewStudio({
                   </div>
                 ) : null}
 
-                {extractTab === "raw" ? (
+                {extractTab === "pdf" && activeRemotePdfSource ? (
+                  <PdfDocumentPreview
+                    source={activeRemotePdfSource}
+                    variant="panel"
+                    openTabUrl={
+                      cv.hasStoredFile !== false
+                        ? `/api/cv/${encodeURIComponent(cv.id)}/file`
+                        : null
+                    }
+                    downloadUrl={
+                      cv.hasStoredFile !== false
+                        ? `/api/cv/${encodeURIComponent(cv.id)}/file?download=1`
+                        : null
+                    }
+                    onExpand={() => setPdfModalMode("active")}
+                    onSwitchToRawText={() => setExtractTab("raw")}
+                    className="mt-4"
+                  />
+                ) : extractTab === "raw" ? (
                   <div className="mt-4">
                     <div className="mb-2 flex items-center justify-between text-xs text-[#5B6779]">
                       <span>Hasil konversi teks PDF</span>
@@ -2336,7 +2669,7 @@ export function CvReviewStudio({
                 disabled={isActivatingExisting || isAnalyzing}
                 onClick={() => setDuplicateDialogState(null)}
                 aria-label="Tutup dialog CV duplikat"
-                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#5B6779] hover:bg-[#F1F5F9] hover:text-[#111827]"
+                className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#5B6779] hover:bg-[#F1F5F9] hover:text-[#111827] sm:h-10 sm:w-10"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -2408,7 +2741,10 @@ export function CvReviewStudio({
                 <p className="text-center text-[11px] text-[#B45309]">
                   Saldo kreditmu (<span className="tnum-strict">{creditBalance}</span>) belum cukup
                   untuk analisis ulang berbayar.{" "}
-                  <Link href="/credits#misi" className="font-semibold underline">
+                  <Link
+                    href="/credits#misi"
+                    className="inline-flex min-h-[44px] items-center font-semibold underline sm:min-h-0"
+                  >
                     Klaim misi / Top up
                   </Link>
                 </p>
@@ -2417,6 +2753,32 @@ export function CvReviewStudio({
           </div>
         </div>
       ) : null}
+
+      <PdfReaderModal
+        open={pdfModalMode !== null}
+        title={
+          pdfModalMode === "selected"
+            ? (selectedFile?.name ?? "Pratinjau CV PDF")
+            : (cv?.fileName ?? "Profil_CV.pdf")
+        }
+        subtitle={
+          pdfModalMode === "selected"
+            ? "Pratinjau file PDF sebelum analisis AI"
+            : "Dokumen PDF CV aktif tersimpan"
+        }
+        source={modalSource}
+        openTabUrl={
+          pdfModalMode === "active" && cv && cv.hasStoredFile !== false
+            ? `/api/cv/${encodeURIComponent(cv.id)}/file`
+            : null
+        }
+        downloadUrl={
+          pdfModalMode === "active" && cv && cv.hasStoredFile !== false
+            ? `/api/cv/${encodeURIComponent(cv.id)}/file?download=1`
+            : null
+        }
+        onClose={() => setPdfModalMode(null)}
+      />
     </div>
   );
 }

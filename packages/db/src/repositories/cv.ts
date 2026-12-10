@@ -95,6 +95,7 @@ export interface CvProfileClientDto {
   label: string;
   fileName: string | null;
   fileSizeBytes: number | null;
+  hasStoredFile?: boolean;
   sourceType: CvSourceType;
   targetRole: string | null;
   targetRoleSource: TargetRoleSource;
@@ -451,6 +452,7 @@ export function projectCvProfileForClient(row: CvProfileRecord): CvProfileClient
     label: row.label,
     fileName: row.fileName ?? null,
     fileSizeBytes: row.fileSizeBytes ?? null,
+    hasStoredFile: Boolean(row.storagePath),
     sourceType: row.sourceType,
     targetRole: row.targetRole ?? null,
     targetRoleSource: row.targetRoleSource,
@@ -512,7 +514,7 @@ export async function getCvProfileByIdForUser(
 export async function getCvStoragePathByIdForUser(
   userId: string,
   cvId: string,
-): Promise<{ id: string; storagePath: string | null } | null> {
+): Promise<{ id: string; storagePath: string | null; fileName?: string | null } | null> {
   if (!isValidUuid(userId) || !isValidUuid(cvId)) {
     return null;
   }
@@ -521,6 +523,7 @@ export async function getCvStoragePathByIdForUser(
     .select({
       id: cvProfiles.id,
       storagePath: cvProfiles.storagePath,
+      fileName: cvProfiles.fileName,
     })
     .from(cvProfiles)
     .where(and(eq(cvProfiles.id, cvId.trim()), eq(cvProfiles.userId, userId.trim())))
