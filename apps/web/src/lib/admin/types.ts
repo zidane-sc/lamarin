@@ -21,7 +21,6 @@ export const ADMIN_PORTAL_VALUES = [
   "techinasia",
   "kalibrr",
   "dealls",
-  "remotive",
 ] as const;
 
 export type AdminPortalFilter = (typeof ADMIN_PORTAL_VALUES)[number];
@@ -33,7 +32,6 @@ export const ADMIN_JOB_PORTAL_VALUES = [
   "techinasia",
   "kalibrr",
   "dealls",
-  "remotive",
   "manual",
   "partner",
 ] as const;

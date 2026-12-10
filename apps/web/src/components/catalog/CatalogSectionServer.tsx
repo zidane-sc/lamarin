@@ -60,7 +60,6 @@ const EMPTY_FACETS: CatalogFacetsDto = {
     techinasia: 0,
     kalibrr: 0,
     dealls: 0,
-    remotive: 0,
   },
   withSalaryCount: 0,
   topCities: [],

@@ -199,7 +199,6 @@ lamarin/
   - **Ekspansi Modular (Diuji & Diaktifkan Sesuai Verifikasi Endpoint Live):**
     4. `kalibrr` — **Kalibrr Indonesia** (korporat, *fresh graduate*, internship)
     5. `dealls` — **Dealls Indonesia** (startup, FMCG, tech, magang)
-    6. `remotive` / `arbeitnow` — Feed API publik resmi untuk *remote tech/digital* global (ditandai `work_mode = 'remote'` & badge sumber jelas).
 - **Pipeline Ingestion Hemat Kuota Gemini Free Tier (`0 Flash LLM`):**
   1. Fetch listing mentah per vendor → normalisasi URL kanonis (`source_url`) & hitung `content_hash = sha256(title + company + location + description_raw)`.
   2. **Deduplication Gate:**
@@ -286,7 +285,7 @@ Ekstensi wajib: `CREATE EXTENSION IF NOT EXISTS vector;`, `CREATE EXTENSION IF N
 
 2. **`jobs`**
    - `id uuid PK DEFAULT gen_random_uuid()`
-   - `source_portal text NOT NULL` *(e.g. `'glints'`, `'karirhub'`, `'techinasia'`, `'kalibrr'`, `'dealls'`, `'remotive'`)*
+   - `source_portal text NOT NULL` *(e.g. `'glints'`, `'karirhub'`, `'techinasia'`, `'kalibrr'`, `'dealls'`)*
    - `external_id text NOT NULL`
    - `source_url text NOT NULL UNIQUE`
    - `content_hash text NOT NULL`
@@ -512,7 +511,7 @@ Semua request payload divalidasi dengan **Zod** dan mengembalikan format error k
 | Milestone | Fokus & Asumsi Paling Berisiko yang Dibuktikan | Deliverable & Kriteria Selesai |
 |---|---|---|
 | **M0 — Bootstrap & Data Foundation** | Validasi koneksi Vercel/Next.js + Supabase `pgvector` + Drizzle + Auth Google/Email terverifikasi | Monorepo `pnpm` aktif, migrasi SQL lengkap (9 tabel + HNSW + RLS `is_verified_user()` + Private Bucket `cv-files`), login/register Google & Email dengan verifikasi wajib (`/auth/confirm`, `/verify-email`, guard `email_confirmed_at` anti-bypass), `typecheck` & `lint` hijau. |
-| **M1 — Multi-Vendor Scraper & Embedding Pipeline** *(Risiko #1)* | Membuktikan endpoint publik portal Indonesia (Glints, Karirhub, TIA + ekspansi Kalibrr/Dealls/Remotive) benar-benar dapat di-scrape secara sopan & dinormalisasi deterministik + embedding Free Tier | Package `packages/scraper` + `packages/ai` berjalan lokal & via `.github/workflows/scrape-jobs.yml`; ≥100 lowongan nyata lintas 6 klaster masuk ke DB lengkap dengan `required_skills` & `embedding (768-dim)` (**0 Flash LLM**); `content_hash` dedup & auto-archive teruji. |
+| **M1 — Multi-Vendor Scraper & Embedding Pipeline** *(Risiko #1)* | Membuktikan endpoint publik portal Indonesia (Glints, Karirhub, TIA, Kalibrr, Dealls) benar-benar dapat di-scrape secara sopan & dinormalisasi deterministik + embedding Free Tier | Package `packages/scraper` + `packages/ai` berjalan lokal & via `.github/workflows/scrape-jobs.yml`; ≥100 lowongan nyata lintas 6 klaster masuk ke DB lengkap dengan `required_skills` & `embedding (768-dim)` (**0 Flash LLM**); `content_hash` dedup & auto-archive teruji. |
 | **M2 — Guest Catalog & DB Filter** | Memastikan pengalaman awal pengunjung tanpa login super cepat, responsif mobile, & kaya data | Halaman `/`, `/jobs`, `/jobs/[id]`, dan `/status` berjalan dengan filter SQL cepat, badge sumber portal + `Featured`, dan tombol *Lamar di Sumber Asli*. |
 | **M3 — AI Natural Language & Vector Search** *(Risiko #2)* | Membuktikan prompt alami (*"cari kerjaan butuh golang"*) akurat diterjemahkan parser filter deterministik + `pgvector` + relaxation fallback (**0 Flash LLM**) | Endpoint `POST /api/search/ai` + UI AI Search (login-only) menampilkan chip `Filter terdeteksi:`, hasil relevan `<2.5s`, dan rate-limit embedding aktif. |
 | **M4 — AI CV Review, PDF Scan Fallback, Share Card, & Transparent Match Ranking** *(Risiko #3)* | Membuktikan upload PDF-only (termasuk PDF scan Canva), konversi PDF → teks → ekstraksi profil opsional + target opsional, review per bagian, share card aman privasi, SHA-256 PDF cache, & rumus `45/35/20` akurat & transparan | Halaman `/cv` & `/cv/share` (atau modal Share), endpoints `/api/cv/*`, `/api/matches`, & `/api/matches/[jobId]/deep-review` lulus uji (PDF teks, PDF scan, penolakan payload teks/preset, target opsional + auto-detect, share PNG/text privat, & hapus data 1-klik). |

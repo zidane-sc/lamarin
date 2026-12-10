@@ -84,10 +84,10 @@ describe("polite-http SSRF & URL guards", () => {
   });
 
   it("blocks localhost, private IP literals, http://, javascript:, credentials, non-443 ports, and non-allowlisted hosts", () => {
-    const allowed = PORTAL_HOST_ALLOWLIST.remotive;
+    const allowed = PORTAL_HOST_ALLOWLIST.dealls;
 
     const badUrls = [
-      "http://remotive.com/api/remote-jobs",
+      "http://dealls.com/api/jobs",
       "javascript:alert(1)",
       "data:text/html,<script>alert(1)</script>",
       "https://localhost/jobs",
@@ -96,12 +96,12 @@ describe("polite-http SSRF & URL guards", () => {
       "https://10.0.0.1/internal",
       "https://192.168.1.1/admin",
       "https://[::1]/jobs",
-      "https://user:pass@remotive.com/api/remote-jobs",
-      "https://remotive.com:8443/api/remote-jobs",
+      "https://user:pass@dealls.com/api/jobs",
+      "https://dealls.com:8443/api/jobs",
       "https://evil.com/jobs",
-      "https://remotive.com.evil.com/jobs",
-      "https://evilremotive.com/jobs",
-      "https://remotive.com/api\nX-Injected: 1",
+      "https://dealls.com.evil.com/jobs",
+      "https://evildealls.com/jobs",
+      "https://dealls.com/api\nX-Injected: 1",
     ];
 
     for (const rawUrl of badUrls) {
@@ -110,24 +110,24 @@ describe("polite-http SSRF & URL guards", () => {
       );
     }
 
-    const ok = validateScraperUrl("https://remotive.com/api/remote-jobs?limit=30", allowed);
-    expect(ok.hostname).toBe("remotive.com");
+    const ok = validateScraperUrl("https://dealls.com/api/jobs?limit=30", allowed);
+    expect(ok.hostname).toBe("dealls.com");
   });
 
   it("blocks DNS resolution to private or metadata IPs", async () => {
     await expect(
-      assertPublicHostname("remotive.com", async () => [{ address: "127.0.0.1", family: 4 }]),
+      assertPublicHostname("dealls.com", async () => [{ address: "127.0.0.1", family: 4 }]),
     ).rejects.toThrow(SsrfBlockedError);
 
     await expect(
-      assertPublicHostname("remotive.com", async () => [{ address: "169.254.169.254", family: 4 }]),
+      assertPublicHostname("dealls.com", async () => [{ address: "169.254.169.254", family: 4 }]),
     ).rejects.toThrow(SsrfBlockedError);
 
     await expect(
-      assertPublicHostname("remotive.com", async () => [{ address: "::1", family: 6 }]),
+      assertPublicHostname("dealls.com", async () => [{ address: "::1", family: 6 }]),
     ).rejects.toThrow(SsrfBlockedError);
 
-    await expect(assertPublicHostname("remotive.com", PUBLIC_DNS)).resolves.toBeUndefined();
+    await expect(assertPublicHostname("dealls.com", PUBLIC_DNS)).resolves.toBeUndefined();
   });
 
   it("blocks redirect hops to 169.254.169.254, disallowed domains, or exceeding max redirects", async () => {
@@ -139,8 +139,8 @@ describe("polite-http SSRF & URL guards", () => {
     });
 
     await expect(
-      politeFetch("https://remotive.com/api/remote-jobs", {
-        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      politeFetch("https://dealls.com/api/jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
         delayMs: 0,
         fetchImpl: imdsRedirectFetch,
         dnsLookup: PUBLIC_DNS,
@@ -155,8 +155,8 @@ describe("polite-http SSRF & URL guards", () => {
     });
 
     await expect(
-      politeFetch("https://remotive.com/api/remote-jobs", {
-        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      politeFetch("https://dealls.com/api/jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
         delayMs: 0,
         fetchImpl: externalRedirectFetch,
         dnsLookup: PUBLIC_DNS,
@@ -166,13 +166,13 @@ describe("polite-http SSRF & URL guards", () => {
     const loopRedirectFetch = vi.fn<typeof fetch>(async () => {
       return new Response(null, {
         status: 302,
-        headers: { location: "https://www.remotive.com/api/remote-jobs" },
+        headers: { location: "https://www.dealls.com/api/jobs" },
       });
     });
 
     await expect(
-      politeFetch("https://remotive.com/api/remote-jobs", {
-        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      politeFetch("https://dealls.com/api/jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
         delayMs: 0,
         maxRedirects: 3,
         fetchImpl: loopRedirectFetch,
@@ -190,7 +190,7 @@ describe("polite-http SSRF & URL guards", () => {
       if (calls.length === 1) {
         return new Response(null, {
           status: 302,
-          headers: { location: "https://www.remotive.com/api/remote-jobs?limit=5" },
+          headers: { location: "https://www.dealls.com/api/jobs?limit=5" },
         });
       }
       return new Response(JSON.stringify({ jobs: [] }), {
@@ -199,8 +199,8 @@ describe("polite-http SSRF & URL guards", () => {
       });
     });
 
-    const response = await politeFetch("https://remotive.com/api/remote-jobs?limit=5", {
-      allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+    const response = await politeFetch("https://dealls.com/api/jobs?limit=5", {
+      allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
       delayMs: 0,
       fetchImpl: fetchMock,
       dnsLookup: PUBLIC_DNS,
@@ -219,7 +219,7 @@ describe("polite-http SSRF & URL guards", () => {
     const dnsCalls: string[] = [];
     const dnsLookup = vi.fn(async (hostname: string) => {
       dnsCalls.push(hostname);
-      if (hostname === "www.remotive.com" && hopCount >= 1) {
+      if (hostname === "www.dealls.com" && hopCount >= 1) {
         return [{ address: "100.64.0.5", family: 4 }];
       }
       return [{ address: "93.184.216.34", family: 4 }];
@@ -229,30 +229,30 @@ describe("polite-http SSRF & URL guards", () => {
       hopCount += 1;
       return new Response(null, {
         status: 302,
-        headers: { location: "https://www.remotive.com/api/remote-jobs" },
+        headers: { location: "https://www.dealls.com/api/jobs" },
       });
     });
 
     await expect(
-      politeFetch("https://remotive.com/api/remote-jobs", {
-        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      politeFetch("https://dealls.com/api/jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
         delayMs: 0,
         fetchImpl: redirectToReboundFetch,
         dnsLookup,
       }),
     ).rejects.toThrow(SsrfBlockedError);
-    expect(dnsCalls).toEqual(["remotive.com", "www.remotive.com"]);
+    expect(dnsCalls).toEqual(["dealls.com", "www.dealls.com"]);
 
     const infiniteLoopFetch = vi.fn<typeof fetch>(async () => {
       return new Response(null, {
         status: 302,
-        headers: { location: "https://www.remotive.com/api/remote-jobs" },
+        headers: { location: "https://www.dealls.com/api/jobs" },
       });
     });
 
     await expect(
-      politeFetch("https://remotive.com/api/remote-jobs", {
-        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      politeFetch("https://dealls.com/api/jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
         delayMs: 0,
         maxRedirects: 20,
         fetchImpl: infiniteLoopFetch,
@@ -290,8 +290,8 @@ describe("polite-http SSRF & URL guards", () => {
     );
 
     await expect(
-      politeFetch("https://remotive.com/api/remote-jobs", {
-        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      politeFetch("https://dealls.com/api/jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
         delayMs: 0,
         maxResponseBytes: 1024,
         fetchImpl: contentLengthFetch,
@@ -324,8 +324,8 @@ describe("polite-http SSRF & URL guards", () => {
     );
 
     await expect(
-      politeFetch("https://remotive.com/api/remote-jobs", {
-        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      politeFetch("https://dealls.com/api/jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
         delayMs: 0,
         maxResponseBytes: 1000,
         fetchImpl: streamedFetch,
@@ -342,19 +342,19 @@ describe("polite-http SSRF & URL guards", () => {
           status: 200,
           headers: {
             "content-type": "application/json",
-            "x-portal": "remotive",
+            "x-portal": "dealls",
           },
         }),
     );
-    const okRes = await politeFetch("https://remotive.com/api/remote-jobs", {
-      allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+    const okRes = await politeFetch("https://dealls.com/api/jobs", {
+      allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
       delayMs: 0,
       maxResponseBytes: 1024,
       fetchImpl: validFetch,
       dnsLookup: PUBLIC_DNS,
     });
     expect(okRes.status).toBe(200);
-    expect(okRes.headers.get("x-portal")).toBe("remotive");
+    expect(okRes.headers.get("x-portal")).toBe("dealls");
     expect(await okRes.json()).toEqual({ ok: true });
   });
 
@@ -381,7 +381,7 @@ describe("polite-http SSRF & URL guards", () => {
     ]);
 
     let allResult: unknown;
-    lookup("remotive.com", { all: true }, (_err, addresses) => {
+    lookup("dealls.com", { all: true }, (_err, addresses) => {
       allResult = addresses;
     });
     expect(allResult).toEqual([
@@ -390,7 +390,7 @@ describe("polite-http SSRF & URL guards", () => {
     ]);
 
     let singleV6: { address: unknown; family: unknown } | undefined;
-    lookup("remotive.com", { family: 6 }, (_err, address, family) => {
+    lookup("dealls.com", { family: 6 }, (_err, address, family) => {
       singleV6 = { address, family };
     });
     expect(singleV6).toEqual({
@@ -400,7 +400,7 @@ describe("polite-http SSRF & URL guards", () => {
 
     const v4OnlyLookup = createPinnedLookup([{ address: "93.184.216.34", family: 4 }]);
     let v6Err: NodeJS.ErrnoException | null = null;
-    v4OnlyLookup("remotive.com", { family: 6 }, (err) => {
+    v4OnlyLookup("dealls.com", { family: 6 }, (err) => {
       v6Err = err;
     });
     expect(v6Err).toBeInstanceOf(SsrfBlockedError);
@@ -411,8 +411,8 @@ describe("polite-http SSRF & URL guards", () => {
     undiciMockState.lastLookup = undefined;
     undiciMockState.closed = false;
 
-    const res = await politeFetch("https://remotive.com/api/remote-jobs", {
-      allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+    const res = await politeFetch("https://dealls.com/api/jobs", {
+      allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
       delayMs: 0,
       dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
     });
@@ -426,14 +426,14 @@ describe("polite-http SSRF & URL guards", () => {
 
     let pinnedRecords: unknown;
     const capturedLookup = undiciMockState.lastLookup as ((...args: unknown[]) => void) | undefined;
-    capturedLookup?.("remotive.com", { all: true }, (_err: unknown, addresses: unknown) => {
+    capturedLookup?.("dealls.com", { all: true }, (_err: unknown, addresses: unknown) => {
       pinnedRecords = addresses;
     });
     expect(pinnedRecords).toEqual([{ address: "93.184.216.34", family: 4 }]);
 
     await expect(
-      politeFetch("https://remotive.com/api/remote-jobs", {
-        allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      politeFetch("https://dealls.com/api/jobs", {
+        allowedHosts: PORTAL_HOST_ALLOWLIST.dealls,
         delayMs: 0,
         dnsLookup: async () => [{ address: "169.254.169.254", family: 4 }],
       }),
@@ -445,8 +445,8 @@ describe("polite-http SSRF & URL guards", () => {
     const start = performance.now();
     expect(() =>
       validateScraperUrl(
-        `https://remotive.com${".".repeat(50_000)}/api`,
-        PORTAL_HOST_ALLOWLIST.remotive,
+        `https://dealls.com${".".repeat(50_000)}/api`,
+        PORTAL_HOST_ALLOWLIST.dealls,
       ),
     ).not.toThrow();
     expect(performance.now() - start).toBeLessThan(50);

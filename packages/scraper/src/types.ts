@@ -20,10 +20,9 @@ export type {
   WorkMode,
 };
 
-export type PortalKey = "glints" | "karirhub" | "techinasia" | "kalibrr" | "dealls" | "remotive";
+export type PortalKey = "glints" | "karirhub" | "techinasia" | "kalibrr" | "dealls";
 
 export const PORTAL_KEYS: readonly PortalKey[] = [
-  "remotive",
   "karirhub",
   "kalibrr",
   "dealls",

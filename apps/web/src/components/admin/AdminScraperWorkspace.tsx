@@ -60,7 +60,6 @@ const PORTAL_SELECT_OPTIONS: ReadonlyArray<{ value: AdminPortalFilter; label: st
   { value: "techinasia", label: "Tech in Asia" },
   { value: "kalibrr", label: "Kalibrr" },
   { value: "dealls", label: "Dealls" },
-  { value: "remotive", label: "Remotive" },
 ];
 
 const RUN_STATUS_SELECT_OPTIONS: ReadonlyArray<{ value: AdminRunStatusFilter; label: string }> = [
@@ -432,7 +431,7 @@ export function AdminScraperWorkspace({
                 Status &amp; Sinkronisasi Scraper
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-[#5B6779]">
-                Pantau kesehatan 6 portal lowongan, picu sinkronisasi manual, dan tinjau riwayat
+                Pantau kesehatan 5 portal lowongan, picu sinkronisasi manual, dan tinjau riwayat
                 eksekusi scraper secara real-time.
               </p>
             </div>
@@ -571,7 +570,7 @@ export function AdminScraperWorkspace({
             <p className="tnum-strict mt-2 text-3xl font-extrabold tracking-tight">
               {statusSummary.totalActiveJobs}
             </p>
-            <p className="mt-1 text-xs text-[#CCFBF1]">Tersebar di 6 portal karier Indonesia</p>
+            <p className="mt-1 text-xs text-[#CCFBF1]">Tersebar di 5 portal karier Indonesia</p>
           </div>
 
           <div className="rounded-[14px] border border-[#E5E7EB] bg-white p-5 shadow-card">
@@ -599,11 +598,11 @@ export function AdminScraperWorkspace({
           </div>
         </section>
 
-        {/* 6-Portal Health Overview Grid */}
-        <section aria-label="Kesehatan 6 portal lowongan">
+        {/* 5-Portal Health Overview Grid */}
+        <section aria-label="Kesehatan 5 portal lowongan">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-[#111827] sm:text-lg">
-              Ringkasan Kesehatan 6 Portal
+              Ringkasan Kesehatan 5 Portal
             </h2>
             <Link
               href="/status"

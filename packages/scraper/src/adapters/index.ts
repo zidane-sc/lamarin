@@ -3,11 +3,9 @@ import { deallsAdapter } from "./dealls";
 import { glintsAdapter } from "./glints";
 import { kalibrrAdapter } from "./kalibrr";
 import { karirhubAdapter } from "./karirhub";
-import { remotiveAdapter } from "./remotive";
 import { techinasiaAdapter } from "./techinasia";
 
 export const ADAPTERS: Readonly<Record<PortalKey, JobScraperAdapter>> = {
-  remotive: remotiveAdapter,
   karirhub: karirhubAdapter,
   kalibrr: kalibrrAdapter,
   dealls: deallsAdapter,
@@ -49,11 +47,4 @@ export function parsePortalList(raw: string | undefined | null): PortalKey[] {
   return parsed.length > 0 ? parsed : [...PORTAL_KEYS];
 }
 
-export {
-  deallsAdapter,
-  glintsAdapter,
-  kalibrrAdapter,
-  karirhubAdapter,
-  remotiveAdapter,
-  techinasiaAdapter,
-};
+export { deallsAdapter, glintsAdapter, kalibrrAdapter, karirhubAdapter, techinasiaAdapter };

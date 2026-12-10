@@ -6,7 +6,6 @@ export {
   kalibrrAdapter,
   karirhubAdapter,
   parsePortalList,
-  remotiveAdapter,
   techinasiaAdapter,
 } from "./adapters/index";
 export {

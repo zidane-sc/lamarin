@@ -28,7 +28,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Cara Kerja AI & Pencocokan — LamarIn",
   description:
-    "Pelajari alur 3 tahap AI CV Review, formula transparan kecocokan lowongan 45 / 35 / 20, integrasi 6 portal karier Indonesia, dan komitmen privasi LamarIn.",
+    "Pelajari alur 3 tahap AI CV Review, formula transparan kecocokan lowongan 45 / 35 / 20, integrasi 5 portal karier Indonesia, dan komitmen privasi LamarIn.",
   alternates: { canonical: "/cara-kerja" },
   openGraph: {
     title: "Cara Kerja AI & Pencocokan — LamarIn",
@@ -118,8 +118,6 @@ const PORTAL_DESCRIPTIONS: Readonly<Record<(typeof PORTAL_KEYS)[number], string>
     "Lowongan terkurasi dari perusahaan korporat dan teknologi untuk berbagai jenjang pengalaman karier.",
   dealls:
     "Lowongan profesional, management trainee, program magang, hingga peran spesialis lintas bidang di Indonesia.",
-  remotive:
-    "Peluang kerja jarak jauh internasional bagi talenta teknologi, desain, dan produk yang siap remote.",
 };
 
 const HITL_PRINCIPLES = [
@@ -420,10 +418,10 @@ export default async function CaraKerjaPage() {
                 id="portals-heading"
                 className="mt-2.5 text-2xl font-bold tracking-tight text-[#111827]"
               >
-                <span className="tnum-strict">6</span> Portal Lowongan Terintegrasi
+                <span className="tnum-strict">5</span> Portal Lowongan Terintegrasi
               </h2>
               <p className="mt-1.5 text-sm leading-relaxed text-[#5B6779]">
-                Katalog menghimpun lowongan dari enam portal resmi lengkap dengan tautan langsung ke
+                Katalog menghimpun lowongan dari lima portal resmi lengkap dengan tautan langsung ke
                 halaman lamaran asli. Ketersediaan langsung masing-masing sumber dapat dipantau
                 setiap saat di halaman status.
               </p>
@@ -437,7 +435,7 @@ export default async function CaraKerjaPage() {
                 className: "min-h-[44px] w-full shrink-0 sm:w-auto",
               })}
             >
-              <span>Pantau Status 6 Portal</span>
+              <span>Pantau Status 5 Portal</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>

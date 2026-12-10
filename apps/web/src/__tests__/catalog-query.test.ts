@@ -219,7 +219,7 @@ describe("catalog query parser & formatters", () => {
         id: "9",
         title: "Product Ops",
         companyName: "PT F",
-        sourcePortal: "remotive",
+        sourcePortal: "techinasia",
         categoryCluster: "product-ops",
       },
     ];

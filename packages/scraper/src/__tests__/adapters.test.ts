@@ -6,7 +6,6 @@ import {
   kalibrrAdapter,
   karirhubAdapter,
   parsePortalList,
-  remotiveAdapter,
   techinasiaAdapter,
 } from "../adapters/index";
 import { clampAdapterLimit, isIndonesiaEligibleRemoteLocation } from "../adapters/shared";
@@ -21,51 +20,11 @@ const NOOP_LOGGER = {
 };
 
 describe("portal adapters & registry", () => {
-  it("registers all 6 portals and validates portal list parsing", () => {
+  it("registers all 5 portals and validates portal list parsing", () => {
     expect(Object.keys(ADAPTERS).sort()).toEqual([...PORTAL_KEYS].sort());
     expect(parsePortalList(undefined)).toEqual([...PORTAL_KEYS]);
-    expect(parsePortalList("remotive, dealls, remotive")).toEqual(["remotive", "dealls"]);
-    expect(() => parsePortalList("remotive,unknown_portal")).toThrow(/Unknown portal key/);
-  });
-
-  it("remotiveAdapter parses jobs and strips query params on canonical sourceUrl", async () => {
-    const fetchMock = vi.fn<typeof fetch>(
-      async () =>
-        new Response(
-          JSON.stringify({
-            jobs: [
-              {
-                id: 9988,
-                url: "https://remotive.com/remote-jobs/software-dev/backend-go-9988?utm_source=api",
-                title: "Backend Go Engineer",
-                company_name: "Global Remote Labs",
-                category: "Software Development",
-                tags: ["golang", "postgresql"],
-                job_type: "full_time",
-                candidate_required_location: "Worldwide",
-                salary: "$4k - $6k",
-                description: "<p>Build backend services in Go and PostgreSQL.</p>",
-              },
-            ],
-          }),
-          { status: 200 },
-        ),
-    );
-
-    const res = await remotiveAdapter.fetchJobs({
-      limit: 5,
-      requestDelayMs: 0,
-      fetchImpl: fetchMock,
-      dnsLookup: PUBLIC_DNS,
-      logger: NOOP_LOGGER,
-    });
-
-    expect(res.status).toBe("success");
-    expect(res.jobs).toHaveLength(1);
-    expect(res.jobs[0]?.externalId).toBe("9988");
-    expect(res.jobs[0]?.sourceUrl).toBe(
-      "https://remotive.com/remote-jobs/software-dev/backend-go-9988",
-    );
+    expect(parsePortalList("kalibrr, dealls, kalibrr")).toEqual(["kalibrr", "dealls"]);
+    expect(() => parsePortalList("kalibrr,unknown_portal")).toThrow(/Unknown portal key/);
   });
 
   it("karirhubAdapter builds canonical slug-id URL, resolves v2 city UUIDs, and synthesizes description when missing", async () => {
@@ -729,63 +688,13 @@ describe("portal adapters & registry", () => {
     expect(res.jobs[1]?.employmentTypeHint).toBe("Magang");
   });
 
-  it("remotiveAdapter filters out region-locked non-Indonesia jobs while keeping Worldwide/APAC/Indonesia", async () => {
+  it("isIndonesiaEligibleRemoteLocation filters out region-locked non-Indonesia locations while keeping Worldwide/APAC/Indonesia", () => {
     expect(isIndonesiaEligibleRemoteLocation("Worldwide")).toBe(true);
     expect(isIndonesiaEligibleRemoteLocation("LATAM, Europe, APAC")).toBe(true);
     expect(isIndonesiaEligibleRemoteLocation("Indonesia, Remote")).toBe(true);
     expect(isIndonesiaEligibleRemoteLocation(null)).toBe(true);
     expect(isIndonesiaEligibleRemoteLocation("USA, Canada")).toBe(false);
     expect(isIndonesiaEligibleRemoteLocation("Europe, EMEA, Germany")).toBe(false);
-
-    const fetchMock = vi.fn<typeof fetch>(
-      async () =>
-        new Response(
-          JSON.stringify({
-            jobs: [
-              {
-                id: 1,
-                title: "US Content Reviewer",
-                company_name: "US Co",
-                candidate_required_location: "USA",
-                job_type: "part_time",
-              },
-              {
-                id: 2,
-                title: "EMEA Support Specialist",
-                company_name: "EU Co",
-                candidate_required_location: "Europe, EMEA, Germany",
-                job_type: "full_time",
-              },
-              {
-                id: 3,
-                title: "Fullstack Engineer",
-                company_name: "Global Co",
-                candidate_required_location: "Worldwide",
-                job_type: "full_time",
-              },
-              {
-                id: 4,
-                title: "Product Designer",
-                company_name: "APAC Co",
-                candidate_required_location: "LATAM, APAC",
-                job_type: "contract",
-              },
-            ],
-          }),
-          { status: 200 },
-        ),
-    );
-
-    const res = await remotiveAdapter.fetchJobs({
-      limit: 20,
-      requestDelayMs: 0,
-      fetchImpl: fetchMock,
-      dnsLookup: PUBLIC_DNS,
-      logger: NOOP_LOGGER,
-    });
-
-    expect(res.status).toBe("success");
-    expect(res.jobs.map((j) => j.externalId)).toEqual(["3", "4"]);
   });
 
   it("clampAdapterLimit allows scaling up to 7000 and kalibrr/karirhub scale intern, junior, and fresh graduate pagination", async () => {

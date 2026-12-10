@@ -23,19 +23,19 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Status Portal & Kesehatan Katalog — LamarIn",
   description:
-    "Pantau kesehatan 6 portal lowongan kerja Indonesia, sebaran bidang karier aktif, dan riwayat sinkronisasi terbaru di LamarIn.",
+    "Pantau kesehatan 5 portal lowongan kerja Indonesia, sebaran bidang karier aktif, dan riwayat sinkronisasi terbaru di LamarIn.",
   alternates: { canonical: "/status" },
   openGraph: {
     title: "Status Portal & Kesehatan Katalog — LamarIn",
     description:
-      "Pantau kesehatan 6 portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.",
+      "Pantau kesehatan 5 portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.",
     url: "/status",
   },
   twitter: {
     card: "summary_large_image",
     title: "Status Portal & Kesehatan Katalog — LamarIn",
     description:
-      "Pantau kesehatan 6 portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.",
+      "Pantau kesehatan 5 portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.",
   },
 };
 
@@ -171,7 +171,7 @@ export default async function PortalStatusPage() {
               Status Portal &amp; Kesehatan Katalog
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-[#5B6779]">
-              Pantau ketersediaan 6 portal karier Indonesia, sebaran lowongan aktif per bidang, dan
+              Pantau ketersediaan 5 portal karier Indonesia, sebaran lowongan aktif per bidang, dan
               riwayat pembaruan katalog terbaru.
             </p>
           </div>
@@ -242,7 +242,7 @@ export default async function PortalStatusPage() {
             </div>
             <p className="mt-2.5 text-3xl font-extrabold tracking-tight text-[#111827]">
               <span className="tnum-strict">{connectedPortalsCount}</span>{" "}
-              <span className="text-base font-semibold text-[#5B6779]">/ 6</span>
+              <span className="text-base font-semibold text-[#5B6779]">/ 5</span>
             </p>
             <p className="mt-1 text-xs text-[#5B6779]">
               <span className="tnum-strict font-semibold text-[#15803D]">
@@ -266,7 +266,7 @@ export default async function PortalStatusPage() {
           </div>
         </section>
 
-        {/* 6 Portal Status Cards Grid */}
+        {/* 5 Portal Status Cards Grid */}
         <section aria-labelledby="portal-grid-heading" className="space-y-4">
           <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
             <div>
@@ -274,7 +274,7 @@ export default async function PortalStatusPage() {
                 id="portal-grid-heading"
                 className="text-lg font-bold tracking-tight text-[#111827]"
               >
-                Kesehatan 6 Sumber Portal Resmi
+                Kesehatan 5 Sumber Portal Resmi
               </h2>
               <p className="text-xs text-[#5B6779]">
                 Ringkasan jumlah lowongan aktif dan hasil pembaruan terakhir tiap portal.

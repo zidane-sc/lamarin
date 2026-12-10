@@ -613,7 +613,6 @@ describe("jobs & status repositories", () => {
           techinasia: 0,
           kalibrr: 8,
           dealls: 7,
-          remotive: 5,
           topCitiesJson: JSON.stringify([{ city: "Jakarta", count: 20 }]),
         },
       ],
@@ -628,7 +627,7 @@ describe("jobs & status repositories", () => {
     expect(mockState.pgQueries[0]?.sql).toContain("'remote global'");
   });
 
-  it("returns all 6 canonical portals in getPortalStatusSummary with a single scan of public.jobs", async () => {
+  it("returns all 5 canonical portals in getPortalStatusSummary with a single scan of public.jobs", async () => {
     mockState.pgResponses = [
       [
         {
@@ -637,7 +636,7 @@ describe("jobs & status repositories", () => {
           lastGlobalSyncAt: new Date("2026-12-03T00:01:00.000Z"),
           portalsJson: [
             {
-              sourcePortal: "remotive",
+              sourcePortal: "dealls",
               activeJobsCount: 25,
               lastJobSeenAt: "2026-12-03T00:00:00.000Z",
               runId: "33333333-3333-4333-8333-333333333333",
@@ -668,10 +667,10 @@ describe("jobs & status repositories", () => {
     expect(summary.totalActiveJobs).toBe(25);
     expect(summary.totalVectorReadyJobs).toBe(25);
     expect(summary.portals).toHaveLength(CANONICAL_PORTALS.length);
-    const remotive = summary.portals.find((p) => p.portal === "remotive");
+    const dealls = summary.portals.find((p) => p.portal === "dealls");
     const techinasia = summary.portals.find((p) => p.portal === "techinasia");
-    expect(remotive?.activeJobsCount).toBe(25);
-    expect(remotive?.latestRun?.status).toBe("success");
+    expect(dealls?.activeJobsCount).toBe(25);
+    expect(dealls?.latestRun?.status).toBe("success");
     expect(techinasia?.activeJobsCount).toBe(0);
     expect(techinasia?.latestRun).toBeNull();
     expect(summary.clusters.find((c) => c.cluster === "software-it")?.count).toBe(25);
@@ -702,7 +701,7 @@ describe("jobs & status repositories", () => {
               finishedAt: "2026-12-03T02:00:00.000Z",
             },
             {
-              sourcePortal: "remotive",
+              sourcePortal: "dealls",
               activeJobsCount: 10,
               lastJobSeenAt: "2026-12-03T01:40:00.000Z",
               runId: "44444444-4444-4444-8444-444444444444",
@@ -743,7 +742,7 @@ describe("jobs & status repositories", () => {
       {
         id: "44444444-4444-4444-8444-444444444444",
         triggeredBy: "cron",
-        sourcePortal: "remotive",
+        sourcePortal: "dealls",
         status: "success",
         jobsFound: 10,
         jobsInserted: 5,
@@ -773,9 +772,9 @@ describe("jobs & status repositories", () => {
     expect(recentProjection).not.toContain("logsJson");
 
     const glints = publicSummary.portals.find((p) => p.portal === "glints");
-    const remotive = publicSummary.portals.find((p) => p.portal === "remotive");
+    const dealls = publicSummary.portals.find((p) => p.portal === "dealls");
     expect(glints?.latestRun?.hasError).toBe(true);
-    expect(remotive?.latestRun?.hasError).toBe(false);
+    expect(dealls?.latestRun?.hasError).toBe(false);
     expect("errorSummary" in (glints?.latestRun ?? {})).toBe(false);
 
     expect(publicSummary.recentRuns).toHaveLength(2);
@@ -814,8 +813,8 @@ describe("jobs & status repositories", () => {
           },
         },
         {
-          portal: "remotive",
-          displayName: "Remotive",
+          portal: "dealls",
+          displayName: "Dealls",
           activeJobsCount: 0,
           lastJobSeenAt: null,
           latestRun: null,
@@ -844,7 +843,7 @@ describe("jobs & status repositories", () => {
           triggeredBy: "cron",
           triggeredByUserId: null,
           githubRunId: "gh-run-98764",
-          sourcePortal: "remotive",
+          sourcePortal: "dealls",
           status: "success",
           jobsFound: 10,
           jobsInserted: 10,

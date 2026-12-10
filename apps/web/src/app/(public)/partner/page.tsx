@@ -147,7 +147,7 @@ export default function PartnerPage() {
                   className: "min-h-[44px] w-full sm:w-auto",
                 })}
               >
-                <span>Lihat Transparansi 6 Portal</span>
+                <span>Lihat Transparansi 5 Portal</span>
               </Link>
             </div>
           </div>

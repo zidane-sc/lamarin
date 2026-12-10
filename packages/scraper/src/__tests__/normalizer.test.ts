@@ -122,9 +122,9 @@ const JOB_FIXTURES: FixtureExpectation[] = [
   {
     name: "6. Senior DevOps Cloud Kubernetes",
     raw: {
-      sourcePortal: "remotive",
-      externalId: "rm-6",
-      sourceUrl: "https://remotive.com/remote-jobs/devops/senior-sre-6",
+      sourcePortal: "techinasia",
+      externalId: "tia-6",
+      sourceUrl: "https://www.techinasia.com/jobs/senior-sre-6",
       title: "Senior Cloud DevOps / SRE Engineer",
       companyName: "RemoteCloud Corp",
       locationRaw: "Worldwide / Remote",
@@ -422,11 +422,11 @@ const JOB_FIXTURES: FixtureExpectation[] = [
     expectedSkillsIncludes: ["Financial Modeling", "Budgeting", "Audit", "Bookkeeping"],
   },
   {
-    name: "23. Remote English Backend Python Engineer (Remotive)",
+    name: "23. Remote English Backend Python Engineer",
     raw: {
-      sourcePortal: "remotive",
-      externalId: "rm-23",
-      sourceUrl: "https://remotive.com/remote-jobs/software-dev/python-backend-23",
+      sourcePortal: "techinasia",
+      externalId: "tia-23",
+      sourceUrl: "https://www.techinasia.com/jobs/python-backend-23",
       title: "Mid-Level Python Backend Developer",
       companyName: "GlobalTech Remote",
       locationRaw: "Worldwide",
@@ -853,9 +853,6 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
     ).toBe(true);
     expect(
       isForeignLocationJob({ sourcePortal: "kalibrr", locationRaw: "Jakarta, Indonesia" }),
-    ).toBe(false);
-    expect(
-      isForeignLocationJob({ sourcePortal: "remotive", locationRaw: "Manila, Philippines" }),
     ).toBe(false);
 
     expect(isOutOfScopeJobListing({ title: "Dokter Gigi" })).toBe(true);

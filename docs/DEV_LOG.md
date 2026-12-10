@@ -269,4 +269,14 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
     - Klik switch menjadi `Terapkan Preferensi` (`aria-checked="false"`) → URL berubah ke `/jobs?prefs=off`, `Populer:` kembali tampil, reload halaman tetap mempertahankan status nonaktif (`aria-checked="false"`).
     - Klik tab `Data & Analytics` → badge `Disesuaikan` tampil, klik ulang switch mengembalikan seluruh filter preferensi (`aria-checked="true"`). Hasil akhir: `0` console error, `0` page error, `0` response `5xx`.
 
+---
+
+## Pembaruan — Penghapusan Portal Remotive (`2026-12-11`)
+- **Ringkasan Perubahan:**
+  - **Scraper & CI (`@lamarin/scraper`, `.github/workflows/scrape-jobs.yml`):** Menghapus `packages/scraper/src/adapters/remotive.ts`, menghapus `remotive` dari `PortalKey`/`PORTAL_KEYS`, `ADAPTERS`, `PORTAL_HOST_ALLOWLIST`, `pipeline.ts`, `classifier.ts`, `index.ts`, serta workflow input `scrape-jobs.yml`, dan memperbarui seluruh unit test (`adapters.test.ts`, `polite-http.test.ts`, `normalizer.test.ts`, `cli.test.ts`, `pipeline.test.ts`).
+  - **Database Repository (`@lamarin/db`):** Menghapus `remotive` dari `CANONICAL_PORTALS` (`status.ts`), `getCatalogFacets()` (`jobs.ts`), dan `jobs-status.test.ts`.
+  - **Web UI & API (`apps/web`):** Menghapus `remotive` dari `PORTAL_KEYS`/`PORTAL_LABELS` (`format.ts`), `ADMIN_PORTAL_VALUES`/`ADMIN_JOB_PORTAL_VALUES` (`lib/admin/types.ts`), `PATCH /api/admin/jobs/[id]`, `AdminScraperWorkspace.tsx`, `CatalogSectionServer.tsx`, halaman publik (`/`, `/jobs`, `/cara-kerja`, `/status`, `/tim`, `/feedback`, `/partner`), `/admin/scraper`, dan menyelaraskan copy jumlah portal dari `6` menjadi `5` (`Glints`, `Karirhub`, `Tech in Asia`, `Kalibrr`, `Dealls`), serta memperbarui `catalog-query.test.ts` & `unified-jobs-ai-nav.test.ts`.
+  - **Dokumentasi:** Memperbarui `docs/PRD.md`, `docs/TECHNICAL_PLAN.md`, `docs/DESIGN.md`, dan `docs/task-queue.md` ke 5 portal aktif.
+- **Verifikasi:** `pnpm lint` (`392` file), `pnpm typecheck` (`4/4` paket), dan `pnpm test` (`58` file, `661` tests: `169` db, `86` ai, `102` scraper, `304` web) lulus 0 error.
+
 

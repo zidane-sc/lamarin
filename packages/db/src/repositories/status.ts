@@ -14,7 +14,6 @@ export const CANONICAL_PORTALS = [
   { key: "techinasia", name: "Tech in Asia" },
   { key: "kalibrr", name: "Kalibrr" },
   { key: "dealls", name: "Dealls" },
-  { key: "remotive", name: "Remotive" },
 ] as const;
 
 export interface PortalHealthDto {

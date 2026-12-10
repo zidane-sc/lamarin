@@ -373,7 +373,6 @@ describe("scraper pipeline & deduplication", () => {
 
     const archiveCalls: Array<{ portal: PortalKey; days: number }> = [];
     const activeCountByPortal: Record<PortalKey, number> = {
-      remotive: 50,
       karirhub: 50,
       kalibrr: 50,
       glints: 0,
@@ -390,7 +389,7 @@ describe("scraper pipeline & deduplication", () => {
 
     const summary = await runScraperPipeline(
       {
-        portals: ["remotive", "karirhub", "kalibrr", "glints", "techinasia", "dealls"],
+        portals: ["karirhub", "kalibrr", "glints", "techinasia", "dealls"],
         limit: 20,
         skipEmbedding: true,
         logger: NOOP_LOGGER,
@@ -399,20 +398,13 @@ describe("scraper pipeline & deduplication", () => {
       {
         store,
         adapters: {
-          // 1. Failed -> MUST NOT archive
-          remotive: makeAdapter("remotive", async () => ({
-            status: "failed",
-            warnings: ["Upstream 500"],
-            errorSummary: "HTTP 500",
-            jobs: [],
-          })),
-          // 2. Empty success -> MUST NOT archive
+          // 1. Empty success -> MUST NOT archive
           karirhub: makeAdapter("karirhub", async () => ({
             status: "success",
             warnings: [],
             jobs: [],
           })),
-          // 3. Partial -> MUST NOT archive
+          // 2. Partial -> MUST NOT archive
           kalibrr: makeAdapter("kalibrr", async () => ({
             status: "partial",
             warnings: ["Only partial page"],
@@ -423,7 +415,7 @@ describe("scraper pipeline & deduplication", () => {
               }),
             ),
           })),
-          // 4. activeCount === 0 -> MUST NOT archive (nothing active in DB yet)
+          // 3. activeCount === 0 -> MUST NOT archive (nothing active in DB yet)
           glints: makeAdapter("glints", async () => ({
             status: "success",
             warnings: [],
@@ -434,7 +426,7 @@ describe("scraper pipeline & deduplication", () => {
               }),
             ),
           })),
-          // 5. Healthy success below ceil(min(20, 100) * 0.3) = 6 -> MUST NOT archive
+          // 4. Healthy success below ceil(min(20, 100) * 0.3) = 6 -> MUST NOT archive
           techinasia: makeAdapter("techinasia", async () => ({
             status: "success",
             warnings: [],
@@ -445,7 +437,7 @@ describe("scraper pipeline & deduplication", () => {
               }),
             ),
           })),
-          // 6. Healthy success meeting threshold (6 >= ceil(min(20, 20) * 0.3) = 6) -> MUST archive
+          // 5. Healthy success meeting threshold (6 >= ceil(min(20, 20) * 0.3) = 6) -> MUST archive
           dealls: makeAdapter("dealls", async () => ({
             status: "success",
             warnings: [],
@@ -628,7 +620,7 @@ describe("scraper pipeline & deduplication", () => {
 
     const summary = await runScraperPipeline(
       {
-        portals: ["glints", "remotive"],
+        portals: ["glints", "dealls"],
         limit: 10,
         skipEmbedding: true,
         logger: NOOP_LOGGER,
@@ -640,13 +632,13 @@ describe("scraper pipeline & deduplication", () => {
           glints: makeAdapter("glints", async () => {
             throw new Error("Network exploded");
           }),
-          remotive: makeAdapter("remotive", async () => ({
+          dealls: makeAdapter("dealls", async () => ({
             status: "success",
             warnings: [],
             jobs: [
               makeRawJob(1, {
-                sourcePortal: "remotive",
-                sourceUrl: "https://remotive.com/remote-jobs/dev/1",
+                sourcePortal: "dealls",
+                sourceUrl: "https://dealls.com/loker/dev-1~co",
               }),
             ],
           })),
@@ -657,7 +649,7 @@ describe("scraper pipeline & deduplication", () => {
     expect(summary.portals[0]?.portal).toBe("glints");
     expect(summary.portals[0]?.status).toBe("failed");
     expect(summary.portals[0]?.errorSummary).toContain("Network exploded");
-    expect(summary.portals[1]?.portal).toBe("remotive");
+    expect(summary.portals[1]?.portal).toBe("dealls");
     expect(summary.portals[1]?.status).toBe("success");
     expect(summary.totalInserted).toBe(1);
     expect(store.finishScrapeRun).toHaveBeenCalledTimes(2);
@@ -1102,7 +1094,7 @@ describe("scraper pipeline & deduplication", () => {
     expect(res).toEqual({ scanned: 250, updated: 100, failed: 150 });
   });
 
-  it("runScraperPipeline skips foreign-location non-remotive listings before normalizing or upserting", async () => {
+  it("runScraperPipeline skips foreign-location listings before normalizing or upserting", async () => {
     const upsertedTitles: string[] = [];
     const store = createMockStore({
       upsertJobs: vi.fn(async (records) => {
@@ -1328,7 +1320,7 @@ describe("scraper pipeline & deduplication", () => {
 
     const summary = await runScraperPipeline(
       {
-        portals: ["remotive"],
+        portals: ["techinasia"],
         limit: 5,
         skipEmbedding: true,
         logger: NOOP_LOGGER,
@@ -1337,14 +1329,14 @@ describe("scraper pipeline & deduplication", () => {
       {
         store,
         adapters: {
-          remotive: makeAdapter("remotive", async () => ({
-            portal: "remotive",
+          techinasia: makeAdapter("techinasia", async () => ({
+            portal: "techinasia",
             status: "success",
             jobs: [
               {
-                sourcePortal: "remotive",
-                externalId: "rem-exp-1",
-                sourceUrl: "https://remotive.com/remote-jobs/software-dev/test-exp-1",
+                sourcePortal: "techinasia",
+                externalId: "tia-exp-1",
+                sourceUrl: "https://www.techinasia.com/jobs/test-exp-1",
                 title: "Junior Backend Engineer",
                 companyName: "Remote Co",
                 locationRaw: "Worldwide",

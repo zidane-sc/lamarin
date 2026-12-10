@@ -598,9 +598,6 @@ export function isForeignLocationJob(input: {
   locationRaw?: string | null;
   city?: string | null;
 }): boolean {
-  if (input.sourcePortal === "remotive") {
-    return false;
-  }
   const locationRaw = (input.locationRaw ?? "").trim();
   const city = (input.city ?? "").trim();
   if (/\bindonesia\b/i.test(locationRaw)) {

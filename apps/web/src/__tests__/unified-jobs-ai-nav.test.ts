@@ -86,7 +86,6 @@ const EMPTY_FACETS: CatalogFacetsDto = {
     techinasia: 2,
     kalibrr: 2,
     dealls: 2,
-    remotive: 0,
   },
   withSalaryCount: 6,
   topCities: [{ city: "Jakarta", count: 8 }],

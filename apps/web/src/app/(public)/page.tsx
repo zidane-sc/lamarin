@@ -15,19 +15,19 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "LamarIn — Agregator Lowongan Kerja & AI CV Review Indonesia",
   description:
-    "Temukan lowongan kerja lintas jenjang dari 6 portal karier Indonesia, evaluasi CV berbasis AI, dan pantau lamaran dalam satu platform.",
+    "Temukan lowongan kerja lintas jenjang dari 5 portal karier Indonesia, evaluasi CV berbasis AI, dan pantau lamaran dalam satu platform.",
   alternates: { canonical: "/" },
   openGraph: {
     title: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
     description:
-      "Katalog lowongan kerja lintas jenjang dari 6 portal Indonesia, evaluasi CV 4 bagian, dan pelacak lamaran pribadi.",
+      "Katalog lowongan kerja lintas jenjang dari 5 portal Indonesia, evaluasi CV 4 bagian, dan pelacak lamaran pribadi.",
     url: "/",
   },
   twitter: {
     card: "summary_large_image",
     title: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
     description:
-      "Katalog lowongan kerja dari 6 portal Indonesia, evaluasi CV berbasis AI, dan tracker lamaran.",
+      "Katalog lowongan kerja dari 5 portal Indonesia, evaluasi CV berbasis AI, dan tracker lamaran.",
   },
 };
 
@@ -118,9 +118,9 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
         <div className="mx-auto grid w-full max-w-[1640px] items-center gap-8 px-4 py-7 sm:px-5 sm:py-9 lg:grid-cols-12 lg:gap-10 lg:px-6 lg:py-10">
           <div className="min-w-0 lg:col-span-6">
             <Chip variant="teal" className="max-w-full py-1 leading-snug">
-              <span className="sm:hidden">6 Portal Karier Indonesia</span>
+              <span className="sm:hidden">5 Portal Karier Indonesia</span>
               <span className="hidden sm:inline">
-                6 Portal Indonesia · Glints · Karirhub · Tech in Asia · Kalibrr · Dealls · Remotive
+                5 Portal Indonesia · Glints · Karirhub · Tech in Asia · Kalibrr · Dealls
               </span>
             </Chip>
 
@@ -130,7 +130,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
             </h1>
 
             <p className="mt-3.5 max-w-2xl text-sm leading-relaxed text-[#334155] sm:text-[16.5px]">
-              Himpun lowongan kerja terkurasi dari 6 portal karier Indonesia dalam satu tempat—mulai
+              Himpun lowongan kerja terkurasi dari 5 portal karier Indonesia dalam satu tempat—mulai
               dari magang, fresh graduate, hingga profesional. Evaluasi kesiapan CV kamu secara
               transparan dan temukan peluang paling pas.
             </p>

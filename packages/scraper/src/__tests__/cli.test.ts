@@ -8,7 +8,7 @@ describe("scraper CLI argument parsing and dispatch", () => {
   it("parses default run command and flags", () => {
     expect(parseCliArgs([])).toEqual({
       command: "run",
-      portals: ["remotive", "karirhub", "kalibrr", "dealls", "glints", "techinasia"],
+      portals: ["karirhub", "kalibrr", "dealls", "glints", "techinasia"],
       limit: DEFAULT_PIPELINE_LIMIT,
       dryRun: false,
       skipEmbedding: false,

@@ -16,12 +16,7 @@ import {
   type WorkMode,
 } from "@lamarin/db";
 import { ADAPTERS } from "./adapters/index";
-import {
-  isIndonesiaEligibleRemoteLocation,
-  MAX_PER_COMPANY_PER_PORTAL,
-  trimChar,
-  trimTrailingChar,
-} from "./adapters/shared";
+import { MAX_PER_COMPANY_PER_PORTAL, trimChar, trimTrailingChar } from "./adapters/shared";
 import {
   buildSummaryShort,
   classifyCategoryCluster,
@@ -353,10 +348,6 @@ export function planLegacyActiveJobCleanups(activeRows: readonly LegacyCleanupCa
       archiveIds.push(row.id);
       continue;
     }
-    if (row.sourcePortal === "remotive" && !isIndonesiaEligibleRemoteLocation(row.locationRaw)) {
-      archiveIds.push(row.id);
-      continue;
-    }
     if (
       row.workMode !== "remote" &&
       row.city !== null &&
@@ -378,18 +369,10 @@ export function planLegacyActiveJobCleanups(activeRows: readonly LegacyCleanupCa
       continue;
     }
 
-    const normalizedRemotiveCity =
-      row.sourcePortal === "remotive" && row.locationRaw
-        ? normalizeCity(row.locationRaw, row.workMode)
-        : null;
-    const normalizedLocationCity =
-      row.sourcePortal !== "remotive" && row.locationRaw
-        ? normalizeCity(row.locationRaw, row.workMode)
-        : null;
-    const fixedCity =
-      normalizedRemotiveCity ??
-      normalizedLocationCity ??
-      (row.city ? formatCityDisplayName(row.city) : null);
+    const normalizedLocationCity = row.locationRaw
+      ? normalizeCity(row.locationRaw, row.workMode)
+      : null;
+    const fixedCity = normalizedLocationCity ?? (row.city ? formatCityDisplayName(row.city) : null);
 
     const badgeEmpLine =
       row.descriptionRaw.match(/-\s*Tipe Pekerjaan:\s*([^\n]+)/i)?.[1]?.trim() ?? "";
