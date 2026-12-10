@@ -333,6 +333,7 @@ export const kalibrrAdapter: JobScraperAdapter = {
     let sawAnyOk = false;
     let lastErrorStatus: string | null = null;
     let consecutiveEmptyGeneral = 0;
+    let consecutiveHttpErrors = 0;
 
     const pushIfWithinCompanyCap = (record: RawScrapedJob): boolean => {
       const compKey = record.companyName.trim().toLowerCase();
@@ -359,7 +360,7 @@ export const kalibrrAdapter: JobScraperAdapter = {
         const response = await politeFetch(endpoint, {
           allowedHosts: this.allowedHosts,
           timeoutMs: options.timeoutMs,
-          delayMs: options.requestDelayMs ?? ([450, 850] as const),
+          delayMs: options.requestDelayMs ?? ([600, 1100] as const),
           fetchImpl: options.fetchImpl,
           dnsLookup: options.dnsLookup,
           logger: options.logger,
@@ -368,10 +369,20 @@ export const kalibrrAdapter: JobScraperAdapter = {
         if (!response.ok) {
           lastErrorStatus = `HTTP ${response.status}`;
           warnings.push(`Kalibrr returned HTTP ${response.status}`);
+          consecutiveHttpErrors += 1;
+          if (
+            response.status === 403 ||
+            response.status === 429 ||
+            response.status === 503 ||
+            consecutiveHttpErrors >= 3
+          ) {
+            break;
+          }
           continue;
         }
 
         sawAnyOk = true;
+        consecutiveHttpErrors = 0;
         const json: unknown = await response.json();
         const envelope = kalibrrEnvelopeSchema.safeParse(json);
         if (!envelope.success || envelope.data.jobs.length === 0) {

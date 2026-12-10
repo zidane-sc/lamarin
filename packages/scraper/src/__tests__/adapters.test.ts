@@ -1347,4 +1347,86 @@ describe("portal adapters & registry", () => {
     expect(tiaJobs).toHaveLength(1);
     expect(tiaJobs[0]?.expiresAt).toBe("2027-01-10T00:00:00Z");
   });
+
+  it("parses Glints __NEXT_DATA__ structured payload, filters closed jobs, and maps company/salary/postedAt cleanly", async () => {
+    const nextDataPayload = {
+      props: {
+        pageProps: {
+          initialJobs: {
+            jobsInPage: [
+              {
+                id: "gl-open-1",
+                title: "Full Stack Engineer",
+                status: "OPEN",
+                createdAt: "2026-12-08T09:00:00.000Z",
+                type: "FULL_TIME",
+                workArrangementOption: "HYBRID",
+                educationLevel: "BACHELOR_DEGREE",
+                shouldShowSalary: true,
+                minYearsOfExperience: 1,
+                maxYearsOfExperience: 3,
+                company: { name: "PT Awan Nusantara" },
+                salaries: [
+                  {
+                    salaryMode: "MONTH",
+                    minAmount: 7000000,
+                    maxAmount: 9500000,
+                    CurrencyCode: "IDR",
+                  },
+                ],
+                location: {
+                  formattedName: "Tebet",
+                  parents: [
+                    { level: 3, formattedName: "Jakarta Selatan" },
+                    { level: 2, formattedName: "DKI Jakarta" },
+                  ],
+                },
+                hierarchicalJobCategory: {
+                  name: "Full Stack Developer",
+                  parents: [{ name: "Computer & Software" }],
+                },
+                skills: [{ skill: { name: "TypeScript" } }, { skill: { name: "React" } }],
+              },
+              {
+                id: "gl-closed-2",
+                title: "Closed Role",
+                status: "CLOSED",
+                company: { name: "PT Tutup" },
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const html = `
+      <html><body>
+        <a href="/id/opportunities/jobs/full-stack-engineer/gl-open-1">Link</a>
+        <script id="__NEXT_DATA__" type="application/json">${JSON.stringify(nextDataPayload)}</script>
+      </body></html>
+    `;
+
+    const res = await glintsAdapter.fetchJobs({
+      limit: 5,
+      requestDelayMs: 0,
+      fetchImpl: vi.fn<typeof fetch>(async () => new Response(html, { status: 200 })),
+      dnsLookup: PUBLIC_DNS,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0]).toMatchObject({
+      externalId: "gl-open-1",
+      sourceUrl: "https://glints.com/id/opportunities/jobs/full-stack-engineer/gl-open-1",
+      title: "Full Stack Engineer",
+      companyName: "PT Awan Nusantara",
+      locationRaw: "Jakarta Selatan, DKI Jakarta",
+      salaryMin: 7_000_000,
+      salaryMax: 9_500_000,
+      salaryCurrency: "IDR",
+      rawSkills: ["TypeScript", "React"],
+      postedAt: "2026-12-08T09:00:00.000Z",
+    });
+  });
 });

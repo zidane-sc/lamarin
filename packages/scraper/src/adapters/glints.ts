@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { z } from "zod";
 import { isOutOfScopeJobListing } from "../normalizer/classifier";
 import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
@@ -7,7 +8,7 @@ import type {
   JobScraperAdapter,
   RawScrapedJob,
 } from "../types";
-import { clampAdapterLimit, sanitizeSlugSegment } from "./shared";
+import { clampAdapterLimit, firstNonEmpty, sanitizeSlugSegment } from "./shared";
 
 const CHALLENGE_MARKERS = [
   "cf-browser-verification",
@@ -174,8 +175,353 @@ function parseGlintsMetaAndSkills(rawTags: readonly string[]): {
   };
 }
 
+const glintsNextLocationParentSchema = z
+  .object({
+    name: z.string().optional().nullable(),
+    formattedName: z.string().optional().nullable(),
+    level: z.number().optional().nullable(),
+  })
+  .passthrough();
+
+const glintsNextJobSchema = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    status: z.string().optional().nullable(),
+    createdAt: z.string().optional().nullable(),
+    updatedAt: z.string().optional().nullable(),
+    type: z.string().optional().nullable(),
+    workArrangementOption: z.string().optional().nullable(),
+    educationLevel: z.string().optional().nullable(),
+    shouldShowSalary: z.boolean().optional().nullable(),
+    minYearsOfExperience: z.number().optional().nullable(),
+    maxYearsOfExperience: z.number().optional().nullable(),
+    company: z
+      .object({
+        name: z.string().optional().nullable(),
+        brandName: z.string().optional().nullable(),
+      })
+      .passthrough()
+      .optional()
+      .nullable(),
+    salaries: z
+      .array(
+        z
+          .object({
+            salaryMode: z.string().optional().nullable(),
+            minAmount: z.union([z.number(), z.string()]).optional().nullable(),
+            maxAmount: z.union([z.number(), z.string()]).optional().nullable(),
+            CurrencyCode: z.string().optional().nullable(),
+          })
+          .passthrough(),
+      )
+      .optional()
+      .nullable(),
+    city: z
+      .object({
+        name: z.string().optional().nullable(),
+      })
+      .passthrough()
+      .optional()
+      .nullable(),
+    citySubDivision: z
+      .object({
+        name: z.string().optional().nullable(),
+      })
+      .passthrough()
+      .optional()
+      .nullable(),
+    country: z
+      .object({
+        name: z.string().optional().nullable(),
+        code: z.string().optional().nullable(),
+      })
+      .passthrough()
+      .optional()
+      .nullable(),
+    location: z
+      .object({
+        name: z.string().optional().nullable(),
+        formattedName: z.string().optional().nullable(),
+        level: z.number().optional().nullable(),
+        parents: z.array(glintsNextLocationParentSchema).optional().nullable(),
+      })
+      .passthrough()
+      .optional()
+      .nullable(),
+    hierarchicalJobCategory: z
+      .object({
+        name: z.string().optional().nullable(),
+        parents: z
+          .array(z.object({ name: z.string().optional().nullable() }).passthrough())
+          .optional()
+          .nullable(),
+      })
+      .passthrough()
+      .optional()
+      .nullable(),
+    skills: z
+      .array(
+        z
+          .object({
+            skill: z
+              .object({
+                name: z.string().optional().nullable(),
+              })
+              .passthrough()
+              .optional()
+              .nullable(),
+          })
+          .passthrough(),
+      )
+      .optional()
+      .nullable(),
+  })
+  .passthrough();
+
+const GLINTS_EMPLOYMENT_LABEL_MAP: Readonly<Record<string, string>> = {
+  FULL_TIME: "Penuh Waktu",
+  PART_TIME: "Paruh Waktu",
+  INTERNSHIP: "Magang",
+  CONTRACT: "Kontrak",
+  FREELANCE: "Freelance",
+};
+
+const GLINTS_WORK_MODE_LABEL_MAP: Readonly<Record<string, string>> = {
+  REMOTE: "Remote",
+  HYBRID: "Hybrid",
+  ONSITE: "Di Kantor",
+};
+
+const GLINTS_EDUCATION_LABEL_MAP: Readonly<Record<string, string>> = {
+  HIGH_SCHOOL: "SMA/SMK",
+  DIPLOMA: "Diploma (D1 - D4)",
+  BACHELOR_DEGREE: "Sarjana (S1)",
+  MASTER_DEGREE: "Magister (S2)",
+};
+
+function formatGlintsExperienceText(
+  minYears: number | null | undefined,
+  maxYears: number | null | undefined,
+): string | null {
+  if (typeof minYears !== "number" && typeof maxYears !== "number") {
+    return null;
+  }
+  const minVal = typeof minYears === "number" && Number.isFinite(minYears) ? minYears : null;
+  const maxVal = typeof maxYears === "number" && Number.isFinite(maxYears) ? maxYears : null;
+  if (minVal === 0 && (maxVal === null || maxVal === 0)) {
+    return "Tanpa pengalaman / Fresh graduate";
+  }
+  if (minVal === 0 && maxVal !== null && maxVal <= 1) {
+    return "Kurang dari 1 tahun";
+  }
+  if (minVal !== null && maxVal !== null && maxVal >= minVal) {
+    return `${minVal}–${maxVal} tahun`;
+  }
+  if (minVal !== null) {
+    return `Minimal ${minVal} tahun`;
+  }
+  return maxVal !== null ? `Maksimal ${maxVal} tahun` : null;
+}
+
+function toGlintsPositiveSalary(value: number | string | null | undefined): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 ? Math.round(value) : null;
+  }
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : null;
+  }
+  return null;
+}
+
+function extractGlintsNextLocation(item: z.infer<typeof glintsNextJobSchema>): string {
+  const parents = item.location?.parents ?? [];
+  const cityParent = parents.find((p) => p.level === 3);
+  const provinceParent = parents.find((p) => p.level === 2);
+  const parts = [
+    firstNonEmpty(
+      cityParent?.formattedName,
+      cityParent?.name,
+      item.city?.name,
+      item.location?.formattedName,
+      item.location?.name,
+      item.citySubDivision?.name,
+    ),
+    firstNonEmpty(provinceParent?.formattedName, provinceParent?.name, item.country?.name),
+  ].filter((part): part is string => Boolean(part));
+
+  const uniqueParts: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const key = part.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueParts.push(part);
+    }
+  }
+  return uniqueParts.length > 0 ? uniqueParts.join(", ") : "Indonesia";
+}
+
+function parseGlintsNextData(
+  $: cheerio.CheerioAPI,
+  limit: number,
+  domUrlsById: ReadonlyMap<string, string>,
+): RawScrapedJob[] {
+  const rawNextJson = $("script#__NEXT_DATA__").text().trim();
+  if (!rawNextJson) {
+    return [];
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawNextJson);
+  } catch {
+    return [];
+  }
+
+  const jobsInPage = (
+    parsedJson as {
+      props?: { pageProps?: { initialJobs?: { jobsInPage?: unknown[] } } };
+    }
+  )?.props?.pageProps?.initialJobs?.jobsInPage;
+  if (!Array.isArray(jobsInPage) || jobsInPage.length === 0) {
+    return [];
+  }
+
+  const jobs: RawScrapedJob[] = [];
+  const seenExternalIds = new Set<string>();
+  const companyCounts = new Map<string, number>();
+
+  for (const rawItem of jobsInPage) {
+    if (jobs.length >= limit) {
+      break;
+    }
+    const validated = glintsNextJobSchema.safeParse(rawItem);
+    if (!validated.success) {
+      continue;
+    }
+    const item = validated.data;
+    const externalId = item.id.trim();
+    const title = collapseWhitespace(item.title);
+    if (!externalId || title.length < 2 || seenExternalIds.has(externalId)) {
+      continue;
+    }
+    if (item.status && item.status.trim().toUpperCase() !== "OPEN") {
+      continue;
+    }
+
+    const companyName =
+      firstNonEmpty(item.company?.name, item.company?.brandName) ?? "Perusahaan Mitra Glints";
+    const companyKey = companyName.toLowerCase();
+    const currentCompanyCount = companyCounts.get(companyKey) ?? 0;
+    if (limit > MAX_GLINTS_PER_COMPANY && currentCompanyCount >= MAX_GLINTS_PER_COMPANY) {
+      continue;
+    }
+
+    seenExternalIds.add(externalId);
+    companyCounts.set(companyKey, currentCompanyCount + 1);
+
+    const locationRaw = extractGlintsNextLocation(item);
+    const workModeKey = (item.workArrangementOption ?? "").trim().toUpperCase();
+    const employmentKey = (item.type ?? "").trim().toUpperCase();
+    const workModeLabel = GLINTS_WORK_MODE_LABEL_MAP[workModeKey] ?? null;
+    const employmentLabel = GLINTS_EMPLOYMENT_LABEL_MAP[employmentKey] ?? null;
+    const experienceLabel = formatGlintsExperienceText(
+      item.minYearsOfExperience,
+      item.maxYearsOfExperience,
+    );
+    const educationLabel =
+      GLINTS_EDUCATION_LABEL_MAP[(item.educationLevel ?? "").trim().toUpperCase()] ?? null;
+
+    const rawSkills = (item.skills ?? [])
+      .map((s) => firstNonEmpty(s.skill?.name))
+      .filter((s): s is string => s !== null)
+      .slice(0, 20);
+
+    const primarySalary =
+      item.shouldShowSalary !== false && Array.isArray(item.salaries)
+        ? (item.salaries.find(
+            (s) => !s.salaryMode || s.salaryMode.trim().toUpperCase() === "MONTH",
+          ) ?? null)
+        : null;
+    const salaryMin = primarySalary ? toGlintsPositiveSalary(primarySalary.minAmount) : null;
+    const salaryMax = primarySalary ? toGlintsPositiveSalary(primarySalary.maxAmount) : null;
+    const salaryCurrency = firstNonEmpty(primarySalary?.CurrencyCode)?.toUpperCase() ?? "IDR";
+
+    const metaBullets: string[] = [];
+    if (employmentLabel) {
+      metaBullets.push(`- Tipe Pekerjaan: ${employmentLabel}`);
+    }
+    if (workModeLabel) {
+      metaBullets.push(`- Sistem Kerja: ${workModeLabel}`);
+    }
+    if (experienceLabel) {
+      metaBullets.push(`- Pengalaman: ${experienceLabel}`);
+    }
+    if (educationLabel) {
+      metaBullets.push(`- Pendidikan Minimal: ${educationLabel}`);
+    }
+    if (rawSkills.length > 0) {
+      metaBullets.push(`- Keahlian & Kategori: ${rawSkills.join(", ")}`);
+    }
+
+    const descriptionRaw = [
+      `Lowongan ${title} di ${companyName}, penempatan ${locationRaw}.`,
+      ...metaBullets,
+      "Informasi rincian tugas dan kualifikasi lengkap tersedia di halaman resmi Glints.",
+    ].join("\n");
+
+    const categoryHint =
+      [
+        firstNonEmpty(item.hierarchicalJobCategory?.name),
+        ...(item.hierarchicalJobCategory?.parents ?? []).map((p) => firstNonEmpty(p.name)),
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join(" ") || null;
+
+    const fallbackSlug = sanitizeSlugSegment(title) || "job";
+    const sourceUrl =
+      domUrlsById.get(externalId) ??
+      `https://glints.com/id/opportunities/jobs/${encodeURIComponent(fallbackSlug)}/${encodeURIComponent(externalId)}`;
+
+    jobs.push({
+      sourcePortal: "glints",
+      externalId,
+      sourceUrl,
+      title,
+      companyName,
+      locationRaw,
+      descriptionRaw,
+      rawSkills,
+      salaryMin,
+      salaryMax,
+      salaryCurrency,
+      workModeHint: `${title} ${locationRaw} ${workModeLabel ?? ""}`.trim(),
+      employmentTypeHint: employmentLabel ?? title,
+      categoryHint,
+      postedAt: firstNonEmpty(item.createdAt, item.updatedAt),
+    });
+  }
+
+  return jobs;
+}
+
 export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
   const $ = cheerio.load(html);
+  const domUrlsById = new Map<string, string>();
+  $('a[href*="/id/opportunities/jobs/"]').each((_i, el) => {
+    const parsedUrl = parseGlintsJobUrl($(el).attr("href") ?? "");
+    if (parsedUrl && !domUrlsById.has(parsedUrl.externalId)) {
+      domUrlsById.set(parsedUrl.externalId, parsedUrl.canonicalUrl);
+    }
+  });
+
+  const nextDataJobs = parseGlintsNextData($, limit, domUrlsById);
+  if (nextDataJobs.length > 0) {
+    return nextDataJobs;
+  }
+
   const jobs: RawScrapedJob[] = [];
   const seenExternalIds = new Set<string>();
   const companyCounts = new Map<string, number>();
@@ -386,6 +732,10 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
     internshipOnly: true,
   },
   {
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&page=2",
+    internshipOnly: true,
+  },
+  {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Magang",
     internshipOnly: true,
   },
@@ -410,27 +760,11 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
     internshipOnly: true,
   },
   {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=UI+UX",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Graphic+Design",
-    internshipOnly: true,
-  },
-  {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Finance",
     internshipOnly: true,
   },
   {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Accounting",
-    internshipOnly: true,
-  },
-  {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Data",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=IT",
     internshipOnly: true,
   },
   {
@@ -441,110 +775,22 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Admin",
     internshipOnly: true,
   },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Content",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Social+Media",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Product",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Business+Development",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Operations",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Engineering",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Project",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&page=3",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Magang&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Magang&page=3",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Intern&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Marketing&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Software&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Design&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Finance&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Data&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=HR&page=2",
-    internshipOnly: true,
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP&keyword=Admin&page=2",
-    internshipOnly: true,
-  },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Fresh+Graduate" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Fresh+Graduate&page=2",
-  },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior&page=2" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Management+Trainee" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Entry+Level" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Developer" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Designer" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Marketing" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Data" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Finance" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Junior+Admin" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Staff" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Staff&page=2" },
   {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=NO_EXPERIENCE",
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=NO_EXPERIENCE&page=2",
   },
   {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=LESS_THAN_A_YEAR",
   },
   {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=LESS_THAN_A_YEAR&page=2",
+    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=ONE_TO_THREE_YEARS",
   },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&page=2" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=CONTRACT" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Software+Developer" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Frontend" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Backend" },
@@ -552,137 +798,27 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Mobile+Developer" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=QA+Engineer" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=DevOps" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Science" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Analyst" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Business+Analyst" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Science" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UI+UX+Designer" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Graphic+Design" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Video+Editor" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Content+Writer" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Copywriter" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Social+Media+Specialist",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=SEO" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Digital+Marketing" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Performance+Marketing",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Accounting" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Finance+Staff" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Tax" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Auditor" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Social+Media" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Content+Writer" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Product+Manager" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Project+Manager" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Accounting" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Finance+Staff" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Human+Resources" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Recruitment" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=People+Ops" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Operations" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Logistics" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Supply+Chain" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Legal" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Admin" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Sales+Executive" },
   {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Business+Development",
   },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UI+Designer" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UX+Designer" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=IT+Support" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=System+Analyst" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Network+Engineer" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Cyber+Security" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=React" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Node" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Python" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Java" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Flutter" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Golang" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Surabaya" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Bandung" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Yogyakarta" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Medan" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Semarang" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Bali" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Malang" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Tangerang" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Bekasi" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Bogor" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Depok" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Makassar" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Palembang" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Batam" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Solo" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Balikpapan" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=ONE_TO_THREE_YEARS",
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=ONE_TO_THREE_YEARS&page=2",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=CONTRACT" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&page=3" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Frontend&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Backend&page=2" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data+Analyst&page=2",
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Digital+Marketing&page=2",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Accounting&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Surabaya&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Bandung&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Yogyakarta&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Jakarta+Selatan" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Jakarta+Pusat" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Jakarta+Barat" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Tangerang+Selatan" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Denpasar" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=TypeScript" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=SQL" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Excel" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Video+Editor" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Graphic+Design" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Graphic+Design&page=2",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Copywriter&page=2" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Social+Media+Specialist&page=2",
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Product+Manager&page=2",
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Project+Manager&page=2",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UI+Designer&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=UX+Designer&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Operations&page=2" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Business+Development&page=2",
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Human+Resources&page=2",
-  },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Finance+Staff&page=2",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Data&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=IT+Support&page=2" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=System+Analyst&page=2",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=React&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Golang&page=2" },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Flutter&page=2" },
-  {
-    url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=FULL_TIME&yearsOfExperience=ONE_TO_THREE_YEARS&page=3",
-  },
-  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=CONTRACT&page=2" },
 ];
 
 export const glintsAdapter: JobScraperAdapter = {
@@ -705,6 +841,7 @@ export const glintsAdapter: JobScraperAdapter = {
     let lastErrorStatus: string | null = null;
     let sawChallenge = false;
     let sawAnyOk = false;
+    let consecutiveZeroAdded = 0;
 
     try {
       for (const { url: endpoint, internshipOnly } of endpointsToTry) {
@@ -754,6 +891,7 @@ export const glintsAdapter: JobScraperAdapter = {
         sawAnyOk = true;
         const parsed = parseGlintsHtml(html, limit);
         const passCap = internshipOnly ? Math.min(limit, internQuota) : limit;
+        let addedInEndpoint = 0;
         for (const job of parsed) {
           if (collectedJobs.length >= passCap) {
             break;
@@ -772,6 +910,16 @@ export const glintsAdapter: JobScraperAdapter = {
           }
           companyTotals.set(compKey, count + 1);
           collectedJobs.push(job);
+          addedInEndpoint += 1;
+        }
+
+        if (addedInEndpoint === 0) {
+          consecutiveZeroAdded += 1;
+          if (consecutiveZeroAdded >= 5) {
+            break;
+          }
+        } else {
+          consecutiveZeroAdded = 0;
         }
       }
 

@@ -1,9 +1,38 @@
-import { EventEmitter } from "node:events";
-import type { ClientRequest, IncomingMessage } from "node:http";
-import https from "node:https";
-import { PassThrough } from "node:stream";
-import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
+
+const undiciMockState = vi.hoisted(() => ({
+  lastLookup: undefined as ((...args: unknown[]) => void) | undefined,
+  lastConnections: undefined as number | undefined,
+  closed: false,
+  fetchCalls: 0,
+}));
+
+vi.mock("undici", () => {
+  class MockAgent {
+    constructor(opts?: {
+      connections?: number;
+      connect?: { lookup?: (...args: unknown[]) => void };
+    }) {
+      undiciMockState.lastConnections = opts?.connections;
+      undiciMockState.lastLookup = opts?.connect?.lookup;
+      undiciMockState.closed = false;
+    }
+    async close() {
+      undiciMockState.closed = true;
+    }
+  }
+  return {
+    Agent: MockAgent,
+    fetch: vi.fn(async () => {
+      undiciMockState.fetchCalls += 1;
+      return new Response(JSON.stringify({ jobs: [{ id: 1 }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }),
+  };
+});
+
 import {
   assertPublicHostname,
   createPinnedLookup,
@@ -377,78 +406,39 @@ describe("polite-http SSRF & URL guards", () => {
     expect(v6Err).toBeInstanceOf(SsrfBlockedError);
   });
 
-  it("pins validated public DNS records into node:https when fetchImpl is not provided", async () => {
-    const gzipPayload = gzipSync(Buffer.from(JSON.stringify({ jobs: [{ id: 1 }] })));
-    const captured: {
-      lookup?: https.RequestOptions["lookup"];
-      servername?: string;
-      agent?: unknown;
-    } = {};
+  it("pins validated public DNS records into undici Agent when fetchImpl is not provided", async () => {
+    undiciMockState.fetchCalls = 0;
+    undiciMockState.lastLookup = undefined;
+    undiciMockState.closed = false;
 
-    const reqSpy = vi
-      .spyOn(https, "request")
-      .mockImplementation((options: unknown, callback?: unknown, maybeCallback?: unknown) => {
-        const reqOpts = options as https.RequestOptions;
-        captured.lookup = reqOpts.lookup;
-        captured.servername = reqOpts.servername;
-        captured.agent = reqOpts.agent;
-        const responseHandler =
-          typeof callback === "function"
-            ? (callback as (res: IncomingMessage) => void)
-            : typeof maybeCallback === "function"
-              ? (maybeCallback as (res: IncomingMessage) => void)
-              : undefined;
+    const res = await politeFetch("https://remotive.com/api/remote-jobs", {
+      allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
+      delayMs: 0,
+      dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+    });
 
-        const reqEmitter = new EventEmitter() as EventEmitter & {
-          end: () => void;
-          destroy: () => void;
-        };
-        reqEmitter.destroy = () => undefined;
-        reqEmitter.end = () => {
-          const resStream = new PassThrough() as unknown as IncomingMessage & PassThrough;
-          resStream.statusCode = 200;
-          resStream.statusMessage = "OK";
-          resStream.headers = {
-            "content-type": "application/json",
-            "content-encoding": "gzip",
-          };
-          responseHandler?.(resStream);
-          resStream.end(gzipPayload);
-        };
-        return reqEmitter as unknown as ClientRequest;
-      });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ jobs: [{ id: 1 }] });
+    expect(undiciMockState.fetchCalls).toBe(1);
+    expect(undiciMockState.lastConnections).toBe(2);
+    expect(undiciMockState.closed).toBe(true);
+    expect(typeof undiciMockState.lastLookup).toBe("function");
 
-    try {
-      const res = await politeFetch("https://remotive.com/api/remote-jobs", {
+    let pinnedRecords: unknown;
+    const capturedLookup = undiciMockState.lastLookup as ((...args: unknown[]) => void) | undefined;
+    capturedLookup?.("remotive.com", { all: true }, (_err: unknown, addresses: unknown) => {
+      pinnedRecords = addresses;
+    });
+    expect(pinnedRecords).toEqual([{ address: "93.184.216.34", family: 4 }]);
+
+    await expect(
+      politeFetch("https://remotive.com/api/remote-jobs", {
         allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
         delayMs: 0,
-        dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
-      });
-
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ jobs: [{ id: 1 }] });
-      expect(reqSpy).toHaveBeenCalledTimes(1);
-      expect(captured.agent).toBe(false);
-      expect(captured.servername).toBe("remotive.com");
-      expect(typeof captured.lookup).toBe("function");
-
-      let pinnedRecords: unknown;
-      captured.lookup?.("remotive.com", { all: true }, (_err, addresses) => {
-        pinnedRecords = addresses;
-      });
-      expect(pinnedRecords).toEqual([{ address: "93.184.216.34", family: 4 }]);
-
-      await expect(
-        politeFetch("https://remotive.com/api/remote-jobs", {
-          allowedHosts: PORTAL_HOST_ALLOWLIST.remotive,
-          delayMs: 0,
-          dnsLookup: async () => [{ address: "169.254.169.254", family: 4 }],
-        }),
-      ).rejects.toThrow(SsrfBlockedError);
-      expect(reqSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.restoreAllMocks();
-    }
+        dnsLookup: async () => [{ address: "169.254.169.254", family: 4 }],
+      }),
+    ).rejects.toThrow(SsrfBlockedError);
+    expect(undiciMockState.fetchCalls).toBe(1);
   });
 
   it("strips long trailing dot sequences linearly in URL validation", () => {

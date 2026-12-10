@@ -1,10 +1,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
-import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
-import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
-import { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
+import { Agent, fetch as undiciFetch } from "undici";
 import { trimTrailingChar } from "./adapters/shared";
 import type { DnsAddressRecord, DnsLookupFn, Logger, PortalKey } from "./types";
 
@@ -426,9 +423,9 @@ export function createPinnedLookup(records: readonly DnsAddressRecord[]): Lookup
 
   return (_hostname, lookupOptions, callback) => {
     const requestedFamily =
-      lookupOptions.family === 4 || lookupOptions.family === "IPv4"
+      lookupOptions?.family === 4 || lookupOptions?.family === "IPv4"
         ? 4
-        : lookupOptions.family === 6 || lookupOptions.family === "IPv6"
+        : lookupOptions?.family === 6 || lookupOptions?.family === "IPv6"
           ? 6
           : undefined;
 
@@ -446,7 +443,7 @@ export function createPinnedLookup(records: readonly DnsAddressRecord[]): Lookup
       return;
     }
 
-    if (lookupOptions.all) {
+    if (lookupOptions?.all) {
       callback(
         null,
         candidates.map((record) => ({
@@ -556,24 +553,7 @@ function checkDeclaredContentLength(headers: Headers, maxResponseBytes: number):
   return null;
 }
 
-function toWebHeaders(rawHeaders: IncomingHttpHeaders): Headers {
-  const headers = new Headers();
-  for (const [key, value] of Object.entries(rawHeaders)) {
-    if (value === undefined) {
-      continue;
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        headers.append(key, item);
-      }
-    } else {
-      headers.set(key, value);
-    }
-  }
-  return headers;
-}
-
-async function pinnedHttpsFetch(
+async function pinnedUndiciFetch(
   url: URL,
   validatedRecords: readonly DnsAddressRecord[],
   opts: {
@@ -584,104 +564,35 @@ async function pinnedHttpsFetch(
   },
 ): Promise<Response> {
   const pinnedLookup = createPinnedLookup(validatedRecords);
-  const signal = AbortSignal.timeout(opts.timeoutMs);
-  const normalizedRequestHeaders = new Headers({
-    "Accept-Encoding": "gzip, deflate, br",
+  const dispatcher = new Agent({
+    connections: 2,
+    connect: {
+      lookup: pinnedLookup as never,
+    },
   });
-  for (const [key, value] of Object.entries(opts.headers)) {
-    normalizedRequestHeaders.set(key, value);
+
+  try {
+    const response = (await undiciFetch(url.toString(), {
+      method: opts.method,
+      headers: opts.headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(opts.timeoutMs),
+      dispatcher,
+    })) as unknown as Response;
+
+    if (REDIRECT_STATUS_CODES.has(response.status)) {
+      await response.body?.cancel().catch(() => undefined);
+      return new Response(null, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: new Headers(response.headers),
+      });
+    }
+
+    return await readCappedResponse(response, opts.maxResponseBytes, opts.method);
+  } finally {
+    await dispatcher.close().catch(() => undefined);
   }
-
-  return new Promise<Response>((resolve, reject) => {
-    let settled = false;
-    const fail = (err: unknown) => {
-      if (!settled) {
-        settled = true;
-        reject(err);
-      }
-    };
-
-    const req = https.request(
-      {
-        protocol: "https:",
-        hostname: url.hostname,
-        port: url.port ? Number(url.port) : 443,
-        path: `${url.pathname}${url.search}`,
-        method: opts.method,
-        headers: Object.fromEntries(normalizedRequestHeaders.entries()),
-        agent: false,
-        servername: url.hostname,
-        lookup: pinnedLookup,
-        signal,
-      },
-      (res: IncomingMessage) => {
-        const status = res.statusCode ?? 500;
-        const statusText = res.statusMessage ?? "";
-        const responseHeaders = toWebHeaders(res.headers);
-
-        if (
-          opts.method === "HEAD" ||
-          NULL_BODY_STATUS_CODES.has(status) ||
-          REDIRECT_STATUS_CODES.has(status)
-        ) {
-          res.destroy();
-          settled = true;
-          resolve(new Response(null, { status, statusText, headers: responseHeaders }));
-          return;
-        }
-
-        const declaredTooLarge = checkDeclaredContentLength(responseHeaders, opts.maxResponseBytes);
-        if (declaredTooLarge !== null) {
-          res.destroy();
-          fail(
-            new ResponseTooLargeError(
-              `Response Content-Length (${declaredTooLarge} bytes) exceeds maxResponseBytes (${opts.maxResponseBytes} bytes)`,
-            ),
-          );
-          return;
-        }
-
-        const contentEncoding = (responseHeaders.get("content-encoding") ?? "")
-          .trim()
-          .toLowerCase();
-        const decompressor =
-          contentEncoding === "gzip" || contentEncoding === "x-gzip"
-            ? createGunzip()
-            : contentEncoding === "deflate"
-              ? createInflate()
-              : contentEncoding === "br"
-                ? createBrotliDecompress()
-                : null;
-
-        let bodyStream: ReadableStream<Uint8Array>;
-        if (decompressor) {
-          res.on("error", (err) => decompressor.destroy(err));
-          decompressor.on("close", () => {
-            if (!res.destroyed) {
-              res.destroy();
-            }
-          });
-          responseHeaders.delete("content-encoding");
-          responseHeaders.delete("content-length");
-          bodyStream = Readable.toWeb(res.pipe(decompressor)) as ReadableStream<Uint8Array>;
-        } else {
-          bodyStream = Readable.toWeb(res) as ReadableStream<Uint8Array>;
-        }
-
-        settled = true;
-        resolve(
-          new Response(bodyStream, {
-            status,
-            statusText,
-            headers: responseHeaders,
-          }),
-        );
-      },
-    );
-
-    req.on("error", fail);
-    req.end();
-  });
 }
 
 async function readCappedResponse(
@@ -792,7 +703,7 @@ export async function politeFetch(rawUrl: string, options: PoliteFetchOptions): 
           signal: AbortSignal.timeout(timeoutMs),
           headers: requestHeaders,
         })
-      : await pinnedHttpsFetch(validatedUrl, validatedRecords, {
+      : await pinnedUndiciFetch(validatedUrl, validatedRecords, {
           method,
           headers: requestHeaders,
           timeoutMs,
@@ -830,7 +741,7 @@ export async function politeFetch(rawUrl: string, options: PoliteFetchOptions): 
       continue;
     }
 
-    return readCappedResponse(response, maxResponseBytes, method);
+    return options.fetchImpl ? readCappedResponse(response, maxResponseBytes, method) : response;
   }
 
   throw new SsrfBlockedError(`Exceeded maximum redirect hops (${maxRedirects})`);

@@ -507,6 +507,7 @@ export const karirhubAdapter: JobScraperAdapter = {
     let sawAnyOk = false;
     let lastErrorStatus: string | null = null;
     let consecutiveEmptyGeneral = 0;
+    let consecutiveHttpErrors = 0;
 
     try {
       for (const { url: endpoint, cap, internOnly, isGeneral } of endpointConfigs) {
@@ -520,7 +521,7 @@ export const karirhubAdapter: JobScraperAdapter = {
         const response = await politeFetch(endpoint, {
           allowedHosts: this.allowedHosts,
           timeoutMs: options.timeoutMs,
-          delayMs: options.requestDelayMs ?? ([450, 850] as const),
+          delayMs: options.requestDelayMs ?? ([600, 1100] as const),
           fetchImpl: options.fetchImpl,
           dnsLookup: options.dnsLookup,
           logger: options.logger,
@@ -529,10 +530,20 @@ export const karirhubAdapter: JobScraperAdapter = {
         if (!response.ok) {
           lastErrorStatus = `HTTP ${response.status}`;
           warnings.push(`Karirhub returned HTTP ${response.status}`);
+          consecutiveHttpErrors += 1;
+          if (
+            response.status === 403 ||
+            response.status === 429 ||
+            response.status === 503 ||
+            consecutiveHttpErrors >= 3
+          ) {
+            break;
+          }
           continue;
         }
 
         sawAnyOk = true;
+        consecutiveHttpErrors = 0;
         const json: unknown = await response.json();
         const rawItems = extractKarirhubItems(json);
         if (rawItems.length === 0) {
