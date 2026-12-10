@@ -46,6 +46,7 @@ export interface RecordGeminiKeyEventInput {
   model: string;
   operation?: string;
   httpStatus?: number | null;
+  errorMessage?: string | null;
 }
 
 export interface ActionUsageWindowStatsDto {
@@ -115,6 +116,7 @@ export interface RecentGeminiKeyEventDto {
   model: string;
   operation: string;
   httpStatus: number | null;
+  errorMessage: string | null;
   createdAt: string;
 }
 
@@ -202,6 +204,7 @@ interface RawRecentKeyEventRow {
   model: string;
   operation: string;
   httpStatus: number | string | null;
+  errorMessage?: string | null;
   createdAt: Date | string;
 }
 
@@ -240,6 +243,41 @@ function toIsoOrNull(value: Date | string | null | undefined): string | null {
   }
   const parsed = Date.parse(String(value));
   return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
+}
+
+const MAX_KEY_ERROR_MESSAGE_CHARS = 400 as const;
+
+function sanitizeKeyErrorMessage(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const collapsed = raw
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_API_KEY]")
+    .replace(/\bAQ\.[0-9A-Za-z_-]{20,}/g, "[REDACTED_API_KEY]")
+    .replace(/Bearer\s+[^\s"']+/gi, "Bearer [REDACTED]")
+    .replace(/x-goog-api-key[:=\s]+[^\s,;"']+/gi, "x-goog-api-key: [REDACTED]")
+    .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[REDACTED_DB_URL]")
+    .replace(/key=[^&\s"']+/gi, "key=[REDACTED]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (collapsed.length === 0) {
+    return null;
+  }
+  return collapsed.slice(0, MAX_KEY_ERROR_MESSAGE_CHARS);
+}
+
+function isUndefinedColumnError(error: unknown): boolean {
+  const visited = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !visited.has(current)) {
+    visited.add(current);
+    const record = current as { code?: unknown; cause?: unknown };
+    if (record.code === "42703") {
+      return true;
+    }
+    current = record.cause;
+  }
+  return false;
 }
 
 function normalizeEmbeddingModel(embeddingModel?: string): string {
@@ -398,14 +436,35 @@ export async function recordGeminiKeyEvent(input: RecordGeminiKeyEventInput): Pr
     input.httpStatus <= 599
       ? input.httpStatus
       : null;
+  const errorMessage =
+    input.eventType === "ok" ? null : sanitizeKeyErrorMessage(input.errorMessage);
 
-  await getDb().insert(geminiKeyEvents).values({
+  const baseValues = {
     keySha8,
     eventType: input.eventType,
     model,
     operation,
     httpStatus,
-  });
+  };
+
+  if (errorMessage === null) {
+    await getDb().insert(geminiKeyEvents).values(baseValues);
+    return;
+  }
+
+  try {
+    await getDb()
+      .insert(geminiKeyEvents)
+      .values({
+        ...baseValues,
+        errorMessage,
+      });
+  } catch (err) {
+    if (!isUndefinedColumnError(err)) {
+      throw err;
+    }
+    await getDb().insert(geminiKeyEvents).values(baseValues);
+  }
 }
 
 export async function cleanupOldGeminiKeyEvents(
@@ -592,13 +651,34 @@ export async function getAdminAiUsageSummary(
           model AS "model",
           operation AS "operation",
           http_status AS "httpStatus",
+          error_message AS "errorMessage",
           created_at AS "createdAt"
         FROM public.gemini_key_events
         WHERE event_type <> 'ok'
           AND created_at >= now() - interval '7 days'
         ORDER BY created_at DESC
         LIMIT ${recentLimit}
-      `,
+      `.catch((err) => {
+        if (!isUndefinedColumnError(err)) {
+          throw err;
+        }
+        return client<RawRecentKeyEventRow[]>`
+          SELECT
+            id::text AS "id",
+            key_sha8 AS "keySha8",
+            event_type AS "eventType",
+            model AS "model",
+            operation AS "operation",
+            http_status AS "httpStatus",
+            NULL::text AS "errorMessage",
+            created_at AS "createdAt"
+          FROM public.gemini_key_events
+          WHERE event_type <> 'ok'
+            AND created_at >= now() - interval '7 days'
+          ORDER BY created_at DESC
+          LIMIT ${recentLimit}
+        `;
+      }),
     ]);
 
   const nowMs = Date.now();
@@ -747,6 +827,10 @@ export async function getAdminAiUsageSummary(
     operation: row.operation,
     httpStatus:
       row.httpStatus === null || row.httpStatus === undefined ? null : toSafeInt(row.httpStatus),
+    errorMessage:
+      typeof row.errorMessage === "string" && row.errorMessage.trim().length > 0
+        ? row.errorMessage.trim()
+        : null,
     createdAt: toIsoOrNull(row.createdAt) ?? new Date(0).toISOString(),
   }));
 

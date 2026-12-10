@@ -121,6 +121,10 @@ export function AdminUsersWorkspace({
 
   const abortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
+  const filtersRef = useRef<UsersFilterState>({
+    ...DEFAULT_USERS_FILTERS,
+    ...initialFilters,
+  });
 
   useEffect(() => {
     return () => {
@@ -133,6 +137,18 @@ export function AdminUsersWorkspace({
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++seqRef.current;
+
+    filtersRef.current = nextFilters;
+    setFilters(nextFilters);
+    if (typeof window !== "undefined") {
+      const urlParams = new URLSearchParams(buildUsersQueryString(nextFilters, false));
+      if (nextFilters.page > 1) {
+        urlParams.set("page", String(nextFilters.page));
+      }
+      const urlQs = urlParams.toString();
+      const nextUrl = urlQs ? `${window.location.pathname}?${urlQs}` : window.location.pathname;
+      window.history.replaceState(null, "", nextUrl);
+    }
 
     setIsLoading(true);
     setErrorMessage(null);
@@ -155,17 +171,7 @@ export function AdminUsersWorkspace({
 
       if (seq === seqRef.current) {
         setData(json.data);
-        setFilters(nextFilters);
         setNowMs(Date.now());
-        if (typeof window !== "undefined") {
-          const urlParams = new URLSearchParams(buildUsersQueryString(nextFilters, false));
-          if (nextFilters.page > 1) {
-            urlParams.set("page", String(nextFilters.page));
-          }
-          const urlQs = urlParams.toString();
-          const nextUrl = urlQs ? `${window.location.pathname}?${urlQs}` : window.location.pathname;
-          window.history.replaceState(null, "", nextUrl);
-        }
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -183,11 +189,11 @@ export function AdminUsersWorkspace({
 
   function handleSearchSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    void fetchUsers({ ...filters, q: searchInput.trim(), page: 1 });
+    void fetchUsers({ ...filtersRef.current, q: searchInput.trim(), page: 1 });
   }
 
   function handleFilterChange(patch: Partial<UsersFilterState>) {
-    void fetchUsers({ ...filters, ...patch, page: 1 });
+    void fetchUsers({ ...filtersRef.current, ...patch, page: 1 });
   }
 
   function handleReset() {
@@ -641,7 +647,9 @@ export function AdminUsersWorkspace({
                       variant="secondary"
                       size="sm"
                       disabled={data.page <= 1 || isLoading}
-                      onClick={() => void fetchUsers({ ...filters, page: data.page - 1 })}
+                      onClick={() =>
+                        void fetchUsers({ ...filtersRef.current, page: data.page - 1 })
+                      }
                       className="min-h-[40px]"
                     >
                       <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -652,7 +660,9 @@ export function AdminUsersWorkspace({
                       variant="secondary"
                       size="sm"
                       disabled={data.page >= data.totalPages || isLoading}
-                      onClick={() => void fetchUsers({ ...filters, page: data.page + 1 })}
+                      onClick={() =>
+                        void fetchUsers({ ...filtersRef.current, page: data.page + 1 })
+                      }
                       className="min-h-[40px]"
                     >
                       <span>Berikutnya</span>

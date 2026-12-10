@@ -175,6 +175,10 @@ export function AdminJobsWorkspace({
 
   const abortRef = useRef<AbortController | null>(null);
   const reqSeqRef = useRef(0);
+  const filtersRef = useRef<JobsFilterState>({
+    ...DEFAULT_FILTERS,
+    ...initialFilters,
+  });
 
   useEffect(() => {
     return () => {
@@ -184,12 +188,24 @@ export function AdminJobsWorkspace({
 
   async function fetchJobs(
     nextFilters: JobsFilterState,
-    options: { preserveNotice?: boolean } = {},
+    options: { preserveNotice?: boolean; refreshSummary?: boolean } = {},
   ) {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++reqSeqRef.current;
+
+    filtersRef.current = nextFilters;
+    setFilters(nextFilters);
+    if (typeof window !== "undefined") {
+      const urlParams = new URLSearchParams(buildJobsQueryString(nextFilters, false));
+      if (nextFilters.page > 1) {
+        urlParams.set("page", String(nextFilters.page));
+      }
+      const urlQs = urlParams.toString();
+      const nextUrl = urlQs ? `${window.location.pathname}?${urlQs}` : window.location.pathname;
+      window.history.replaceState(null, "", nextUrl);
+    }
 
     setIsLoading(true);
     setConfirmBulkDelete(false);
@@ -200,13 +216,16 @@ export function AdminJobsWorkspace({
 
     try {
       const qs = buildJobsQueryString(nextFilters, true);
-      const res = await fetch(`/api/admin/jobs?${qs}`, {
+      const summaryParam = options.refreshSummary === false ? "&includeSummary=0" : "";
+      const res = await fetch(`/api/admin/jobs?${qs}${summaryParam}`, {
         method: "GET",
         cache: "no-store",
         signal: controller.signal,
       });
       const json = (await res.json().catch(() => null)) as {
-        data?: AdminJobsInitialData;
+        data?: Omit<AdminJobsInitialData, "summary"> & {
+          summary?: AdminJobsInitialData["summary"];
+        };
         error?: { message?: string };
       } | null;
 
@@ -215,19 +234,13 @@ export function AdminJobsWorkspace({
       }
 
       if (seq === reqSeqRef.current) {
-        setData(json.data);
-        setFilters(nextFilters);
+        const nextPayload = json.data;
+        setData((prev) => ({
+          ...nextPayload,
+          summary: nextPayload.summary ?? prev.summary,
+        }));
         setSelectedIds(new Set());
         setNowMs(Date.now());
-        if (typeof window !== "undefined") {
-          const urlParams = new URLSearchParams(buildJobsQueryString(nextFilters, false));
-          if (nextFilters.page > 1) {
-            urlParams.set("page", String(nextFilters.page));
-          }
-          const urlQs = urlParams.toString();
-          const nextUrl = urlQs ? `${window.location.pathname}?${urlQs}` : window.location.pathname;
-          window.history.replaceState(null, "", nextUrl);
-        }
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -248,17 +261,20 @@ export function AdminJobsWorkspace({
 
   function handleSearchSubmit(event: SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
-    void fetchJobs({ ...filters, q: searchInput.trim(), page: 1 });
+    void fetchJobs(
+      { ...filtersRef.current, q: searchInput.trim(), page: 1 },
+      { refreshSummary: false },
+    );
   }
 
   function handleFilterChange(patch: Partial<JobsFilterState>) {
-    const nextFilters = { ...filters, ...patch, page: 1 };
-    void fetchJobs(nextFilters);
+    const nextFilters = { ...filtersRef.current, ...patch, page: 1 };
+    void fetchJobs(nextFilters, { refreshSummary: false });
   }
 
   function handleResetFilters() {
     setSearchInput("");
-    void fetchJobs(DEFAULT_FILTERS);
+    void fetchJobs(DEFAULT_FILTERS, { refreshSummary: false });
   }
 
   function toggleRowSelection(jobId: string) {
@@ -316,7 +332,7 @@ export function AdminJobsWorkspace({
               : `"${job.title}" dipindahkan ke arsip.`,
       });
 
-      await fetchJobs(filters, { preserveNotice: true });
+      await fetchJobs(filtersRef.current, { preserveNotice: true });
     } catch (err) {
       setNotice({
         tone: "danger",
@@ -356,7 +372,7 @@ export function AdminJobsWorkspace({
         tone: "match",
         message: `Lowongan "${job.title}" dihapus permanen dari katalog.`,
       });
-      await fetchJobs(filters, { preserveNotice: true });
+      await fetchJobs(filtersRef.current, { preserveNotice: true });
     } catch (err) {
       setNotice({
         tone: "danger",
@@ -421,7 +437,7 @@ export function AdminJobsWorkspace({
         message: `Berhasil ${actionLabel}.`,
       });
       setConfirmBulkDelete(false);
-      await fetchJobs(filters, { preserveNotice: true });
+      await fetchJobs(filtersRef.current, { preserveNotice: true });
     } catch (err) {
       setNotice({
         tone: "danger",
@@ -489,7 +505,7 @@ export function AdminJobsWorkspace({
           json.data.message ??
           `${json.data.indexedCount ?? 0} lowongan berhasil diindeks vektornya.`,
       });
-      await fetchJobs(filters, { preserveNotice: true });
+      await fetchJobs(filtersRef.current, { preserveNotice: true });
     } catch (err) {
       setNotice({
         tone: "danger",
@@ -1322,7 +1338,12 @@ export function AdminJobsWorkspace({
                       variant="secondary"
                       size="sm"
                       disabled={data.page <= 1 || isLoading}
-                      onClick={() => void fetchJobs({ ...filters, page: data.page - 1 })}
+                      onClick={() =>
+                        void fetchJobs(
+                          { ...filtersRef.current, page: data.page - 1 },
+                          { refreshSummary: false },
+                        )
+                      }
                       className="min-h-[40px]"
                     >
                       <ChevronLeft className="h-4 w-4" aria-hidden="true" />
@@ -1333,7 +1354,12 @@ export function AdminJobsWorkspace({
                       variant="secondary"
                       size="sm"
                       disabled={data.page >= data.totalPages || isLoading}
-                      onClick={() => void fetchJobs({ ...filters, page: data.page + 1 })}
+                      onClick={() =>
+                        void fetchJobs(
+                          { ...filtersRef.current, page: data.page + 1 },
+                          { refreshSummary: false },
+                        )
+                      }
                       className="min-h-[40px]"
                     >
                       <span>Berikutnya</span>
@@ -1370,7 +1396,7 @@ export function AdminJobsWorkspace({
               tone: "match",
               message: "Lowongan berhasil dihapus permanen.",
             });
-            void fetchJobs(filters, { preserveNotice: true });
+            void fetchJobs(filtersRef.current, { preserveNotice: true });
           }}
         />
       ) : null}
@@ -1390,9 +1416,12 @@ export function AdminJobsWorkspace({
                 ? `Lowongan "${result.job.title}" berhasil ${verb}. Catatan vektor AI: ${result.embeddingWarning}`
                 : `Lowongan "${result.job.title}" berhasil ${verb}.`,
             });
-            void fetchJobs(result.mode === "create" ? { ...filters, page: 1 } : filters, {
-              preserveNotice: true,
-            });
+            void fetchJobs(
+              result.mode === "create" ? { ...filtersRef.current, page: 1 } : filtersRef.current,
+              {
+                preserveNotice: true,
+              },
+            );
           }}
         />
       ) : null}

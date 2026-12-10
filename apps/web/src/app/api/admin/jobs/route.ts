@@ -71,6 +71,7 @@ const jobsListQuerySchema = z
       .max(MAX_ADMIN_JOBS_LIMIT)
       .default(DEFAULT_ADMIN_JOBS_LIMIT),
     format: z.enum(["json", "csv"]).default("json"),
+    includeSummary: z.enum(["0", "1", "false", "true"]).default("1"),
   })
   .strict();
 
@@ -327,6 +328,8 @@ export async function GET(req: Request) {
       });
     }
 
+    const includeSummary = q.includeSummary !== "0" && q.includeSummary !== "false";
+
     const result = await timing.measure("db_jobs_list", () =>
       listAdminJobsFull({
         q: q.q,
@@ -341,12 +344,13 @@ export async function GET(req: Request) {
         sort: q.sort,
         page: q.page,
         limit: q.limit,
+        includeSummary,
       }),
     );
 
     return apiSuccess(
       {
-        summary: result.summary,
+        ...(includeSummary ? { summary: result.summary } : {}),
         items: result.items.map(serializeAdminJobManageItem),
         totalCount: result.totalCount,
         page: result.page,

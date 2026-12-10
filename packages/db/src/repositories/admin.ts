@@ -644,6 +644,7 @@ export interface ListAdminJobsFullInput {
   sort?: AdminJobsSortOption | null;
   page?: number;
   limit?: number;
+  includeSummary?: boolean;
 }
 
 export interface ListAdminJobsFullResult {
@@ -899,30 +900,36 @@ export async function listAdminJobsFull(
           : [desc(jobs.lastSeenAt), desc(jobs.id)];
 
   const client = getPgClient("pooler");
+  const shouldRunSummary = input.includeSummary !== false;
 
-  const summaryPromise = client<
-    Array<{
-      totalJobs: number;
-      activeJobs: number;
-      archivedJobs: number;
-      featuredJobs: number;
-      vectorReadyJobs: number;
-      manualJobs: number;
-    }>
-  >`
-    SELECT
-      count(*)::int AS "totalJobs",
-      count(*) FILTER (WHERE status = 'active')::int AS "activeJobs",
-      count(*) FILTER (WHERE status = 'archived')::int AS "archivedJobs",
-      count(*) FILTER (WHERE is_featured = true AND status = 'active')::int AS "featuredJobs",
-      count(*) FILTER (WHERE status = 'active' AND embedding IS NOT NULL)::int AS "vectorReadyJobs",
-      count(*) FILTER (WHERE source_portal IN ('manual', 'partner'))::int AS "manualJobs"
-    FROM public.jobs
-  `;
-
-  const countQuery = whereExpr
-    ? db.select({ count: sql<number>`count(*)::int` }).from(jobs).where(whereExpr)
+  const summaryPromise = shouldRunSummary
+    ? client<
+        Array<{
+          totalJobs: number;
+          activeJobs: number;
+          archivedJobs: number;
+          featuredJobs: number;
+          vectorReadyJobs: number;
+          manualJobs: number;
+        }>
+      >`
+        SELECT
+          count(*)::int AS "totalJobs",
+          count(*) FILTER (WHERE status = 'active')::int AS "activeJobs",
+          count(*) FILTER (WHERE status = 'archived')::int AS "archivedJobs",
+          count(*) FILTER (WHERE is_featured = true AND status = 'active')::int AS "featuredJobs",
+          count(*) FILTER (WHERE status = 'active' AND embedding IS NOT NULL)::int AS "vectorReadyJobs",
+          count(*) FILTER (WHERE source_portal IN ('manual', 'partner'))::int AS "manualJobs"
+        FROM public.jobs
+      `
     : Promise.resolve(null);
+
+  const countQuery =
+    whereExpr || !shouldRunSummary
+      ? whereExpr
+        ? db.select({ count: sql<number>`count(*)::int` }).from(jobs).where(whereExpr)
+        : db.select({ count: sql<number>`count(*)::int` }).from(jobs)
+      : Promise.resolve(null);
 
   const baseListQuery = db.select(ADMIN_JOB_MANAGE_SELECT).from(jobs);
   const filteredListQuery = whereExpr ? baseListQuery.where(whereExpr) : baseListQuery;
@@ -936,7 +943,7 @@ export async function listAdminJobsFull(
       .offset(offset),
   ]);
 
-  const summaryRow = summaryRows[0];
+  const summaryRow = summaryRows?.[0];
   const rawTotalCount = countRows ? countRows[0]?.count : summaryRow?.totalJobs;
   const totalCount = Math.max(0, Math.trunc(Number(rawTotalCount ?? 0) || 0));
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));

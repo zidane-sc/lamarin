@@ -592,6 +592,7 @@ export const geminiKeyEvents = pgTable(
     model: text("model").notNull(),
     operation: text("operation").notNull().default("unknown"),
     httpStatus: smallint("http_status"),
+    errorMessage: text("error_message"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

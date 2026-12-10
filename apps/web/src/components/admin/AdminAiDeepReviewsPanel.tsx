@@ -15,7 +15,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { type SyntheticEvent, useCallback, useEffect, useState } from "react";
+import { type SyntheticEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { getPortalDisplayLabel } from "@/lib/catalog/format";
@@ -69,8 +69,12 @@ export function AdminAiDeepReviewsPanel() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
 
+  const [selectedPreview, setSelectedPreview] = useState<SerializedDeepMatchItem | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<SerializedDeepMatchDetail | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+
+  const detailCacheRef = useRef<Map<string, SerializedDeepMatchDetail>>(new Map());
+  const detailAbortRef = useRef<AbortController | null>(null);
 
   const loadList = useCallback(async (nextFilters: typeof filters, signal?: AbortSignal) => {
     setIsLoading(true);
@@ -115,18 +119,45 @@ export function AdminAiDeepReviewsPanel() {
   }, []);
 
   useEffect(() => {
+    return () => {
+      detailAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     void loadList(filters, controller.signal);
     return () => controller.abort();
   }, [filters, loadList]);
 
-  async function openDetail(reviewId: string) {
-    setIsLoadingDetail(true);
+  function closeDetailModal() {
+    detailAbortRef.current?.abort();
+    setSelectedPreview(null);
+    setSelectedDetail(null);
+    setIsLoadingDetail(false);
+  }
+
+  async function openDetail(item: SerializedDeepMatchItem) {
+    detailAbortRef.current?.abort();
     setErrorMessage(null);
+    setSelectedPreview(item);
+
+    const cached = detailCacheRef.current.get(item.id);
+    if (cached) {
+      setSelectedDetail(cached);
+      setIsLoadingDetail(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    setSelectedDetail(null);
+    setIsLoadingDetail(true);
     try {
-      const res = await fetch(`/api/admin/ai-usage/deep-reviews/${encodeURIComponent(reviewId)}`, {
+      const res = await fetch(`/api/admin/ai-usage/deep-reviews/${encodeURIComponent(item.id)}`, {
         method: "GET",
         cache: "no-store",
+        signal: controller.signal,
       });
       const json = (await res.json().catch(() => null)) as {
         data?: { detail?: SerializedDeepMatchDetail };
@@ -135,11 +166,22 @@ export function AdminAiDeepReviewsPanel() {
       if (!res.ok || !json?.data?.detail) {
         throw new Error(json?.error?.message ?? "Gagal memuat detail AI Deep Review.");
       }
-      setSelectedDetail(json.data.detail);
+      detailCacheRef.current.set(item.id, json.data.detail);
+      if (!controller.signal.aborted) {
+        setSelectedDetail(json.data.detail);
+      }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Gagal memuat detail Deep Review.");
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      if (!controller.signal.aborted) {
+        setSelectedPreview(null);
+        setErrorMessage(err instanceof Error ? err.message : "Gagal memuat detail Deep Review.");
+      }
     } finally {
-      setIsLoadingDetail(false);
+      if (!controller.signal.aborted) {
+        setIsLoadingDetail(false);
+      }
     }
   }
 
@@ -158,11 +200,12 @@ export function AdminAiDeepReviewsPanel() {
       if (!res.ok || !json?.data?.reset) {
         throw new Error(json?.error?.message ?? "Gagal mereset cache Saran Taktis.");
       }
+      detailCacheRef.current.delete(reviewId);
       setNoticeMessage(
         "Cache Saran Taktis AI berhasil direset. User dapat membuat saran baru pada lowongan ini.",
       );
-      if (selectedDetail?.id === reviewId) {
-        setSelectedDetail(null);
+      if (selectedDetail?.id === reviewId || selectedPreview?.id === reviewId) {
+        closeDetailModal();
       }
       void loadList(filters);
     } catch (err) {
@@ -189,7 +232,9 @@ export function AdminAiDeepReviewsPanel() {
       if (!res.ok || !json?.data) {
         throw new Error(json?.error?.message ?? "Gagal mereset seluruh cache Saran Taktis AI.");
       }
+      detailCacheRef.current.clear();
       setConfirmResetAll(false);
+      closeDetailModal();
       setNoticeMessage(`Berhasil mereset ${json.data.affectedCount ?? 0} cache Saran Taktis AI.`);
       void loadList(filters);
     } catch (err) {
@@ -391,8 +436,8 @@ export function AdminAiDeepReviewsPanel() {
                           type="button"
                           variant="secondary"
                           size="sm"
-                          disabled={isLoadingDetail || busyId === item.id}
-                          onClick={() => void openDetail(item.id)}
+                          disabled={busyId === item.id}
+                          onClick={() => void openDetail(item)}
                         >
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Detail</span>
@@ -456,120 +501,143 @@ export function AdminAiDeepReviewsPanel() {
         ) : null}
       </section>
 
-      {selectedDetail ? (
+      {selectedPreview || selectedDetail ? (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Detail AI Deep Review"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F2E]/50 p-4 backdrop-blur-[1px]"
         >
-          <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl border border-[#E5E7EB] bg-white shadow-proof">
-            <div className="flex items-center justify-between border-b border-[#E5E7EB] px-5 py-4">
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#0F766E]">
-                  Inspeksi AI Deep Review
-                </p>
-                <h3 className="truncate text-base font-extrabold text-[#111827]">
-                  {selectedDetail.jobTitle} · {selectedDetail.companyName}
-                </h3>
-                <p className="text-xs text-[#5B6779]">
-                  Kandidat: {selectedDetail.userEmail} ({selectedDetail.cvLabel})
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedDetail(null)}
-                aria-label="Tutup modal detail Deep Review"
-                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#5B6779] hover:bg-[#F1F5F9]"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
-              <div className="grid grid-cols-4 gap-2.5">
-                <div className="rounded-xl border border-[#E5E7EB] bg-[#F0FDFA] p-3 text-center">
-                  <span className="text-[11px] text-[#0F766E]">Total</span>
-                  <p className="tnum-strict text-lg font-extrabold text-[#0F766E]">
-                    {selectedDetail.overallScore}%
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-center">
-                  <span className="text-[11px] text-[#5B6779]">Semantik</span>
-                  <p className="tnum-strict text-lg font-extrabold text-[#111827]">
-                    {selectedDetail.vectorScore}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-center">
-                  <span className="text-[11px] text-[#5B6779]">Skill</span>
-                  <p className="tnum-strict text-lg font-extrabold text-[#111827]">
-                    {selectedDetail.skillScore}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-center">
-                  <span className="text-[11px] text-[#5B6779]">Fit Profil</span>
-                  <p className="tnum-strict text-lg font-extrabold text-[#111827]">
-                    {selectedDetail.fitScore}
-                  </p>
-                </div>
-              </div>
-
-              {selectedDetail.deepAdviceJson ? (
-                <div className="space-y-3 text-xs">
-                  <div className="rounded-xl border border-[#86EFAC] bg-[#DCFCE7]/40 p-3.5">
-                    <p className="font-bold uppercase text-[#15803D]">Kenapa Cocok</p>
-                    <ul className="mt-1.5 space-y-1 text-[#111827]">
-                      {selectedDetail.deepAdviceJson.why_fit.map((line) => (
-                        <li key={line}>• {line}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5">
-                    <p className="font-bold uppercase text-[#B45309]">Celah Utama</p>
-                    <p className="mt-1 text-[#334155]">
-                      {selectedDetail.deepAdviceJson.biggest_gap}
+          {(() => {
+            const modalHeader = selectedDetail ?? selectedPreview;
+            if (!modalHeader) {
+              return null;
+            }
+            return (
+              <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-2xl border border-[#E5E7EB] bg-white shadow-proof">
+                <div className="flex items-center justify-between border-b border-[#E5E7EB] px-5 py-4">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#0F766E]">
+                      Inspeksi AI Deep Review
+                    </p>
+                    <h3 className="truncate text-base font-extrabold text-[#111827]">
+                      {modalHeader.jobTitle} · {modalHeader.companyName}
+                    </h3>
+                    <p className="text-xs text-[#5B6779]">
+                      Kandidat: {modalHeader.userEmail} ({modalHeader.cvLabel})
                     </p>
                   </div>
-                  <div className="rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-3.5">
-                    <p className="font-bold uppercase text-[#0F766E]">Poin CV</p>
-                    <ul className="mt-1.5 space-y-1 text-[#111827]">
-                      {selectedDetail.deepAdviceJson.cv_highlights.map((line) => (
-                        <li key={line}>• {line}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5">
-                    <p className="font-bold uppercase text-[#334155]">Prediksi Wawancara</p>
-                    <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[#111827]">
-                      {selectedDetail.deepAdviceJson.interview_questions.map((q) => (
-                        <li key={q}>{q}</li>
-                      ))}
-                    </ol>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={closeDetailModal}
+                    aria-label="Tutup modal detail Deep Review"
+                    className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#5B6779] hover:bg-[#F1F5F9]"
+                  >
+                    <X className="h-5 w-5" aria-hidden="true" />
+                  </button>
                 </div>
-              ) : (
-                <div className="flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-4 text-xs text-[#5B6779]">
-                  <Sparkles className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
-                  <span>Belum ada saran taktis (cache sudah direset atau belum di-generate).</span>
-                </div>
-              )}
-            </div>
 
-            {selectedDetail.hasDeepAdvice ? (
-              <div className="flex justify-end border-t border-[#E5E7EB] px-5 py-3">
-                <Button
-                  type="button"
-                  variant="danger"
-                  size="sm"
-                  disabled={busyId === selectedDetail.id}
-                  onClick={() => void handleResetSingle(selectedDetail.id)}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset Cache Saran Ini</span>
-                </Button>
+                <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+                  <div className="grid grid-cols-4 gap-2.5">
+                    <div className="rounded-xl border border-[#E5E7EB] bg-[#F0FDFA] p-3 text-center">
+                      <span className="text-[11px] text-[#0F766E]">Total</span>
+                      <p className="tnum-strict text-lg font-extrabold text-[#0F766E]">
+                        {modalHeader.overallScore}%
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-center">
+                      <span className="text-[11px] text-[#5B6779]">Semantik</span>
+                      <p className="tnum-strict text-lg font-extrabold text-[#111827]">
+                        {modalHeader.vectorScore}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-center">
+                      <span className="text-[11px] text-[#5B6779]">Skill</span>
+                      <p className="tnum-strict text-lg font-extrabold text-[#111827]">
+                        {modalHeader.skillScore}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-center">
+                      <span className="text-[11px] text-[#5B6779]">Fit Profil</span>
+                      <p className="tnum-strict text-lg font-extrabold text-[#111827]">
+                        {modalHeader.fitScore}
+                      </p>
+                    </div>
+                  </div>
+
+                  {isLoadingDetail || !selectedDetail ? (
+                    <div className="space-y-3 py-2">
+                      <div className="flex items-center gap-2 text-xs font-medium text-[#5B6779]">
+                        <LoaderCircle
+                          className="h-4 w-4 animate-spin text-[#0F766E]"
+                          aria-hidden="true"
+                        />
+                        <span>Memuat detail saran taktis &amp; celah skill...</span>
+                      </div>
+                      <div className="h-20 animate-pulse rounded-xl bg-[#F1F5F9]" />
+                      <div className="h-16 animate-pulse rounded-xl bg-[#F1F5F9]" />
+                      <div className="h-20 animate-pulse rounded-xl bg-[#F1F5F9]" />
+                    </div>
+                  ) : selectedDetail.deepAdviceJson ? (
+                    <div className="space-y-3 text-xs">
+                      <div className="rounded-xl border border-[#86EFAC] bg-[#DCFCE7]/40 p-3.5">
+                        <p className="font-bold uppercase text-[#15803D]">Kenapa Cocok</p>
+                        <ul className="mt-1.5 space-y-1 text-[#111827]">
+                          {selectedDetail.deepAdviceJson.why_fit.map((line) => (
+                            <li key={line}>• {line}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5">
+                        <p className="font-bold uppercase text-[#B45309]">Celah Utama</p>
+                        <p className="mt-1 text-[#334155]">
+                          {selectedDetail.deepAdviceJson.biggest_gap}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-3.5">
+                        <p className="font-bold uppercase text-[#0F766E]">Poin CV</p>
+                        <ul className="mt-1.5 space-y-1 text-[#111827]">
+                          {selectedDetail.deepAdviceJson.cv_highlights.map((line) => (
+                            <li key={line}>• {line}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5">
+                        <p className="font-bold uppercase text-[#334155]">Prediksi Wawancara</p>
+                        <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[#111827]">
+                          {selectedDetail.deepAdviceJson.interview_questions.map((q) => (
+                            <li key={q}>{q}</li>
+                          ))}
+                        </ol>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-4 text-xs text-[#5B6779]">
+                      <Sparkles className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+                      <span>
+                        Belum ada saran taktis (cache sudah direset atau belum di-generate).
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {selectedDetail?.hasDeepAdvice ? (
+                  <div className="flex justify-end border-t border-[#E5E7EB] px-5 py-3">
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      disabled={busyId === selectedDetail.id}
+                      onClick={() => void handleResetSingle(selectedDetail.id)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Reset Cache Saran Ini</span>
+                    </Button>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
+            );
+          })()}
         </div>
       ) : null}
     </div>

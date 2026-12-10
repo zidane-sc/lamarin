@@ -1415,6 +1415,8 @@ export async function listAdminAiUsageLogs(
         OR COALESCE(p.full_name, '') ILIKE ${qPattern} ESCAPE '\\'
         OR COALESCE(aul.metadata_json->>'reason', '') ILIKE ${qPattern} ESCAPE '\\'
         OR COALESCE(aul.metadata_json->>'degradedReason', '') ILIKE ${qPattern} ESCAPE '\\'
+        OR COALESCE(aul.metadata_json->>'errorMessage', '') ILIKE ${qPattern} ESCAPE '\\'
+        OR COALESCE(aul.metadata_json->>'httpStatus', '') ILIKE ${qPattern} ESCAPE '\\'
         OR COALESCE(aul.metadata_json->>'operation', '') ILIKE ${qPattern} ESCAPE '\\')
   `;
 
@@ -1450,6 +1452,8 @@ export async function listAdminAiUsageLogs(
         OR COALESCE(p.full_name, '') ILIKE ${qPattern} ESCAPE '\\'
         OR COALESCE(aul.metadata_json->>'reason', '') ILIKE ${qPattern} ESCAPE '\\'
         OR COALESCE(aul.metadata_json->>'degradedReason', '') ILIKE ${qPattern} ESCAPE '\\'
+        OR COALESCE(aul.metadata_json->>'errorMessage', '') ILIKE ${qPattern} ESCAPE '\\'
+        OR COALESCE(aul.metadata_json->>'httpStatus', '') ILIKE ${qPattern} ESCAPE '\\'
         OR COALESCE(aul.metadata_json->>'operation', '') ILIKE ${qPattern} ESCAPE '\\')
     ORDER BY aul.created_at DESC, aul.id DESC
     LIMIT ${pageSize}

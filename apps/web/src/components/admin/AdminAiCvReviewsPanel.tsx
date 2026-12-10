@@ -18,7 +18,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type SyntheticEvent, useCallback, useEffect, useState } from "react";
+import { type SyntheticEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Chip, type ChipVariant } from "@/components/ui/Chip";
 import { cn } from "@/components/ui/cn";
@@ -93,8 +93,12 @@ export function AdminAiCvReviewsPanel() {
   const [busyCvId, setBusyCvId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const [selectedPreview, setSelectedPreview] = useState<SerializedCvReviewItem | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<SerializedCvReviewDetail | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+
+  const detailCacheRef = useRef<Map<string, SerializedCvReviewDetail>>(new Map());
+  const detailAbortRef = useRef<AbortController | null>(null);
 
   const loadList = useCallback(async (nextFilters: typeof filters, signal?: AbortSignal) => {
     setIsLoading(true);
@@ -147,18 +151,47 @@ export function AdminAiCvReviewsPanel() {
   }, []);
 
   useEffect(() => {
+    return () => {
+      detailAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     void loadList(filters, controller.signal);
     return () => controller.abort();
   }, [filters, loadList]);
 
-  async function openDetail(cvId: string) {
-    setIsLoadingDetail(true);
+  function closeDetailModal() {
+    detailAbortRef.current?.abort();
+    setSelectedPreview(null);
+    setSelectedDetail(null);
+    setIsLoadingDetail(false);
+  }
+
+  async function openDetail(item: SerializedCvReviewItem, forceRefresh = false) {
+    detailAbortRef.current?.abort();
     setErrorMessage(null);
+    setSelectedPreview(item);
+
+    const cached = forceRefresh ? undefined : detailCacheRef.current.get(item.id);
+    if (cached) {
+      setSelectedDetail(cached);
+      setIsLoadingDetail(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    detailAbortRef.current = controller;
+    if (!forceRefresh) {
+      setSelectedDetail(null);
+    }
+    setIsLoadingDetail(true);
     try {
-      const res = await fetch(`/api/admin/ai-usage/cv-reviews/${encodeURIComponent(cvId)}`, {
+      const res = await fetch(`/api/admin/ai-usage/cv-reviews/${encodeURIComponent(item.id)}`, {
         method: "GET",
         cache: "no-store",
+        signal: controller.signal,
       });
       const json = (await res.json().catch(() => null)) as {
         data?: { detail?: SerializedCvReviewDetail };
@@ -167,11 +200,22 @@ export function AdminAiCvReviewsPanel() {
       if (!res.ok || !json?.data?.detail) {
         throw new Error(json?.error?.message ?? "Gagal memuat detail AI CV Review.");
       }
-      setSelectedDetail(json.data.detail);
+      detailCacheRef.current.set(item.id, json.data.detail);
+      if (!controller.signal.aborted) {
+        setSelectedDetail(json.data.detail);
+      }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Gagal memuat detail CV Review.");
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      if (!controller.signal.aborted) {
+        setSelectedPreview(null);
+        setErrorMessage(err instanceof Error ? err.message : "Gagal memuat detail CV Review.");
+      }
     } finally {
-      setIsLoadingDetail(false);
+      if (!controller.signal.aborted) {
+        setIsLoadingDetail(false);
+      }
     }
   }
 
@@ -192,6 +236,7 @@ export function AdminAiCvReviewsPanel() {
       if (!res.ok || !json?.data) {
         throw new Error(json?.error?.message ?? "Gagal menjalankan aksi pada CV.");
       }
+      detailCacheRef.current.delete(cvId);
       setNoticeMessage(
         action === "reembed"
           ? "Vektor embedding CV berhasil diperbarui dengan Gemini."
@@ -199,7 +244,9 @@ export function AdminAiCvReviewsPanel() {
       );
       void loadList(filters);
       if (selectedDetail?.id === cvId) {
-        void openDetail(cvId);
+        void openDetail(selectedDetail, true);
+      } else if (selectedPreview?.id === cvId) {
+        void openDetail(selectedPreview, true);
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Gagal memperbarui CV.");
@@ -223,9 +270,10 @@ export function AdminAiCvReviewsPanel() {
       if (!res.ok || !json?.data?.deleted) {
         throw new Error(json?.error?.message ?? "Gagal menghapus profil CV.");
       }
+      detailCacheRef.current.delete(cvId);
       setConfirmDeleteId(null);
-      if (selectedDetail?.id === cvId) {
-        setSelectedDetail(null);
+      if (selectedDetail?.id === cvId || selectedPreview?.id === cvId) {
+        closeDetailModal();
       }
       setNoticeMessage("Profil CV Review berhasil dihapus permanen.");
       void loadList(filters);
@@ -451,8 +499,8 @@ export function AdminAiCvReviewsPanel() {
                             type="button"
                             variant="secondary"
                             size="sm"
-                            disabled={isBusy || isLoadingDetail}
-                            onClick={() => void openDetail(item.id)}
+                            disabled={isBusy}
+                            onClick={() => void openDetail(item)}
                           >
                             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Inspeksi</span>
@@ -563,157 +611,190 @@ export function AdminAiCvReviewsPanel() {
       </section>
 
       {/* Detail Modal */}
-      {selectedDetail ? (
+      {selectedPreview || selectedDetail ? (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Inspeksi Hasil AI CV Review"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#042F2E]/50 p-4 backdrop-blur-[1px]"
         >
-          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl border border-[#E5E7EB] bg-white shadow-proof">
-            <div className="flex items-center justify-between border-b border-[#E5E7EB] px-5 py-4">
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#0F766E]">
-                  Inspeksi AI CV Review
-                </p>
-                <h3 className="truncate text-base font-extrabold text-[#111827]">
-                  {selectedDetail.userEmail} · {selectedDetail.fileName ?? selectedDetail.label}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedDetail(null)}
-                aria-label="Tutup modal detail CV Review"
-                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#5B6779] hover:bg-[#F1F5F9]"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
-              <div className="grid gap-3 sm:grid-cols-4">
-                <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-                  <span className="text-xs text-[#5B6779]">Skor Keseluruhan</span>
-                  <p className="tnum-strict mt-1 text-xl font-extrabold text-[#0F766E]">
-                    {selectedDetail.overallScore ?? 0}/100
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-                  <span className="text-xs text-[#5B6779]">Profil &amp; Kontak</span>
-                  <p className="tnum-strict mt-1 text-xl font-extrabold text-[#111827]">
-                    {selectedDetail.sectionScores.profile_contact}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-                  <span className="text-xs text-[#5B6779]">Pengalaman</span>
-                  <p className="tnum-strict mt-1 text-xl font-extrabold text-[#111827]">
-                    {selectedDetail.sectionScores.work_experience}
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-                  <span className="text-xs text-[#5B6779]">Skill &amp; Target</span>
-                  <p className="tnum-strict mt-1 text-xl font-extrabold text-[#111827]">
-                    {selectedDetail.sectionScores.skills_target_fit}
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h4 className="text-xs font-bold uppercase tracking-wide text-[#5B6779]">
-                    Ringkasan AI &amp; Metadata Vektor
-                  </h4>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="soft"
-                      size="sm"
-                      disabled={busyCvId === selectedDetail.id}
-                      onClick={() => void runAction(selectedDetail.id, "reembed")}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Re-embed Vektor</span>
-                    </Button>
-                    {!selectedDetail.isShareUnlocked ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        disabled={busyCvId === selectedDetail.id}
-                        onClick={() => void runAction(selectedDetail.id, "unlock_share")}
-                      >
-                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Unlock Share</span>
-                      </Button>
-                    ) : null}
+          {(() => {
+            const modalHeader = selectedDetail ?? selectedPreview;
+            if (!modalHeader) {
+              return null;
+            }
+            return (
+              <div className="flex max-h-[90vh] w-full max-w-4xl flex-col rounded-2xl border border-[#E5E7EB] bg-white shadow-proof">
+                <div className="flex items-center justify-between border-b border-[#E5E7EB] px-5 py-4">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#0F766E]">
+                      Inspeksi AI CV Review
+                    </p>
+                    <h3 className="truncate text-base font-extrabold text-[#111827]">
+                      {modalHeader.userEmail} · {modalHeader.fileName ?? modalHeader.label}
+                    </h3>
                   </div>
+                  <button
+                    type="button"
+                    onClick={closeDetailModal}
+                    aria-label="Tutup modal detail CV Review"
+                    className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#5B6779] hover:bg-[#F1F5F9]"
+                  >
+                    <X className="h-5 w-5" aria-hidden="true" />
+                  </button>
                 </div>
-                <ul className="mt-2.5 space-y-1.5 text-xs text-[#334155]">
-                  {selectedDetail.generalReview.map((line) => (
-                    <li key={line}>• {line}</li>
-                  ))}
-                </ul>
-                <div className="mt-3 flex flex-wrap gap-2 border-t border-[#F1F5F9] pt-3 text-[11px] text-[#5B6779]">
-                  <span>Model: {selectedDetail.embeddingModel}</span>
-                  <span>·</span>
-                  <span>Deep Match: {selectedDetail.deepMatchCount}</span>
-                  {selectedDetail.fileSha256 ? (
-                    <>
-                      <span>·</span>
-                      <span className="font-mono">
-                        SHA-256: {selectedDetail.fileSha256.slice(0, 12)}…
-                      </span>
-                    </>
-                  ) : null}
-                </div>
-              </div>
 
-              {selectedDetail.parsedProfile.skills.length > 0 ? (
-                <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wide text-[#5B6779]">
-                    Skill Terdeteksi ({selectedDetail.parsedProfile.skills.length})
-                  </h4>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {selectedDetail.parsedProfile.skills.map((skill) => (
-                      <Chip key={skill} variant="teal">
-                        {skill}
-                      </Chip>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {selectedDetail.rewrites.length > 0 ? (
-                <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wide text-[#5B6779]">
-                    Saran Penulisan Ulang ({selectedDetail.rewrites.length})
-                  </h4>
-                  <div className="mt-2.5 space-y-2.5 text-xs">
-                    {selectedDetail.rewrites.map((rw) => (
-                      <div
-                        key={`${rw.section}:${rw.before.slice(0, 40)}`}
-                        className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3"
-                      >
-                        <p className="font-bold text-[#0F766E]">{rw.section}</p>
-                        <p className="mt-1 text-[#BE123C]">Sebelum: {rw.before}</p>
-                        <p className="mt-1 text-[#15803D]">Sesudah: {rw.after}</p>
+                {isLoadingDetail || !selectedDetail ? (
+                  <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+                    <div className="grid gap-3 sm:grid-cols-4">
+                      <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                        <span className="text-xs text-[#5B6779]">Skor Keseluruhan</span>
+                        <p className="tnum-strict mt-1 text-xl font-extrabold text-[#0F766E]">
+                          {modalHeader.overallScore ?? 0}/100
+                        </p>
                       </div>
-                    ))}
+                      <div className="h-[74px] animate-pulse rounded-xl bg-[#F1F5F9]" />
+                      <div className="h-[74px] animate-pulse rounded-xl bg-[#F1F5F9]" />
+                      <div className="h-[74px] animate-pulse rounded-xl bg-[#F1F5F9]" />
+                    </div>
+                    <div className="flex items-center gap-2 text-xs font-medium text-[#5B6779]">
+                      <LoaderCircle
+                        className="h-4 w-4 animate-spin text-[#0F766E]"
+                        aria-hidden="true"
+                      />
+                      <span>Memuat detail ulasan AI &amp; ekstrak teks CV...</span>
+                    </div>
+                    <div className="h-32 animate-pulse rounded-xl bg-[#F1F5F9]" />
+                    <div className="h-24 animate-pulse rounded-xl bg-[#F1F5F9]" />
                   </div>
-                </div>
-              ) : null}
+                ) : (
+                  <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
+                    <div className="grid gap-3 sm:grid-cols-4">
+                      <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                        <span className="text-xs text-[#5B6779]">Skor Keseluruhan</span>
+                        <p className="tnum-strict mt-1 text-xl font-extrabold text-[#0F766E]">
+                          {selectedDetail.overallScore ?? 0}/100
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                        <span className="text-xs text-[#5B6779]">Profil &amp; Kontak</span>
+                        <p className="tnum-strict mt-1 text-xl font-extrabold text-[#111827]">
+                          {selectedDetail.sectionScores.profile_contact}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                        <span className="text-xs text-[#5B6779]">Pengalaman</span>
+                        <p className="tnum-strict mt-1 text-xl font-extrabold text-[#111827]">
+                          {selectedDetail.sectionScores.work_experience}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
+                        <span className="text-xs text-[#5B6779]">Skill &amp; Target</span>
+                        <p className="tnum-strict mt-1 text-xl font-extrabold text-[#111827]">
+                          {selectedDetail.sectionScores.skills_target_fit}
+                        </p>
+                      </div>
+                    </div>
 
-              <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-4">
-                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#5B6779]">
-                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Cuplikan Teks Ekstrak PDF</span>
-                </div>
-                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[#334155]">
-                  {selectedDetail.rawTextPreview || "Tidak ada teks tersimpan."}
-                </pre>
+                    <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wide text-[#5B6779]">
+                          Ringkasan AI &amp; Metadata Vektor
+                        </h4>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="soft"
+                            size="sm"
+                            disabled={busyCvId === selectedDetail.id}
+                            onClick={() => void runAction(selectedDetail.id, "reembed")}
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Re-embed Vektor</span>
+                          </Button>
+                          {!selectedDetail.isShareUnlocked ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              disabled={busyCvId === selectedDetail.id}
+                              onClick={() => void runAction(selectedDetail.id, "unlock_share")}
+                            >
+                              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Unlock Share</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                      <ul className="mt-2.5 space-y-1.5 text-xs text-[#334155]">
+                        {selectedDetail.generalReview.map((line) => (
+                          <li key={line}>• {line}</li>
+                        ))}
+                      </ul>
+                      <div className="mt-3 flex flex-wrap gap-2 border-t border-[#F1F5F9] pt-3 text-[11px] text-[#5B6779]">
+                        <span>Model: {selectedDetail.embeddingModel}</span>
+                        <span>·</span>
+                        <span>Deep Match: {selectedDetail.deepMatchCount}</span>
+                        {selectedDetail.fileSha256 ? (
+                          <>
+                            <span>·</span>
+                            <span className="font-mono">
+                              SHA-256: {selectedDetail.fileSha256.slice(0, 12)}…
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {selectedDetail.parsedProfile.skills.length > 0 ? (
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                        <h4 className="text-xs font-bold uppercase tracking-wide text-[#5B6779]">
+                          Skill Terdeteksi ({selectedDetail.parsedProfile.skills.length})
+                        </h4>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {selectedDetail.parsedProfile.skills.map((skill) => (
+                            <Chip key={skill} variant="teal">
+                              {skill}
+                            </Chip>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {selectedDetail.rewrites.length > 0 ? (
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white p-4">
+                        <h4 className="text-xs font-bold uppercase tracking-wide text-[#5B6779]">
+                          Saran Penulisan Ulang ({selectedDetail.rewrites.length})
+                        </h4>
+                        <div className="mt-2.5 space-y-2.5 text-xs">
+                          {selectedDetail.rewrites.map((rw) => (
+                            <div
+                              key={`${rw.section}:${rw.before.slice(0, 40)}`}
+                              className="rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-3"
+                            >
+                              <p className="font-bold text-[#0F766E]">{rw.section}</p>
+                              <p className="mt-1 text-[#BE123C]">Sebelum: {rw.before}</p>
+                              <p className="mt-1 text-[#15803D]">Sesudah: {rw.after}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-4">
+                      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#5B6779]">
+                        <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Cuplikan Teks Ekstrak PDF</span>
+                      </div>
+                      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[#334155]">
+                        {selectedDetail.rawTextPreview || "Tidak ada teks tersimpan."}
+                      </pre>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-          </div>
+            );
+          })()}
         </div>
       ) : null}
     </div>
