@@ -427,6 +427,15 @@ describe("parseNaturalLanguageQuery", () => {
 
     const gopayBackend = parseNaturalLanguageQuery("backend engineer go-pay di jakarta");
     expect(gopayBackend.skills).not.toContain("Golang");
+
+    const deskCollector = parseNaturalLanguageQuery("desk collector di jakarta");
+    expect(deskCollector.cluster).toBe("finance-admin");
+    expect(deskCollector.city).toBe("Jakarta");
+    expect(deskCollector.roleTerms).toEqual(["desk", "collector"]);
+
+    const descCollector = parseNaturalLanguageQuery("loker desc collector atau telecollector");
+    expect(descCollector.cluster).toBe("finance-admin");
+    expect(descCollector.roleTerms).toEqual(["desc", "collector", "telecollector"]);
   });
 
   it("prefers more specific sub-cities before generic city names and formats fractional salary chips", () => {

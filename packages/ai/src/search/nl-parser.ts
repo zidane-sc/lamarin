@@ -1069,7 +1069,7 @@ const CLUSTER_RULES: Readonly<Record<CategoryCluster, readonly ClusterRule[]>> =
   "finance-admin": [
     {
       pattern:
-        /\b(?:finance|keuangan|accounting|akuntansi|akuntan|tax|taxation|perpajakan|pajak|audit|auditor|bookkeeper|pembukuan|payroll|treasury|administrasi|administrative|sekretaris|secretary|human\s+resources|human\s+resource|hrd|hrga|people\s+ops|talent\s+acquisition|recruiter|rekrutmen)\b/i,
+        /\b(?:finance|keuangan|accounting|akuntansi|akuntan|tax|taxation|perpajakan|pajak|audit|auditor|bookkeeper|pembukuan|payroll|treasury|(?:de(?:sk|sc)|tele)\s*collect(?:or|ion)|administrasi|administrative|sekretaris|secretary|human\s+resources|human\s+resource|hrd|hrga|people\s+ops|talent\s+acquisition|recruiter|rekrutmen)\b/i,
       weight: 5,
     },
     {

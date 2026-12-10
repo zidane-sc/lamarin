@@ -865,11 +865,28 @@ describe("normalizer deterministic rules (0 Flash LLM)", () => {
     expect(isOutOfScopeJobListing({ title: "Aesthetic Doctor" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Leader Security" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Direct Collector" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Debt Collector" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Desk / Field Collector" })).toBe(true);
+    expect(isOutOfScopeJobListing({ title: "Desk Collector" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Desk Collection Staff" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Desc Collector" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Telecollector" })).toBe(false);
+    expect(isOutOfScopeJobListing({ title: "Telecollection Officer" })).toBe(false);
     expect(isOutOfScopeJobListing({ title: "Quality Control - Fashion" })).toBe(true);
     expect(isOutOfScopeJobListing({ title: "Network Technician" })).toBe(false);
     expect(isOutOfScopeJobListing({ title: "Quality Control/Quality Assurance Engineer" })).toBe(
       false,
     );
+
+    expect(
+      classifyCategoryCluster({
+        title: "Desk Collector",
+        descriptionRaw:
+          "Melakukan penagihan dan pengingat pembayaran nasabah via telepon dan WhatsApp.",
+      }),
+    ).toBe("finance-admin");
+    expect(classifyCategoryCluster({ title: "Desc Collector" })).toBe("finance-admin");
+    expect(classifyCategoryCluster({ title: "Telecollector" })).toBe("finance-admin");
 
     expect(normalizeExperienceLevel({ title: "Entry Level Backend Developer" })).toBe("fresh_grad");
     expect(normalizeExperienceLevel({ title: "Junior / Entry Level Backend Developer" })).toBe(

@@ -809,6 +809,9 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Project+Manager" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Accounting" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Finance+Staff" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Desk+Collector" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Desk+Collection" },
+  { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Telecollector" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Human+Resources" },
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Operations" },
   {
