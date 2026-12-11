@@ -294,6 +294,7 @@ export function AdminAuditLogsWorkspace({
               </label>
               <input
                 id="audit-search-q"
+                name="q"
                 type="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
@@ -304,6 +305,8 @@ export function AdminAuditLogsWorkspace({
 
             <div className="flex flex-wrap items-center gap-2">
               <select
+                id="audit-action-filter"
+                name="action"
                 aria-label="Filter jenis tindakan audit"
                 value={filters.action}
                 onChange={(e) => void fetchAuditLogs({ ...filters, action: e.target.value })}
@@ -318,6 +321,8 @@ export function AdminAuditLogsWorkspace({
               </select>
 
               <select
+                id="audit-target-type-filter"
+                name="targetType"
                 aria-label="Filter tipe objek target"
                 value={filters.targetType}
                 onChange={(e) => void fetchAuditLogs({ ...filters, targetType: e.target.value })}

@@ -60,6 +60,7 @@ export default function JobsCatalogPage({ searchParams }: JobsCatalogPageProps) 
             </Link>
             <Link
               href="/cv"
+              prefetch={false}
               className={buttonVariants({
                 variant: "soft",
                 size: "sm",

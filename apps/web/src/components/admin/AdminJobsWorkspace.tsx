@@ -708,6 +708,7 @@ export function AdminJobsWorkspace({
               </label>
               <input
                 id="admin-jobs-q"
+                name="q"
                 type="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
@@ -735,6 +736,8 @@ export function AdminJobsWorkspace({
 
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9">
             <select
+              id="admin-jobs-portal"
+              name="portal"
               aria-label="Filter portal sumber"
               value={filters.portal}
               onChange={(e) => handleFilterChange({ portal: e.target.value })}
@@ -749,6 +752,8 @@ export function AdminJobsWorkspace({
             </select>
 
             <select
+              id="admin-jobs-cluster"
+              name="cluster"
               aria-label="Filter klaster bidang"
               value={filters.cluster}
               onChange={(e) => handleFilterChange({ cluster: e.target.value })}
@@ -763,6 +768,8 @@ export function AdminJobsWorkspace({
             </select>
 
             <select
+              id="admin-jobs-work-mode"
+              name="workMode"
               aria-label="Filter mode kerja"
               value={filters.workMode}
               onChange={(e) => handleFilterChange({ workMode: e.target.value })}
@@ -777,6 +784,8 @@ export function AdminJobsWorkspace({
             </select>
 
             <select
+              id="admin-jobs-employment-type"
+              name="employmentType"
               aria-label="Filter tipe kerja"
               value={filters.employmentType}
               onChange={(e) => handleFilterChange({ employmentType: e.target.value })}
@@ -791,6 +800,8 @@ export function AdminJobsWorkspace({
             </select>
 
             <select
+              id="admin-jobs-experience-level"
+              name="experienceLevel"
               aria-label="Filter level pengalaman"
               value={filters.experienceLevel}
               onChange={(e) => handleFilterChange({ experienceLevel: e.target.value })}
@@ -805,6 +816,8 @@ export function AdminJobsWorkspace({
             </select>
 
             <select
+              id="admin-jobs-status"
+              name="status"
               aria-label="Filter status tayang"
               value={filters.status}
               onChange={(e) => handleFilterChange({ status: e.target.value })}
@@ -816,6 +829,8 @@ export function AdminJobsWorkspace({
             </select>
 
             <select
+              id="admin-jobs-featured"
+              name="isFeatured"
               aria-label="Filter status unggulan"
               value={filters.isFeatured}
               onChange={(e) => handleFilterChange({ isFeatured: e.target.value })}
@@ -827,6 +842,8 @@ export function AdminJobsWorkspace({
             </select>
 
             <select
+              id="admin-jobs-vector-status"
+              name="vectorStatus"
               aria-label="Filter status vektor AI"
               value={filters.vectorStatus}
               onChange={(e) => handleFilterChange({ vectorStatus: e.target.value })}
@@ -838,6 +855,8 @@ export function AdminJobsWorkspace({
             </select>
 
             <select
+              id="admin-jobs-sort"
+              name="sort"
               aria-label="Urutkan daftar lowongan"
               value={filters.sort}
               onChange={(e) => handleFilterChange({ sort: e.target.value })}

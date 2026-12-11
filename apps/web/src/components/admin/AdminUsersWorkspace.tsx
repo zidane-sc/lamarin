@@ -367,6 +367,7 @@ export function AdminUsersWorkspace({
               </label>
               <input
                 id="admin-users-q"
+                name="q"
                 type="search"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
@@ -377,6 +378,8 @@ export function AdminUsersWorkspace({
 
             <div className="flex flex-wrap items-center gap-2">
               <select
+                id="admin-users-verified"
+                name="verified"
                 aria-label="Filter status verifikasi email"
                 value={filters.verified}
                 onChange={(e) => handleFilterChange({ verified: e.target.value })}
@@ -388,6 +391,8 @@ export function AdminUsersWorkspace({
               </select>
 
               <select
+                id="admin-users-role"
+                name="role"
                 aria-label="Filter peran pengguna"
                 value={filters.role}
                 onChange={(e) => handleFilterChange({ role: e.target.value })}
@@ -399,6 +404,8 @@ export function AdminUsersWorkspace({
               </select>
 
               <select
+                id="admin-users-has-cv"
+                name="hasCv"
                 aria-label="Filter kepemilikan CV"
                 value={filters.hasCv}
                 onChange={(e) => handleFilterChange({ hasCv: e.target.value })}
@@ -410,6 +417,8 @@ export function AdminUsersWorkspace({
               </select>
 
               <select
+                id="admin-users-sort"
+                name="sort"
                 aria-label="Urutkan pengguna"
                 value={filters.sort}
                 onChange={(e) => handleFilterChange({ sort: e.target.value })}

@@ -187,6 +187,7 @@ export default async function CaraKerjaPage() {
             <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
               <Link
                 href="/cv"
+                prefetch={false}
                 className={buttonVariants({
                   variant: "primary",
                   size: "lg",
@@ -633,6 +634,7 @@ export default async function CaraKerjaPage() {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <Link
                 href="/cv"
+                prefetch={false}
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-5 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4]"
               >
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
