@@ -13,6 +13,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
+import { PORTAL_COUNT } from "@/lib/catalog/format";
 
 export const metadata: Metadata = {
   title: "Untuk Perusahaan & Kampus — LamarIn",
@@ -147,7 +148,7 @@ export default function PartnerPage() {
                   className: "min-h-[44px] w-full sm:w-auto",
                 })}
               >
-                <span>Lihat Transparansi 8 Portal</span>
+                <span>Lihat Transparansi {PORTAL_COUNT} Portal</span>
               </Link>
             </div>
           </div>

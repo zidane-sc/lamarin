@@ -8,26 +8,24 @@ import { HomeFeaturedCatalogSection } from "@/components/catalog/HomeFeaturedCat
 import { HomeHeroSearch } from "@/components/catalog/HomeHeroSearch";
 import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
+import { formatPortalNamesBullets, PORTAL_COUNT } from "@/lib/catalog/format";
 import { searchParamsRecordToUrlParams } from "@/lib/catalog/query";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "LamarIn — Agregator Lowongan Kerja & AI CV Review Indonesia",
-  description:
-    "Temukan lowongan kerja lintas jenjang dari 8 portal karier Indonesia, evaluasi CV berbasis AI, dan pantau lamaran dalam satu platform.",
+  description: `Temukan lowongan kerja lintas jenjang dari ${PORTAL_COUNT} portal karier Indonesia, evaluasi CV berbasis AI, dan pantau lamaran dalam satu platform.`,
   alternates: { canonical: "/" },
   openGraph: {
     title: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
-    description:
-      "Katalog lowongan kerja lintas jenjang dari 8 portal Indonesia, evaluasi CV 4 bagian, dan pelacak lamaran pribadi.",
+    description: `Katalog lowongan kerja lintas jenjang dari ${PORTAL_COUNT} portal Indonesia, evaluasi CV 4 bagian, dan pelacak lamaran pribadi.`,
     url: "/",
   },
   twitter: {
     card: "summary_large_image",
     title: "LamarIn — Cari Loker Lebih Cerdas. Mulai dari AI CV Review.",
-    description:
-      "Katalog lowongan kerja dari 8 portal Indonesia, evaluasi CV berbasis AI, dan tracker lamaran.",
+    description: `Katalog lowongan kerja dari ${PORTAL_COUNT} portal Indonesia, evaluasi CV berbasis AI, dan tracker lamaran.`,
   },
 };
 
@@ -118,10 +116,9 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
         <div className="mx-auto grid w-full max-w-[1640px] items-center gap-8 px-4 py-7 sm:px-5 sm:py-9 lg:grid-cols-12 lg:gap-10 lg:px-6 lg:py-10">
           <div className="min-w-0 lg:col-span-6">
             <Chip variant="teal" className="max-w-full py-1 leading-snug">
-              <span className="sm:hidden">8 Portal Karier Indonesia</span>
+              <span className="sm:hidden">{PORTAL_COUNT} Portal Karier Indonesia</span>
               <span className="hidden sm:inline">
-                8 Portal Indonesia · Glints · Karirhub · Tech in Asia · Kalibrr · Dealls · Foundit ·
-                Pintarnya · KitaLulus
+                {PORTAL_COUNT} Portal Indonesia · {formatPortalNamesBullets()}
               </span>
             </Chip>
 
@@ -131,9 +128,9 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
             </h1>
 
             <p className="mt-3.5 max-w-2xl text-sm leading-relaxed text-[#334155] sm:text-[16.5px]">
-              Himpun lowongan kerja terkurasi dari 8 portal karier Indonesia dalam satu tempat—mulai
-              dari magang, fresh graduate, hingga profesional. Evaluasi kesiapan CV kamu secara
-              transparan dan temukan peluang paling pas.
+              Himpun lowongan kerja terkurasi dari {PORTAL_COUNT} portal karier Indonesia dalam satu
+              tempat—mulai dari magang, fresh graduate, hingga profesional. Evaluasi kesiapan CV
+              kamu secara transparan dan temukan peluang paling pas.
             </p>
 
             {/* First-fold Quick Job Search (Mobile + Desktop) */}

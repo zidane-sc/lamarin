@@ -14,33 +14,13 @@ import type {
   ScrapeRunSummaryDto,
 } from "@lamarin/db";
 
-export const ADMIN_PORTAL_VALUES = [
-  "all",
-  "glints",
-  "karirhub",
-  "techinasia",
-  "kalibrr",
-  "dealls",
-  "foundit",
-  "pintarnya",
-  "kitalulus",
-] as const;
+import { PORTAL_KEYS } from "@/lib/catalog/format";
+
+export const ADMIN_PORTAL_VALUES = ["all", ...PORTAL_KEYS] as const;
 
 export type AdminPortalFilter = (typeof ADMIN_PORTAL_VALUES)[number];
 
-export const ADMIN_JOB_PORTAL_VALUES = [
-  "all",
-  "glints",
-  "karirhub",
-  "techinasia",
-  "kalibrr",
-  "dealls",
-  "foundit",
-  "pintarnya",
-  "kitalulus",
-  "manual",
-  "partner",
-] as const;
+export const ADMIN_JOB_PORTAL_VALUES = ["all", ...PORTAL_KEYS, "manual", "partner"] as const;
 
 export type AdminJobPortalFilter = (typeof ADMIN_JOB_PORTAL_VALUES)[number];
 

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { FeedbackForm } from "@/components/info/FeedbackForm";
 import { Chip } from "@/components/ui/Chip";
+import { PORTAL_COUNT } from "@/lib/catalog/format";
 
 export const metadata: Metadata = {
   title: "Beri Masukan — LamarIn",
@@ -125,7 +126,7 @@ export default function FeedbackPage() {
                 href="/status"
                 className="flex min-h-[44px] items-center justify-between rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 text-xs font-semibold text-[#111827] transition-colors hover:border-[#0F766E]/40 hover:bg-[#F0FDFA] hover:text-[#0F766E]"
               >
-                <span>Status Kesehatan 8 Portal Karier</span>
+                <span>Status Kesehatan {PORTAL_COUNT} Portal Karier</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Link>
               <Link

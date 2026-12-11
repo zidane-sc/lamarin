@@ -3,7 +3,12 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/Button";
 import { getAuthSessionContext } from "@/lib/auth";
-import { CATEGORY_CLUSTERS, CLUSTER_META, selectDiverseHomeJobs } from "@/lib/catalog/format";
+import {
+  CATEGORY_CLUSTERS,
+  CLUSTER_META,
+  PORTAL_COUNT,
+  selectDiverseHomeJobs,
+} from "@/lib/catalog/format";
 import { getCachedCatalogFacets, getCachedHomePreviewJobs } from "@/lib/catalog/query";
 import { getCachedActiveCvRefForUser } from "@/lib/server/request-cache";
 import type { SavedBookmarkRef } from "./JobBookmarkButton";
@@ -105,7 +110,7 @@ export async function HomeFeaturedCatalogSection() {
           <p className="mt-0.5 text-xs text-[#5B6779]">
             Buka katalog lengkap untuk memfilter{" "}
             <span className="tnum-strict font-semibold text-[#111827]">{totalActive}</span> lowongan
-            aktif dari 8 portal karier Indonesia.
+            aktif dari {PORTAL_COUNT} portal karier Indonesia.
           </p>
         </div>
 

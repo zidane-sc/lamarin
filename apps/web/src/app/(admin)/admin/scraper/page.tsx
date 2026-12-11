@@ -9,14 +9,18 @@ import { redirect } from "next/navigation";
 import { AdminScraperWorkspace } from "@/components/admin/AdminScraperWorkspace";
 import type { AdminScraperDashboardData } from "@/lib/admin/types";
 import { getAuthSessionContext } from "@/lib/auth";
-import { CATEGORY_CLUSTERS, getPortalDisplayLabel, PORTAL_KEYS } from "@/lib/catalog/format";
+import {
+  CATEGORY_CLUSTERS,
+  getPortalDisplayLabel,
+  PORTAL_COUNT,
+  PORTAL_KEYS,
+} from "@/lib/catalog/format";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Status & Sinkronisasi Scraper Admin — LamarIn",
-  description:
-    "Panel administrasi LamarIn untuk memantau status kesehatan 8 portal lowongan, riwayat sinkronisasi, dan memicu sinkronisasi manual.",
+  description: `Panel administrasi LamarIn untuk memantau status kesehatan ${PORTAL_COUNT} portal lowongan, riwayat sinkronisasi, dan memicu sinkronisasi manual.`,
   robots: {
     index: false,
     follow: false,

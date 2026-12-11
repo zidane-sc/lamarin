@@ -14,6 +14,7 @@ import {
   CLUSTER_META,
   formatRelativeAgeId,
   getPortalDisplayLabel,
+  PORTAL_COUNT,
   PORTAL_KEYS,
 } from "@/lib/catalog/format";
 import { getCachedPortalStatus } from "@/lib/catalog/query";
@@ -22,20 +23,17 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Status Portal & Kesehatan Katalog — LamarIn",
-  description:
-    "Pantau kesehatan 8 portal lowongan kerja Indonesia, sebaran bidang karier aktif, dan riwayat sinkronisasi terbaru di LamarIn.",
+  description: `Pantau kesehatan ${PORTAL_COUNT} portal lowongan kerja Indonesia, sebaran bidang karier aktif, dan riwayat sinkronisasi terbaru di LamarIn.`,
   alternates: { canonical: "/status" },
   openGraph: {
     title: "Status Portal & Kesehatan Katalog — LamarIn",
-    description:
-      "Pantau kesehatan 8 portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.",
+    description: `Pantau kesehatan ${PORTAL_COUNT} portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.`,
     url: "/status",
   },
   twitter: {
     card: "summary_large_image",
     title: "Status Portal & Kesehatan Katalog — LamarIn",
-    description:
-      "Pantau kesehatan 8 portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.",
+    description: `Pantau kesehatan ${PORTAL_COUNT} portal lowongan kerja Indonesia dan sebaran bidang karier aktif di LamarIn.`,
   },
 };
 
@@ -171,8 +169,8 @@ export default async function PortalStatusPage() {
               Status Portal &amp; Kesehatan Katalog
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-[#5B6779]">
-              Pantau ketersediaan 8 portal karier Indonesia, sebaran lowongan aktif per bidang, dan
-              riwayat pembaruan katalog terbaru.
+              Pantau ketersediaan {summary.portals.length} portal karier Indonesia, sebaran lowongan
+              aktif per bidang, dan riwayat pembaruan katalog terbaru.
             </p>
           </div>
 
@@ -242,7 +240,9 @@ export default async function PortalStatusPage() {
             </div>
             <p className="mt-2.5 text-3xl font-extrabold tracking-tight text-[#111827]">
               <span className="tnum-strict">{connectedPortalsCount}</span>{" "}
-              <span className="text-base font-semibold text-[#5B6779]">/ 5</span>
+              <span className="text-base font-semibold text-[#5B6779]">
+                / {summary.portals.length}
+              </span>
             </p>
             <p className="mt-1 text-xs text-[#5B6779]">
               <span className="tnum-strict font-semibold text-[#15803D]">
@@ -266,7 +266,7 @@ export default async function PortalStatusPage() {
           </div>
         </section>
 
-        {/* 8 Portal Status Cards Grid */}
+        {/* Portal Status Cards Grid */}
         <section aria-labelledby="portal-grid-heading" className="space-y-4">
           <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
             <div>
@@ -274,7 +274,7 @@ export default async function PortalStatusPage() {
                 id="portal-grid-heading"
                 className="text-lg font-bold tracking-tight text-[#111827]"
               >
-                Kesehatan 8 Sumber Portal Resmi
+                Kesehatan {summary.portals.length} Sumber Portal Resmi
               </h2>
               <p className="text-xs text-[#5B6779]">
                 Ringkasan jumlah lowongan aktif dan hasil pembaruan terakhir tiap portal.

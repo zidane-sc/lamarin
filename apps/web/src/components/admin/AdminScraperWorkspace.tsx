@@ -27,7 +27,12 @@ import {
   type AdminRunStatusFilter,
   type AdminScraperDashboardData,
 } from "@/lib/admin/types";
-import { formatRelativeAgeId, getPortalDisplayLabel } from "@/lib/catalog/format";
+import {
+  formatRelativeAgeId,
+  getPortalDisplayLabel,
+  PORTAL_COUNT,
+  PORTAL_KEYS,
+} from "@/lib/catalog/format";
 
 const MANUAL_SYNC_COOLDOWN_SECONDS = 300;
 
@@ -55,14 +60,10 @@ export interface AdminScraperWorkspaceProps {
 
 const PORTAL_SELECT_OPTIONS: ReadonlyArray<{ value: AdminPortalFilter; label: string }> = [
   { value: "all", label: "Semua Portal" },
-  { value: "glints", label: "Glints" },
-  { value: "karirhub", label: "Karirhub Kemnaker" },
-  { value: "techinasia", label: "Tech in Asia" },
-  { value: "kalibrr", label: "Kalibrr" },
-  { value: "dealls", label: "Dealls" },
-  { value: "foundit", label: "Foundit" },
-  { value: "pintarnya", label: "Pintarnya" },
-  { value: "kitalulus", label: "KitaLulus" },
+  ...PORTAL_KEYS.map((key) => ({
+    value: key,
+    label: key === "karirhub" ? "Karirhub Kemnaker" : getPortalDisplayLabel(key),
+  })),
 ];
 
 const RUN_STATUS_SELECT_OPTIONS: ReadonlyArray<{ value: AdminRunStatusFilter; label: string }> = [
@@ -434,8 +435,8 @@ export function AdminScraperWorkspace({
                 Status &amp; Sinkronisasi Scraper
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-[#5B6779]">
-                Pantau kesehatan 8 portal lowongan, picu sinkronisasi manual, dan tinjau riwayat
-                eksekusi scraper secara real-time.
+                Pantau kesehatan {PORTAL_COUNT} portal lowongan, picu sinkronisasi manual, dan
+                tinjau riwayat eksekusi scraper secara real-time.
               </p>
             </div>
 
@@ -573,7 +574,9 @@ export function AdminScraperWorkspace({
             <p className="tnum-strict mt-2 text-3xl font-extrabold tracking-tight">
               {statusSummary.totalActiveJobs}
             </p>
-            <p className="mt-1 text-xs text-[#CCFBF1]">Tersebar di 8 portal karier Indonesia</p>
+            <p className="mt-1 text-xs text-[#CCFBF1]">
+              Tersebar di {statusSummary.portals.length} portal karier Indonesia
+            </p>
           </div>
 
           <div className="rounded-[14px] border border-[#E5E7EB] bg-white p-5 shadow-card">
@@ -601,11 +604,11 @@ export function AdminScraperWorkspace({
           </div>
         </section>
 
-        {/* 8-Portal Health Overview Grid */}
-        <section aria-label="Kesehatan 8 portal lowongan">
+        {/* Portal Health Overview Grid */}
+        <section aria-label={`Kesehatan ${statusSummary.portals.length} portal lowongan`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-[#111827] sm:text-lg">
-              Ringkasan Kesehatan 8 Portal
+              Ringkasan Kesehatan {statusSummary.portals.length} Portal
             </h2>
             <Link
               href="/status"

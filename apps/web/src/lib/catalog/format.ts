@@ -79,6 +79,8 @@ export const PORTAL_KEYS = [
 
 export type CatalogPortalKey = (typeof PORTAL_KEYS)[number];
 
+export const PORTAL_COUNT = PORTAL_KEYS.length;
+
 export const SORT_OPTIONS = [
   "featured_recent",
   "newest",
@@ -171,6 +173,24 @@ export const PORTAL_LABELS: Readonly<Record<string, string>> = {
   manual: "Kurasi LamarIn",
   partner: "Partner LamarIn",
 };
+
+/**
+ * Formats canonical portal names into an Indonesian prose list (e.g., "A, B, dan C").
+ */
+export function formatPortalNamesList(conjunction: "dan" | "serta" = "dan"): string {
+  const names = PORTAL_KEYS.map((key) => PORTAL_LABELS[key] ?? key);
+  if (names.length === 0) return "";
+  if (names.length === 1) return names[0] ?? "";
+  if (names.length === 2) return `${names[0]} ${conjunction} ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, ${conjunction} ${names[names.length - 1]}`;
+}
+
+/**
+ * Formats canonical portal names separated by middots for compact hero badges.
+ */
+export function formatPortalNamesBullets(): string {
+  return PORTAL_KEYS.map((key) => PORTAL_LABELS[key] ?? key).join(" · ");
+}
 
 export const SORT_LABELS: Readonly<Record<CatalogSortOption, string>> = {
   featured_recent: "Unggulan & Terbaru",

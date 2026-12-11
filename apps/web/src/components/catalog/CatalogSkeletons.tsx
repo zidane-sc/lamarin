@@ -1,4 +1,5 @@
 import { JobCardSkeleton, PortalHealthSkeleton, SkeletonBox } from "@/components/ui/Skeleton";
+import { PORTAL_KEYS } from "@/lib/catalog/format";
 
 export function CatalogSectionSkeleton() {
   return (
@@ -189,12 +190,9 @@ export function StatusPageSkeleton() {
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <PortalHealthSkeleton />
-        <PortalHealthSkeleton />
-        <PortalHealthSkeleton />
-        <PortalHealthSkeleton />
-        <PortalHealthSkeleton />
-        <PortalHealthSkeleton />
+        {PORTAL_KEYS.map((portalKey) => (
+          <PortalHealthSkeleton key={portalKey} />
+        ))}
       </div>
 
       <div className="rounded-[14px] border border-[#E5E7EB] bg-white p-6 shadow-card">

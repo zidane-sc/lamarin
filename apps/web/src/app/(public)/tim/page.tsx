@@ -14,6 +14,7 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Monogram } from "@/components/ui/Monogram";
+import { formatPortalNamesList, PORTAL_COUNT } from "@/lib/catalog/format";
 
 export const metadata: Metadata = {
   title: "Tim Pembuat & Arsitektur — LamarIn",
@@ -57,11 +58,10 @@ const SOLO_CREATOR = {
   name: "Muhammad Zidane Sc",
   role: "Pembuat Utama & Pengembang Sistem (Solo Builder)",
   campus: "Mahasiswa S1 Sistem Informasi · Universitas Bina Sarana Informatika (UBSI) Kaliabang",
-  description:
-    "Merancang dan membangun keseluruhan arsitektur serta implementasi LamarIn secara mandiri—mulai dari pengumpulan lowongan 8 portal Indonesia, alur pembacaan CV PDF dan evaluasi AI per bagian, formula pencocokan transparan 45 / 35 / 20, hingga ruang kerja pelamar dan panel administrasi.",
+  description: `Merancang dan membangun keseluruhan arsitektur serta implementasi LamarIn secara mandiri—mulai dari pengumpulan lowongan ${PORTAL_COUNT} portal Indonesia, alur pembacaan CV PDF dan evaluasi AI per bagian, formula pencocokan transparan 45 / 35 / 20, hingga ruang kerja pelamar dan panel administrasi.`,
   highlights: [
     "Arsitektur Full-Stack & Keamanan",
-    "Pipeline Katalog 8 Portal",
+    `Pipeline Katalog ${PORTAL_COUNT} Portal`,
     "AI CV Review & Skor 45/35/20",
     "Desain Antarmuka & Pengalaman Pengguna",
   ],
@@ -98,8 +98,7 @@ const ARCHITECTURE_LAYERS = [
   {
     step: "01",
     title: "Lapisan Katalog Terpadu",
-    description:
-      "Menggabungkan lowongan kerja lintas jenjang dari Glints, Karirhub, Tech in Asia, Kalibrr, Dealls, Foundit, Pintarnya, serta KitaLulus setiap hari sambil memantau kesehatan setiap portal.",
+    description: `Menggabungkan lowongan kerja lintas jenjang dari ${formatPortalNamesList("serta")} setiap hari sambil memantau kesehatan setiap portal.`,
     icon: Layers,
   },
   {
@@ -192,7 +191,7 @@ export default function TimPage() {
 
             <div className="grid shrink-0 grid-cols-2 gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-center">
-                <p className="tnum-strict text-2xl font-extrabold text-[#2DD4BF]">6</p>
+                <p className="tnum-strict text-2xl font-extrabold text-[#2DD4BF]">{PORTAL_COUNT}</p>
                 <p className="mt-0.5 text-xs text-white/80">Portal Karier</p>
               </div>
               <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-center">

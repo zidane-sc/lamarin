@@ -21,14 +21,13 @@ import { buttonVariants } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Monogram } from "@/components/ui/Monogram";
 import { resolveEffectiveAiCreditCosts } from "@/lib/ai/runtime-config";
-import { PORTAL_KEYS, PORTAL_LABELS } from "@/lib/catalog/format";
+import { PORTAL_COUNT, PORTAL_KEYS, PORTAL_LABELS } from "@/lib/catalog/format";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Cara Kerja AI & Pencocokan — LamarIn",
-  description:
-    "Pelajari alur 3 tahap AI CV Review, formula transparan kecocokan lowongan 45 / 35 / 20, integrasi 8 portal karier Indonesia, dan komitmen privasi LamarIn.",
+  description: `Pelajari alur 3 tahap AI CV Review, formula transparan kecocokan lowongan 45 / 35 / 20, integrasi ${PORTAL_COUNT} portal karier Indonesia, dan komitmen privasi LamarIn.`,
   alternates: { canonical: "/cara-kerja" },
   openGraph: {
     title: "Cara Kerja AI & Pencocokan — LamarIn",
@@ -235,7 +234,7 @@ export default async function CaraKerjaPage() {
                   <p className="mt-0.5 text-xs font-medium text-white/85">Bobot Skor Terbuka</p>
                 </div>
                 <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
-                  <p className="tnum-strict text-2xl font-extrabold text-white">6</p>
+                  <p className="tnum-strict text-2xl font-extrabold text-white">{PORTAL_COUNT}</p>
                   <p className="mt-0.5 text-xs font-medium text-white/85">Portal Karier Resmi</p>
                 </div>
                 <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
@@ -414,7 +413,7 @@ export default async function CaraKerjaPage() {
           </div>
         </section>
 
-        {/* Section 3: 6 Integrated Career Portals */}
+        {/* Section 3: Integrated Career Portals */}
         <section aria-labelledby="portals-heading">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div className="max-w-2xl">
@@ -423,12 +422,12 @@ export default async function CaraKerjaPage() {
                 id="portals-heading"
                 className="mt-2.5 text-2xl font-bold tracking-tight text-[#111827]"
               >
-                <span className="tnum-strict">8</span> Portal Lowongan Terintegrasi
+                <span className="tnum-strict">{PORTAL_COUNT}</span> Portal Lowongan Terintegrasi
               </h2>
               <p className="mt-1.5 text-sm leading-relaxed text-[#5B6779]">
-                Katalog menghimpun lowongan dari delapan portal resmi lengkap dengan tautan langsung
-                ke halaman lamaran asli. Ketersediaan langsung masing-masing sumber dapat dipantau
-                setiap saat di halaman status.
+                Katalog menghimpun lowongan dari {PORTAL_COUNT} portal resmi lengkap dengan tautan
+                langsung ke halaman lamaran asli. Ketersediaan langsung masing-masing sumber dapat
+                dipantau setiap saat di halaman status.
               </p>
             </div>
 
@@ -440,7 +439,7 @@ export default async function CaraKerjaPage() {
                 className: "min-h-[44px] w-full shrink-0 sm:w-auto",
               })}
             >
-              <span>Pantau Status 8 Portal</span>
+              <span>Pantau Status {PORTAL_COUNT} Portal</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>

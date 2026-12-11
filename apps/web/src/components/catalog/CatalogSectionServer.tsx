@@ -10,7 +10,11 @@ import {
 } from "@lamarin/db";
 import type { JobsSearchTab } from "@/components/catalog/SearchCapsule";
 import { getAuthSessionContext } from "@/lib/auth";
-import { buildPreferenceCatalogQuery } from "@/lib/catalog/format";
+import {
+  buildPreferenceCatalogQuery,
+  type CatalogPortalKey,
+  PORTAL_KEYS,
+} from "@/lib/catalog/format";
 import {
   getCachedCatalogFacets,
   hasExplicitCatalogFilterParams,
@@ -54,16 +58,10 @@ const EMPTY_FACETS: CatalogFacetsDto = {
     hybrid: 0,
     onsite: 0,
   },
-  sourcePortals: {
-    glints: 0,
-    karirhub: 0,
-    techinasia: 0,
-    kalibrr: 0,
-    dealls: 0,
-    foundit: 0,
-    pintarnya: 0,
-    kitalulus: 0,
-  },
+  sourcePortals: Object.fromEntries(PORTAL_KEYS.map((key) => [key, 0])) as Record<
+    CatalogPortalKey,
+    number
+  >,
   withSalaryCount: 0,
   topCities: [],
 };
