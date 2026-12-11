@@ -129,6 +129,18 @@ GEMINI_API_KEY="<GEMINI_API_KEY>" \
   pnpm scraper:reembed -- --limit=200
 ```
 
+### Trigger Harian Deterministik dari `schomeserver` (Hybrid + Fallback Malam)
+Agar scraper tidak bergantung pada penjadwalan `on: schedule` GitHub Actions yang kerap tertunda/terlewat, `schomeserver` dapat memicu `workflow_dispatch` dengan `triggered_by=cron` pada jam acak (mis. via systemd timer + `RandomizedDelaySec=2h`). Slot `schedule` malam (`~23:13 WIB`) tetap dipertahankan sebagai cadangan (*fallback* otomatis `skip` bila hari itu sudah tercatat `triggered_by='cron'` di DB):
+
+```bash
+curl -fsS -X POST \
+  -H "Accept: application/vnd.github+json" \
+  -H "Authorization: Bearer ${GITHUB_DISPATCH_TOKEN}" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  "https://api.github.com/repos/zidane-sc/lamarin/actions/workflows/scrape-jobs.yml/dispatches" \
+  -d '{"ref":"main","inputs":{"triggered_by":"cron"}}'
+```
+
 ---
 
 ## 6. Promosikan Akun Admin & Smoke Test Live

@@ -2,12 +2,8 @@ name: Daily Job Scraper & Vector Indexing
 
 on:
   schedule:
-    # Multi-slot pagi–malam WIB (menit berbeda & non-:00) — schedule-gate memilih 1 slot acak/hari + jitter 0-45m
-    - cron: "19 23 * * *" # ~06:19 WIB
-    - cron: "37 3 * * *" # ~10:37 WIB
-    - cron: "23 7 * * *" # ~14:23 WIB
-    - cron: "41 12 * * *" # ~19:41 WIB
-    - cron: "13 16 * * *" # ~23:13 WIB (fallback slot hari WIB)
+    # Fallback jaring pengaman malam WIB (~23:13 WIB): otomatis skip jika schomeserver sudah dispatch cron hari itu
+    - cron: "13 16 * * *" # ~23:13 WIB
   workflow_dispatch:
     inputs:
       portal:
@@ -25,6 +21,14 @@ on:
         required: false
         default: "scrape"
         type: string
+      triggered_by:
+        description: "Run attribution: manual (default) or cron (for external scheduler such as schomeserver)"
+        required: false
+        default: "manual"
+        type: choice
+        options:
+          - manual
+          - cron
 
 permissions:
   contents: read
@@ -62,7 +66,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           SCRAPE_JITTER_SEED: ${{ secrets.SCRAPE_JITTER_SEED }}
         run: |
-          pnpm --filter @lamarin/scraper gate --slots=23,3,7,12,16 --max-jitter-minutes=45 --apply-jitter
+          pnpm --filter @lamarin/scraper gate --slots=16 --max-jitter-minutes=45 --apply-jitter
 
       - name: Run Multi-Vendor Scraper & Embedding Pipeline
         if: github.event_name == 'workflow_dispatch' || steps.schedule_gate.outputs.should_run == 'true'
@@ -85,6 +89,7 @@ jobs:
           INPUT_LIMIT: ${{ inputs.limit }}
           INPUT_PORTAL: ${{ inputs.portal }}
           INPUT_COMMAND: ${{ inputs.command }}
+          INPUT_TRIGGERED_BY: ${{ inputs.triggered_by }}
         run: |
           LIMIT_VAL="${INPUT_LIMIT:-6500}"
           if ! [[ "$LIMIT_VAL" =~ ^[0-9]+$ ]]; then
@@ -93,7 +98,19 @@ jobs:
           fi
           TRIGGERED_BY="cron"
           if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
-            TRIGGERED_BY="manual"
+            RAW_TRIGGERED_BY="$(printf '%s' "${INPUT_TRIGGERED_BY:-manual}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+            case "$RAW_TRIGGERED_BY" in
+              cron)
+                TRIGGERED_BY="cron"
+                ;;
+              ""|manual)
+                TRIGGERED_BY="manual"
+                ;;
+              *)
+                echo "Invalid triggered_by input"
+                exit 1
+                ;;
+            esac
           fi
           CMD_VAL="$(printf '%s' "${INPUT_COMMAND:-scrape}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
           PORTAL_VAL="$(printf '%s' "${INPUT_PORTAL:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
