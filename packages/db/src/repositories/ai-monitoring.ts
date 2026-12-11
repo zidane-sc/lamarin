@@ -22,7 +22,12 @@ const VALID_KEY_EVENT_TYPES: Readonly<Record<GeminiKeyEventType, true>> = {
   auth_error: true,
   error: true,
 };
-const CANONICAL_AI_ACTIONS: readonly AiActionType[] = ["nl_search", "cv_review", "deep_match"];
+const CANONICAL_AI_ACTIONS: readonly AiActionType[] = [
+  "nl_search",
+  "cv_review",
+  "cv_builder",
+  "deep_match",
+];
 
 export interface GetCachedQueryEmbeddingInput {
   cacheKey: string;

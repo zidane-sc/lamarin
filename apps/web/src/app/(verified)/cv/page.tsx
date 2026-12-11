@@ -34,13 +34,15 @@ export default async function VerifiedCvPage() {
     redirect(`/verify-email?email=${encodeURIComponent(session.email)}`);
   }
 
-  const [cv, savedApplicationsRes, userPrefs, initialCreditBalance, cvConfig] = await Promise.all([
-    getActiveCvProfileForUser(session.userId),
-    listSavedApplicationsForUser({ userId: session.userId, limit: 100 }).catch(() => null),
-    getCachedUserJobPreferences(session.userId).catch(() => null),
-    getCachedCreditBalanceForUser(session.userId).catch(() => null),
-    getCachedAiFeatureConfig("cv_review"),
-  ]);
+  const [cv, savedApplicationsRes, userPrefs, initialCreditBalance, cvConfig, cvBuilderConfig] =
+    await Promise.all([
+      getActiveCvProfileForUser(session.userId),
+      listSavedApplicationsForUser({ userId: session.userId, limit: 100 }).catch(() => null),
+      getCachedUserJobPreferences(session.userId).catch(() => null),
+      getCachedCreditBalanceForUser(session.userId).catch(() => null),
+      getCachedAiFeatureConfig("cv_review"),
+      getCachedAiFeatureConfig("cv_builder"),
+    ]);
 
   const initialMatches = cv
     ? await listSavedMatchesForCv({ userId: session.userId, cvId: cv.id, limit: 30 }).catch(
@@ -69,6 +71,7 @@ export default async function VerifiedCvPage() {
         preferredSalaryMin={userPrefs?.preferredSalaryMin ?? null}
         initialCreditBalance={initialCreditBalance}
         cvReviewCost={cvConfig.creditCost}
+        cvBuilderCost={cvBuilderConfig.creditCost}
         aiDisabledMessage={
           cvConfig.isEnabled
             ? null

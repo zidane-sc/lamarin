@@ -271,6 +271,16 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
               {activeCvRef ? "Segarkan Skor Kecocokan →" : "Cek Kecocokan dengan CV-mu →"}
             </span>
           </Link>
+
+          {!activeCvRef ? (
+            <Link
+              href="/cv/builder"
+              prefetch={false}
+              className="mt-2.5 inline-flex min-h-[40px] w-full items-center justify-center rounded-lg border border-white/20 bg-white/5 px-3 text-xs font-semibold text-white/90 transition-colors hover:bg-white/15"
+            >
+              <span>Belum punya CV PDF? Buat CV ATS dengan AI →</span>
+            </Link>
+          ) : null}
         </div>
       )}
 

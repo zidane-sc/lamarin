@@ -67,6 +67,7 @@ export interface ProfileWorkspaceProps {
   initialEmailChangeStatus?: EmailChangeQueryStatus;
   costs?: {
     CV_REVIEW: number;
+    CV_BUILDER?: number;
     NL_SEARCH: number;
     DEEP_MATCH: number;
   };
@@ -2405,6 +2406,12 @@ export function ProfileWorkspace({
                 <li className="flex items-center justify-between text-[#334155]">
                   <span>AI CV Review (PDF)</span>
                   <strong className="tnum-strict text-[#111827]">{costs.CV_REVIEW} kredit</strong>
+                </li>
+                <li className="flex items-center justify-between text-[#334155]">
+                  <span>AI CV Builder ATS</span>
+                  <strong className="tnum-strict text-[#111827]">
+                    {costs.CV_BUILDER ?? CREDIT_COSTS.CV_BUILDER} kredit
+                  </strong>
                 </li>
                 <li className="flex items-center justify-between text-[#334155]">
                   <span>Pencarian Pintar AI</span>

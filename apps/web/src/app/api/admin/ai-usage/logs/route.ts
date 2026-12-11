@@ -13,7 +13,7 @@ const ADMIN_AI_LOGS_RATE_LIMIT = 90 as const;
 const ADMIN_AI_LOGS_WINDOW_SECONDS = 60 as const;
 
 function parseActionTypeFilter(raw: string | null): "all" | AiActionType {
-  if (raw === "cv_review" || raw === "deep_match" || raw === "nl_search") {
+  if (raw === "cv_review" || raw === "cv_builder" || raw === "deep_match" || raw === "nl_search") {
     return raw;
   }
   return "all";

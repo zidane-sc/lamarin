@@ -75,6 +75,20 @@ const DEFAULT_SERIALIZED_CONFIGS: SerializedAiFeatureConfig[] = [
     updatedAt: new Date(0).toISOString(),
   },
   {
+    featureKey: "cv_builder",
+    isEnabled: true,
+    creditCost: CREDIT_COSTS.CV_BUILDER,
+    geminiModel: null,
+    temperature: 0.15,
+    maxOutputTokens: 3200,
+    burstLimitPerMin: 3,
+    dailyQuotaLimit: 10,
+    maintenanceMessage: null,
+    customGuidance: null,
+    updatedByUserId: null,
+    updatedAt: new Date(0).toISOString(),
+  },
+  {
     featureKey: "deep_match",
     isEnabled: true,
     creditCost: CREDIT_COSTS.DEEP_MATCH,
@@ -112,6 +126,10 @@ const ACTION_LABELS: Readonly<Record<AiActionType, { title: string; subtitle: st
   cv_review: {
     title: "AI CV Review & OCR",
     subtitle: "Analisis CV, skor ATS, & embedding profil",
+  },
+  cv_builder: {
+    title: "AI CV Builder",
+    subtitle: "Penyusunan CV ATS anti-halusinasi & embedding profil",
   },
   deep_match: {
     title: "Deep Match Advice",

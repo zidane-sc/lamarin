@@ -4,6 +4,7 @@ import { CREDIT_COSTS } from "@lamarin/db/credits";
 
 export interface EffectiveAiCreditCosts {
   CV_REVIEW: number;
+  CV_BUILDER: number;
   NL_SEARCH: number;
   DEEP_MATCH: number;
   CV_REEMBED: number;
@@ -21,6 +22,20 @@ const FALLBACK_CONFIGS: Readonly<Record<AiActionType, AiFeatureConfigDto>> = {
     maxOutputTokens: 2500,
     burstLimitPerMin: 5,
     dailyQuotaLimit: 15,
+    maintenanceMessage: null,
+    customGuidance: null,
+    updatedByUserId: null,
+    updatedAt: new Date(0),
+  },
+  cv_builder: {
+    featureKey: "cv_builder",
+    isEnabled: true,
+    creditCost: CREDIT_COSTS.CV_BUILDER,
+    geminiModel: null,
+    temperature: 0.15,
+    maxOutputTokens: 3200,
+    burstLimitPerMin: 3,
+    dailyQuotaLimit: 10,
     maintenanceMessage: null,
     customGuidance: null,
     updatedByUserId: null,
@@ -86,12 +101,14 @@ export async function resolveEffectiveAiCreditCosts(): Promise<EffectiveAiCredit
   if (!getter) {
     return {
       CV_REVIEW: CREDIT_COSTS.CV_REVIEW,
+      CV_BUILDER: CREDIT_COSTS.CV_BUILDER,
       NL_SEARCH: CREDIT_COSTS.NL_SEARCH,
       DEEP_MATCH: CREDIT_COSTS.DEEP_MATCH,
       CV_REEMBED: CREDIT_COSTS.CV_REEMBED,
       COVER_LETTER: CREDIT_COSTS.COVER_LETTER,
       availability: {
         cv_review: { isEnabled: true, maintenanceMessage: null },
+        cv_builder: { isEnabled: true, maintenanceMessage: null },
         deep_match: { isEnabled: true, maintenanceMessage: null },
         nl_search: { isEnabled: true, maintenanceMessage: null },
       },
@@ -103,12 +120,14 @@ export async function resolveEffectiveAiCreditCosts(): Promise<EffectiveAiCredit
   } catch {
     return {
       CV_REVIEW: CREDIT_COSTS.CV_REVIEW,
+      CV_BUILDER: CREDIT_COSTS.CV_BUILDER,
       NL_SEARCH: CREDIT_COSTS.NL_SEARCH,
       DEEP_MATCH: CREDIT_COSTS.DEEP_MATCH,
       CV_REEMBED: CREDIT_COSTS.CV_REEMBED,
       COVER_LETTER: CREDIT_COSTS.COVER_LETTER,
       availability: {
         cv_review: { isEnabled: true, maintenanceMessage: null },
+        cv_builder: { isEnabled: true, maintenanceMessage: null },
         deep_match: { isEnabled: true, maintenanceMessage: null },
         nl_search: { isEnabled: true, maintenanceMessage: null },
       },

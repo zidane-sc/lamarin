@@ -11,6 +11,38 @@ export {
   TOTAL_COVER_LETTER_VARIANTS,
 } from "./cover-letter/template-engine";
 export {
+  ACTION_VERBS_EN,
+  ACTION_VERBS_ID,
+  type BuildInitialBuilderDocOptions,
+  buildBuilderRawText,
+  buildBuilderSemanticKey,
+  buildInitialBuilderDoc,
+  type CvBuilderLintReport,
+  type CvLintCheckItem,
+  cvBuilderBulletItemSchema,
+  cvBuilderCertificationEntrySchema,
+  cvBuilderDocumentSchema,
+  cvBuilderEducationEntrySchema,
+  cvBuilderExperienceEntrySchema,
+  cvBuilderGenerateInputSchema,
+  cvBuilderProjectEntrySchema,
+  cvBuilderSectionKeyEnum,
+  DEFAULT_BUILDER_SECTION_ORDER_EXPERIENCED,
+  DEFAULT_BUILDER_SECTION_ORDER_FRESH_GRAD,
+  getSectionHeadingLabel,
+  lintCvBuilderDocument,
+  MAX_BUILDER_INPUT_CHARS,
+  mapBuilderDocToParsedProfile,
+  normalizeUrlForCvDisplay,
+  stripLeadingFirstPersonPronouns,
+} from "./cv/builder-core";
+export {
+  type BuilderPdfFonts,
+  renderBuilderCvPdfBytes,
+  sanitizePdfText,
+  wrapTextLines,
+} from "./cv/builder-pdf";
+export {
   type AnalyzeCvResult,
   type AnalyzeCvWithGeminiInput,
   analyzeCvWithGemini,
@@ -22,6 +54,19 @@ export {
   type GeminiCvAnalysisPayload,
   MAX_CV_ANALYSIS_CHARS,
 } from "./cv/cv-analyzer";
+export {
+  buildCvBuilderPrompts,
+  CV_BUILDER_SYSTEM_INSTRUCTION,
+  type CvBuilderPromptInput,
+  type GeminiCvBuilderPayload,
+  type GenerateCvWithBuilderAiInput,
+  type GenerateCvWithBuilderAiResult,
+  generateCvWithBuilderAi,
+  type ScrubbedBuilderPayloadForLlm,
+  scrubBuilderInputPii,
+  scrubBuilderTextPii,
+  verifyAndSanitizeBuilderOutput,
+} from "./cv/cv-builder";
 export {
   computeBufferSha256,
   DEFAULT_MAX_PDF_TEXT_CHARS,

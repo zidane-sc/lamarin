@@ -339,6 +339,18 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("idx_cv_profiles_user_unlocked");
     expect(sqlText).toContain("idx_credit_referrals_invitee");
     expect(sqlText).toContain("idx_mission_submissions_user_mission_created");
+
+    const builderMigrationPath = path.resolve(currentDir, "../../drizzle/0015_cv_builder.sql");
+    const builderSql = await readFile(builderMigrationPath, "utf8");
+    expect(builderSql).toContain("source_type IN ('pdf', 'text', 'preset', 'builder')");
+    expect(builderSql).toContain("ADD COLUMN IF NOT EXISTS builder_json jsonb");
+    expect(builderSql).toContain(
+      "action_type IN ('cv_review', 'nl_search', 'deep_match', 'cv_builder')",
+    );
+    expect(builderSql).toContain(
+      "feature_key IN ('cv_review', 'deep_match', 'nl_search', 'cv_builder')",
+    );
+    expect(builderSql).toMatch(/\(\s*'cv_builder',\s*true,\s*35,/);
   });
 
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
@@ -360,6 +372,7 @@ describe("security hardening migration & migration runner", () => {
       "0012_canonical_jobs_dedup.sql",
       "0013_job_seeker_filter_indexes.sql",
       "0014_concurrency_and_scaling_indexes.sql",
+      "0015_cv_builder.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

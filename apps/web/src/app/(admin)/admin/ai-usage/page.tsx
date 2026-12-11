@@ -84,6 +84,25 @@ const EMPTY_AI_USAGE_SUMMARY: AdminAiUsageSummaryDto = {
       p95LatencyMs7d: null,
     },
     {
+      actionType: "cv_builder",
+      total24h: 0,
+      success24h: 0,
+      fallback24h: 0,
+      rateLimited24h: 0,
+      error24h: 0,
+      fallbackOrErrorRate24h: 0,
+      p50LatencyMs24h: null,
+      p95LatencyMs24h: null,
+      total7d: 0,
+      success7d: 0,
+      fallback7d: 0,
+      rateLimited7d: 0,
+      error7d: 0,
+      fallbackOrErrorRate7d: 0,
+      p50LatencyMs7d: null,
+      p95LatencyMs7d: null,
+    },
+    {
       actionType: "deep_match",
       total24h: 0,
       success24h: 0,
@@ -153,6 +172,7 @@ export default async function AdminAiUsagePage({ searchParams }: AdminAiUsagePag
   let initialLoadError = false;
   let initialConfigs = [
     DEFAULT_AI_FEATURE_CONFIGS.cv_review,
+    DEFAULT_AI_FEATURE_CONFIGS.cv_builder,
     DEFAULT_AI_FEATURE_CONFIGS.deep_match,
     DEFAULT_AI_FEATURE_CONFIGS.nl_search,
   ];

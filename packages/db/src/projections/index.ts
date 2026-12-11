@@ -65,6 +65,7 @@ export const CV_SUMMARY_COLUMNS = {
   shareChannel: cvProfiles.shareChannel,
   parsedJson: cvProfiles.parsedJson,
   reviewJson: cvProfiles.reviewJson,
+  builderJson: cvProfiles.builderJson,
   embeddingModel: cvProfiles.embeddingModel,
   isActive: cvProfiles.isActive,
   createdAt: cvProfiles.createdAt,

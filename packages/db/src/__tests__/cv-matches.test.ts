@@ -254,7 +254,9 @@ import {
   listUserCvStoragePaths,
   projectCvProfileForClient,
   saveAnalyzedCvProfile,
+  saveBuilderCvProfile,
   unlockCvShareForUser,
+  updateBuilderCvProfileForUser,
   updateCvParsedProfileForUser,
 } from "../repositories/cv";
 import {
@@ -693,6 +695,109 @@ describe("cv & matches repositories", () => {
       const deleteCall = mockState.queries.find((q) => q.kind === "delete");
       expect(deleteCall?.whereSql).toContain("cv_profile_id");
       expect(deleteCall?.whereParams).toEqual([CV_ID, USER_ID]);
+    });
+
+    it("saveBuilderCvProfile and updateBuilderCvProfileForUser store sourceType=builder, project builderJson, and selectively invalidate matches", async () => {
+      const sampleBuilderDoc = {
+        version: 1 as const,
+        language: "id" as const,
+        templateKey: "fresh-grad-project" as const,
+        density: "comfortable" as const,
+        targetRole: "Backend Engineer",
+        sectionOrder: ["summary", "education", "experience", "projects", "skills"] as const,
+        identity: {
+          fullName: "Budi Santoso",
+          email: "budi@example.com",
+          phone: "08123456789",
+          city: "Jakarta",
+        },
+        summary: {
+          text: "Lulusan Informatika dengan fokus API Golang dan PostgreSQL.",
+          provenance: "ai_grounded" as const,
+          visible: true,
+        },
+        experiences: [],
+        projects: [],
+        educations: [],
+        certifications: [],
+        skills: {
+          technical: ["Golang", "PostgreSQL"],
+          tools: ["Docker"],
+          softOrDomain: [],
+          languages: ["Indonesia"],
+          suggestedFromAi: [],
+        },
+        lastAiGeneratedAt: "2026-12-12T00:00:00.000Z",
+      };
+
+      mockState.insertQueue.push([
+        makeSampleCvRecord({
+          sourceType: "builder",
+          storagePath: null,
+          fileName: null,
+          fileSizeBytes: null,
+          fileSha256: null,
+          builderJson: {
+            ...sampleBuilderDoc,
+            sectionOrder: [...sampleBuilderDoc.sectionOrder],
+          },
+        }),
+      ]);
+
+      const rawVec = new Array<number>(EMBEDDING_DIMENSIONS).fill(0);
+      rawVec[0] = 3;
+      rawVec[1] = 4;
+
+      const created = await saveBuilderCvProfile({
+        userId: USER_ID,
+        targetRole: "Backend Engineer",
+        targetRoleSource: "user",
+        rawText: "Budi Santoso Backend Engineer",
+        parsedJson: { skills: ["Golang", "PostgreSQL"] },
+        reviewJson: makeSampleCvRecord().reviewJson,
+        builderJson: {
+          ...sampleBuilderDoc,
+          sectionOrder: [...sampleBuilderDoc.sectionOrder],
+        },
+        embedding: rawVec,
+      });
+
+      expect(created.sourceType).toBe("builder");
+      expect(created.hasStoredFile).toBe(false);
+      expect(created.builderJson?.templateKey).toBe("fresh-grad-project");
+
+      // Update template only without embedding or match invalidation
+      mockState.queries.length = 0;
+      mockState.updateQueue.push([
+        makeSampleCvRecord({
+          sourceType: "builder",
+          storagePath: null,
+          builderJson: {
+            ...sampleBuilderDoc,
+            templateKey: "modern-minimal",
+            sectionOrder: [...sampleBuilderDoc.sectionOrder],
+          },
+        }),
+      ]);
+
+      const templateUpdated = await updateBuilderCvProfileForUser({
+        userId: USER_ID,
+        cvId: CV_ID,
+        targetRole: "Backend Engineer",
+        targetRoleSource: "user",
+        rawText: "Budi Santoso Backend Engineer",
+        parsedJson: { skills: ["Golang", "PostgreSQL"] },
+        reviewJson: makeSampleCvRecord().reviewJson,
+        builderJson: {
+          ...sampleBuilderDoc,
+          templateKey: "modern-minimal",
+          sectionOrder: [...sampleBuilderDoc.sectionOrder],
+        },
+        invalidateMatches: false,
+      });
+
+      expect(templateUpdated?.builderJson?.templateKey).toBe("modern-minimal");
+      expect(mockState.queries.some((q) => q.kind === "delete")).toBe(false);
     });
 
     it("unlockCvShareForUser atomically sets shareUnlockedAt and returns full unlocked DTO", async () => {

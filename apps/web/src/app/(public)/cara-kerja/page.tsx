@@ -542,6 +542,11 @@ export default async function CaraKerjaPage() {
                   kredit (re-aktivasi PDF lama gratis)
                 </li>
                 <li>
+                  <strong className="text-[#111827]">AI CV Builder:</strong>{" "}
+                  <span className="tnum-strict font-bold text-[#0F766E]">{costs.CV_BUILDER}</span>{" "}
+                  kredit (edit manual, ganti template ATS &amp; PDF gratis)
+                </li>
+                <li>
                   <strong className="text-[#111827]">Pencarian Pintar AI:</strong>{" "}
                   <span className="tnum-strict font-bold text-[#0F766E]">{costs.NL_SEARCH}</span>{" "}
                   kredit (pagination &amp; chip edit 2 jam gratis)

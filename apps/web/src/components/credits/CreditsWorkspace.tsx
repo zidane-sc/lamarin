@@ -22,6 +22,7 @@ import {
   CreditCard,
   Crown,
   ExternalLink,
+  FilePenLine,
   Flame,
   Gift,
   History,
@@ -82,6 +83,7 @@ export interface CreditsWorkspaceProps {
   packages: readonly CreditPackageDefinition[];
   costs?: {
     CV_REVIEW: number;
+    CV_BUILDER?: number;
     NL_SEARCH: number;
     DEEP_MATCH: number;
   };
@@ -884,9 +886,11 @@ export function CreditsWorkspace({
   // Balance capability breakdown
   const currentBalance = overview.wallet.balance;
   const cvReviewCost = Math.max(0, costs.CV_REVIEW);
+  const cvBuilderCost = Math.max(0, costs.CV_BUILDER ?? CREDIT_COSTS.CV_BUILDER);
   const nlSearchCost = Math.max(0, costs.NL_SEARCH);
   const deepMatchCost = Math.max(0, costs.DEEP_MATCH);
   const cvReviewQuota = cvReviewCost > 0 ? Math.floor(currentBalance / cvReviewCost) : 99;
+  const cvBuilderQuota = cvBuilderCost > 0 ? Math.floor(currentBalance / cvBuilderCost) : 99;
   const nlSearchQuota = nlSearchCost > 0 ? Math.floor(currentBalance / nlSearchCost) : 99;
   const deepMatchQuota = deepMatchCost > 0 ? Math.floor(currentBalance / deepMatchCost) : 99;
   const creditsShortForCv = Math.max(0, cvReviewCost - currentBalance);
@@ -1016,7 +1020,7 @@ export function CreditsWorkspace({
                     />
                   </div>
 
-                  <div className="mt-3.5 grid grid-cols-1 gap-2 border-t border-white/10 pt-3 sm:grid-cols-3">
+                  <div className="mt-3.5 grid grid-cols-1 gap-2 border-t border-white/10 pt-3 sm:grid-cols-2 xl:grid-cols-4">
                     <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2 sm:block">
                       <div className="flex items-center gap-1.5 text-[11px] font-medium text-white/75">
                         <ScanText className="h-3.5 w-3.5 text-[#2DD4BF]" aria-hidden="true" />
@@ -1025,6 +1029,17 @@ export function CreditsWorkspace({
                       <p className="mt-0.5 text-xs font-bold text-white">
                         <span className="tnum-strict text-sm text-[#4ADE80]">{cvReviewQuota}</span>x{" "}
                         <span className="font-normal text-white/65">({cvReviewCost} cr)</span>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2 sm:block">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-white/75">
+                        <FilePenLine className="h-3.5 w-3.5 text-[#2DD4BF]" aria-hidden="true" />
+                        <span>AI CV Builder</span>
+                      </div>
+                      <p className="mt-0.5 text-xs font-bold text-white">
+                        <span className="tnum-strict text-sm text-[#4ADE80]">{cvBuilderQuota}</span>
+                        x <span className="font-normal text-white/65">({cvBuilderCost} cr)</span>
                       </p>
                     </div>
 

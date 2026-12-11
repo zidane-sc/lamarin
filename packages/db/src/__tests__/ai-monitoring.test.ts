@@ -281,6 +281,7 @@ describe("ai-monitoring repository", () => {
       expect(summary.actions.map((a) => a.actionType)).toEqual([
         "nl_search",
         "cv_review",
+        "cv_builder",
         "deep_match",
       ]);
 

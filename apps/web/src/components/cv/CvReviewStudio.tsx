@@ -13,6 +13,7 @@ import {
   Download,
   Edit3,
   Eye,
+  FilePenLine,
   FileText,
   FileUp,
   Gift,
@@ -68,6 +69,7 @@ export interface CvReviewStudioProps {
   preferredSalaryMin?: number | null;
   initialCreditBalance?: number | null;
   cvReviewCost?: number;
+  cvBuilderCost?: number;
   aiDisabledMessage?: string | null;
 }
 
@@ -267,6 +269,7 @@ export function CvReviewStudio({
   preferredSalaryMin = null,
   initialCreditBalance = null,
   cvReviewCost = CREDIT_COSTS.CV_REVIEW,
+  cvBuilderCost = CREDIT_COSTS.CV_BUILDER,
   aiDisabledMessage = null,
 }: CvReviewStudioProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1160,35 +1163,50 @@ export function CvReviewStudio({
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-col items-stretch gap-1.5 md:items-end">
-            {cv ? (
+          <div className="flex shrink-0 flex-col items-stretch gap-2 md:items-end">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Link
-                href="/cv/share"
+                href={cv ? "/cv/builder?from=active-cv" : "/cv/builder"}
+                prefetch={false}
                 className={buttonVariants({
-                  variant: "soft",
+                  variant: "secondary",
                   size: "lg",
-                  className: "min-h-[44px] w-full md:w-auto",
+                  className: "min-h-[44px] w-full sm:w-auto",
                 })}
               >
-                <Share2 className="h-4 w-4" aria-hidden="true" />
-                <span>Kartu Skor Sosmed</span>
+                <FilePenLine className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+                <span>{cv ? "Rapikan di CV Builder" : "Buat CV ATS dengan AI"}</span>
               </Link>
-            ) : (
-              <>
+
+              {cv ? (
+                <Link
+                  href="/cv/share"
+                  className={buttonVariants({
+                    variant: "soft",
+                    size: "lg",
+                    className: "min-h-[44px] w-full sm:w-auto",
+                  })}
+                >
+                  <Share2 className="h-4 w-4" aria-hidden="true" />
+                  <span>Kartu Skor Sosmed</span>
+                </Link>
+              ) : (
                 <Button
                   variant="secondary"
                   size="lg"
                   disabled
-                  className="min-h-[44px] w-full md:w-auto"
+                  className="min-h-[44px] w-full sm:w-auto"
                 >
                   <Share2 className="h-4 w-4" aria-hidden="true" />
                   <span>Kartu Skor Sosmed</span>
                 </Button>
-                <span className="text-[11px] text-[#5B6779]">
-                  Siapkan CV dulu untuk mengunduh kartu skor
-                </span>
-              </>
-            )}
+              )}
+            </div>
+            {!cv ? (
+              <span className="text-[11px] text-[#5B6779]">
+                Siapkan CV dulu untuk mengunduh kartu skor
+              </span>
+            ) : null}
           </div>
         </div>
       </section>
@@ -1546,6 +1564,49 @@ export function CvReviewStudio({
             </form>
           </section>
 
+          {/* AI CV Builder Cross-Entry */}
+          <section className="rounded-2xl border border-[#CBD5E1] bg-white p-5 shadow-card">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-[#0F766E]">
+                  Belum Punya File PDF ATS?
+                </p>
+                <h2 className="mt-1 text-sm font-bold text-[#111827]">
+                  {cv
+                    ? "Rapikan Profil ke Format CV ATS 1-Kolom"
+                    : "Susun CV ATS Standar Rekruter dengan AI"}
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#5B6779]">
+                  {cv
+                    ? "Gunakan data CV aktifmu untuk langsung menghasilkan PDF ATS 1-kolom (3 pilihan template, dukung Bahasa Indonesia & Inggris). Edit manual & ganti template selalu gratis."
+                    : "Isi poin ringkas dari pengalaman atau proyekmu—AI merapikannya tanpa mengarang fakta. Unduh PDF ATS instan & gratis untuk edit ulang."}
+                </p>
+              </div>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F0FDFA] text-[#0F766E]">
+                <FilePenLine className="h-4 w-4" aria-hidden="true" />
+              </span>
+            </div>
+
+            <div className="mt-3.5">
+              <Link
+                href={cv ? "/cv/builder?from=active-cv" : "/cv/builder"}
+                prefetch={false}
+                className={buttonVariants({
+                  variant: "soft",
+                  size: "md",
+                  className: "min-h-[44px] w-full justify-between sm:min-h-[40px]",
+                })}
+              >
+                <span>
+                  {cv
+                    ? `Buka CV Builder (${cvBuilderCost} Kredit AI)`
+                    : `Mulai Buat CV ATS (${cvBuilderCost} Kredit AI)`}
+                </span>
+                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+              </Link>
+            </div>
+          </section>
+
           {/* Active File Card */}
           {cv ? (
             <section className="rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-card">
@@ -1563,7 +1624,7 @@ export function CvReviewStudio({
                     CV Aktif Saat Ini
                   </p>
                   <p className="mt-0.5 truncate text-sm font-bold text-[#111827]">
-                    {cv.fileName ?? "Profil_CV.pdf"}
+                    {cv.sourceType === "builder" ? cv.label : (cv.fileName ?? "Profil_CV.pdf")}
                   </p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                     {activeFileSize ? (
@@ -1573,7 +1634,7 @@ export function CvReviewStudio({
                       </Chip>
                     ) : null}
                     <Chip variant="teal">
-                      <span>PDF</span>
+                      <span>{cv.sourceType === "builder" ? "CV Builder ATS" : "PDF"}</span>
                     </Chip>
                     <Chip variant="match">
                       <span>Review Lengkap Aktif</span>
@@ -1583,6 +1644,20 @@ export function CvReviewStudio({
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
+                {cv.sourceType === "builder" ? (
+                  <Link
+                    href="/cv/builder"
+                    prefetch={false}
+                    className={buttonVariants({
+                      variant: "soft",
+                      size: "sm",
+                      className: "min-h-[44px] sm:min-h-[38px]",
+                    })}
+                  >
+                    <FilePenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Edit di CV Builder</span>
+                  </Link>
+                ) : null}
                 {cv.hasStoredFile !== false || pdfBytesCacheRef.current.has(cv.id) ? (
                   <Button
                     variant="soft"

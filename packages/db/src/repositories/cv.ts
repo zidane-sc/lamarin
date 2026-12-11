@@ -1,6 +1,7 @@
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "../client";
 import {
+  type CvBuilderDocument,
   type CvEducationItem,
   type CvParsedProfile,
   type CvProfile,
@@ -50,8 +51,9 @@ export interface CvReviewResultInput {
   rewrite_suggestions: CvReviewRewriteSuggestion[];
 }
 
-export type CvProfileRecord = Omit<CvProfile, "embedding" | "reviewJson"> & {
+export type CvProfileRecord = Omit<CvProfile, "embedding" | "reviewJson" | "builderJson"> & {
   reviewJson: CvReviewResultInput;
+  builderJson?: CvBuilderDocument | null;
   embedding?: number[] | string | null;
 };
 
@@ -105,6 +107,7 @@ export interface CvProfileClientDto {
   shareChannel: ShareChannel | null;
   rawText: string;
   parsedProfile: CvParsedProfile;
+  builderJson?: CvBuilderDocument | null;
   overallScore: number;
   readinessLabel: CvReviewResult["readiness_label"];
   generalReview: string[];
@@ -141,6 +144,33 @@ export interface SaveAnalyzedCvProfileInput {
   reviewJson: CvReviewResult | CvReviewResultInput;
   embedding: readonly number[];
   embeddingModel?: string;
+}
+
+export interface SaveBuilderCvProfileInput {
+  userId: string;
+  label?: string;
+  targetRole?: string | null;
+  targetRoleSource?: TargetRoleSource;
+  rawText: string;
+  parsedJson: CvParsedProfile;
+  reviewJson: CvReviewResult | CvReviewResultInput;
+  builderJson: CvBuilderDocument;
+  embedding: readonly number[];
+  embeddingModel?: string;
+}
+
+export interface UpdateBuilderCvProfileInput {
+  userId: string;
+  cvId: string;
+  targetRole?: string | null;
+  targetRoleSource?: TargetRoleSource;
+  rawText: string;
+  parsedJson: CvParsedProfile;
+  reviewJson: CvReviewResult | CvReviewResultInput;
+  builderJson: CvBuilderDocument;
+  embedding?: readonly number[];
+  embeddingModel?: string;
+  invalidateMatches?: boolean;
 }
 
 export interface UpdateCvParsedProfileInput {
@@ -194,6 +224,7 @@ export const CV_CLIENT_SOURCE_COLUMNS = {
   rawText: cvProfiles.rawText,
   parsedJson: cvProfiles.parsedJson,
   reviewJson: cvProfiles.reviewJson,
+  builderJson: cvProfiles.builderJson,
   embeddingModel: cvProfiles.embeddingModel,
   isActive: cvProfiles.isActive,
   createdAt: cvProfiles.createdAt,
@@ -462,6 +493,7 @@ export function projectCvProfileForClient(row: CvProfileRecord): CvProfileClient
     shareChannel: row.shareChannel ?? null,
     rawText: row.rawText,
     parsedProfile: normalizeCvParsedProfile(row.parsedJson),
+    builderJson: row.builderJson ?? null,
     overallScore: clampScore(review?.overall_score),
     readinessLabel: normalizeReadinessLabel(review?.readiness_label),
     generalReview,
@@ -791,6 +823,141 @@ export async function saveAnalyzedCvProfile(
   });
 
   return projectCvProfileForClient(inserted);
+}
+
+export async function saveBuilderCvProfile(
+  input: SaveBuilderCvProfileInput,
+): Promise<CvProfileClientDto> {
+  if (!isValidUuid(input.userId)) {
+    throw new Error("Invalid userId for saving builder CV profile");
+  }
+
+  const normalizedUserId = input.userId.trim();
+  const normalizedEmbedding = validateAndNormalizeCvEmbedding(input.embedding);
+  const normalizedTargetRole = toTrimmedStringOrNull(input.targetRole);
+  const targetRoleSource: TargetRoleSource =
+    input.targetRoleSource ?? (normalizedTargetRole ? "user" : "auto_detected");
+  const normalizedParsed = normalizeCvParsedProfile(input.parsedJson);
+
+  const inserted = await db.transaction(async (tx) => {
+    await tx
+      .update(cvProfiles)
+      .set({
+        isActive: false,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(cvProfiles.userId, normalizedUserId), eq(cvProfiles.isActive, true)));
+
+    const rows = await tx
+      .insert(cvProfiles)
+      .values({
+        userId: normalizedUserId,
+        label: toTrimmedStringOrNull(input.label) ?? "CV Builder ATS",
+        targetRole: normalizedTargetRole,
+        targetRoleSource,
+        sourceType: "builder",
+        presetKey: null,
+        storagePath: null,
+        fileName: null,
+        fileSizeBytes: null,
+        fileSha256: null,
+        shareUnlockedAt: null,
+        shareChannel: null,
+        rawText: stripNulBytes(input.rawText),
+        parsedJson: normalizedParsed,
+        reviewJson: input.reviewJson as CvReviewResult,
+        builderJson: input.builderJson,
+        embedding: normalizedEmbedding,
+        embeddingModel: toTrimmedStringOrNull(input.embeddingModel) ?? DEFAULT_EMBEDDING_MODEL,
+        isActive: true,
+      })
+      .returning(CV_CLIENT_SOURCE_COLUMNS);
+
+    const created = rows[0];
+    if (!created) {
+      throw new Error("Failed to insert builder CV profile");
+    }
+    return created;
+  });
+
+  return projectCvProfileForClient(inserted);
+}
+
+export async function updateBuilderCvProfileForUser(
+  input: UpdateBuilderCvProfileInput,
+): Promise<CvProfileClientDto | null> {
+  if (!isValidUuid(input.userId) || !isValidUuid(input.cvId)) {
+    return null;
+  }
+
+  const normalizedUserId = input.userId.trim();
+  const normalizedCvId = input.cvId.trim();
+  const normalizedEmbedding =
+    input.embedding !== undefined ? validateAndNormalizeCvEmbedding(input.embedding) : undefined;
+  const normalizedParsed = normalizeCvParsedProfile(input.parsedJson);
+
+  const updateFields: {
+    rawText: string;
+    parsedJson: CvParsedProfile;
+    reviewJson: CvReviewResult;
+    builderJson: CvBuilderDocument;
+    targetRole?: string | null;
+    targetRoleSource?: TargetRoleSource;
+    embedding?: number[];
+    embeddingModel?: string;
+    updatedAt: Date;
+  } = {
+    rawText: stripNulBytes(input.rawText),
+    parsedJson: normalizedParsed,
+    reviewJson: input.reviewJson as CvReviewResult,
+    builderJson: input.builderJson,
+    updatedAt: new Date(),
+  };
+
+  if (input.targetRole !== undefined) {
+    const normalizedTargetRole = toTrimmedStringOrNull(input.targetRole);
+    updateFields.targetRole = normalizedTargetRole;
+    updateFields.targetRoleSource =
+      input.targetRoleSource ?? (normalizedTargetRole ? "user" : "auto_detected");
+  }
+
+  if (normalizedEmbedding !== undefined) {
+    updateFields.embedding = normalizedEmbedding;
+    const model = toTrimmedStringOrNull(input.embeddingModel);
+    if (model) {
+      updateFields.embeddingModel = model;
+    }
+  }
+
+  const shouldInvalidateMatches = input.invalidateMatches ?? normalizedEmbedding !== undefined;
+
+  const updatedRow = await db.transaction(async (tx) => {
+    const rows = await tx
+      .update(cvProfiles)
+      .set(updateFields)
+      .where(and(eq(cvProfiles.id, normalizedCvId), eq(cvProfiles.userId, normalizedUserId)))
+      .returning(CV_CLIENT_SOURCE_COLUMNS);
+
+    const updated = rows[0];
+    if (!updated) {
+      return null;
+    }
+
+    if (shouldInvalidateMatches) {
+      await tx
+        .delete(jobMatchReviews)
+        .where(
+          and(
+            eq(jobMatchReviews.cvProfileId, normalizedCvId),
+            eq(jobMatchReviews.userId, normalizedUserId),
+          ),
+        );
+    }
+
+    return updated;
+  });
+
+  return updatedRow ? projectCvProfileForClient(updatedRow) : null;
 }
 
 export async function updateCvParsedProfileForUser(

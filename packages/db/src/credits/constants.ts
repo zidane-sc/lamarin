@@ -1,5 +1,6 @@
 export const CREDIT_COSTS = {
   CV_REVIEW: 25,
+  CV_BUILDER: 35,
   NL_SEARCH: 5,
   DEEP_MATCH: 3,
   CV_REEMBED: 0,

@@ -72,6 +72,7 @@ export type UpdateAiFeatureConfigResult =
 
 const CANONICAL_AI_FEATURE_ORDER: readonly AiActionType[] = [
   "cv_review",
+  "cv_builder",
   "deep_match",
   "nl_search",
 ] as const;
@@ -86,6 +87,20 @@ export const DEFAULT_AI_FEATURE_CONFIGS: Readonly<Record<AiActionType, AiFeature
     maxOutputTokens: 2500,
     burstLimitPerMin: 5,
     dailyQuotaLimit: 15,
+    maintenanceMessage: null,
+    customGuidance: null,
+    updatedByUserId: null,
+    updatedAt: new Date(0),
+  },
+  cv_builder: {
+    featureKey: "cv_builder",
+    isEnabled: true,
+    creditCost: CREDIT_COSTS.CV_BUILDER,
+    geminiModel: null,
+    temperature: 0.15,
+    maxOutputTokens: 3200,
+    burstLimitPerMin: 3,
+    dailyQuotaLimit: 10,
     maintenanceMessage: null,
     customGuidance: null,
     updatedByUserId: null,
@@ -293,6 +308,7 @@ export async function getAiFeatureRuntimeConfig(
 
 export async function getEffectiveAiCreditCosts(): Promise<{
   CV_REVIEW: number;
+  CV_BUILDER: number;
   NL_SEARCH: number;
   DEEP_MATCH: number;
   CV_REEMBED: number;
@@ -309,17 +325,20 @@ export async function getEffectiveAiCreditCosts(): Promise<{
 
   const byKey = new Map(items.map((item) => [item.featureKey, item]));
   const cv = byKey.get("cv_review") ?? cloneDefaultConfig("cv_review");
+  const builder = byKey.get("cv_builder") ?? cloneDefaultConfig("cv_builder");
   const deep = byKey.get("deep_match") ?? cloneDefaultConfig("deep_match");
   const search = byKey.get("nl_search") ?? cloneDefaultConfig("nl_search");
 
   return {
     CV_REVIEW: cv.creditCost,
+    CV_BUILDER: builder.creditCost,
     NL_SEARCH: search.creditCost,
     DEEP_MATCH: deep.creditCost,
     CV_REEMBED: CREDIT_COSTS.CV_REEMBED,
     COVER_LETTER: CREDIT_COSTS.COVER_LETTER,
     availability: {
       cv_review: { isEnabled: cv.isEnabled, maintenanceMessage: cv.maintenanceMessage },
+      cv_builder: { isEnabled: builder.isEnabled, maintenanceMessage: builder.maintenanceMessage },
       deep_match: { isEnabled: deep.isEnabled, maintenanceMessage: deep.maintenanceMessage },
       nl_search: { isEnabled: search.isEnabled, maintenanceMessage: search.maintenanceMessage },
     },
@@ -361,7 +380,10 @@ export async function updateAiFeatureConfig(
         temperature: input.featureKey === "nl_search" ? null : temperature,
         maxOutputTokens: input.featureKey === "nl_search" ? null : maxOutputTokens,
         burstLimitPerMin: Math.max(1, Math.min(120, Math.trunc(input.burstLimitPerMin))),
-        dailyQuotaLimit: input.featureKey === "cv_review" ? dailyQuotaLimit : null,
+        dailyQuotaLimit:
+          input.featureKey === "cv_review" || input.featureKey === "cv_builder"
+            ? dailyQuotaLimit
+            : null,
         maintenanceMessage,
         customGuidance: input.featureKey === "nl_search" ? null : customGuidance,
         updatedByUserId,
@@ -376,7 +398,10 @@ export async function updateAiFeatureConfig(
           temperature: input.featureKey === "nl_search" ? null : temperature,
           maxOutputTokens: input.featureKey === "nl_search" ? null : maxOutputTokens,
           burstLimitPerMin: Math.max(1, Math.min(120, Math.trunc(input.burstLimitPerMin))),
-          dailyQuotaLimit: input.featureKey === "cv_review" ? dailyQuotaLimit : null,
+          dailyQuotaLimit:
+            input.featureKey === "cv_review" || input.featureKey === "cv_builder"
+              ? dailyQuotaLimit
+              : null,
           maintenanceMessage,
           customGuidance: input.featureKey === "nl_search" ? null : customGuidance,
           updatedByUserId,

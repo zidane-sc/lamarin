@@ -33,6 +33,12 @@ const FEATURE_META: Readonly<
     supportsLlmTuning: true,
     supportsDailyQuota: true,
   },
+  cv_builder: {
+    title: "AI CV Builder",
+    subtitle: "Penyusunan CV ATS anti-halusinasi, HITL diff verification, dan embedding profil.",
+    supportsLlmTuning: true,
+    supportsDailyQuota: true,
+  },
   deep_match: {
     title: "AI Deep Review (Saran Taktis)",
     subtitle: "Analisis why_fit, biggest_gap, cv_highlights, dan prediksi pertanyaan wawancara.",

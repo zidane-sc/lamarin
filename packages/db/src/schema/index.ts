@@ -56,14 +56,111 @@ export const JOB_CLOSURE_AUTO_ARCHIVE_THRESHOLD = 3 as const;
 export type ScrapeTriggerSource = "cron" | "manual";
 export type ScrapeRunStatus = "queued" | "running" | "success" | "partial" | "failed";
 export type TargetRoleSource = "user" | "auto_detected";
-export type CvSourceType = "pdf" | "text" | "preset";
+export type CvSourceType = "pdf" | "text" | "preset" | "builder";
 export type ShareChannel = "png_download" | "linkedin" | "x" | "copy_text";
 export type CoverLetterTone = "formal" | "semi-formal" | "startup";
 export type CoverLetterLanguage = "id" | "en";
 export type ApplicationStatus = "saved" | "applied" | "interview" | "offer" | "rejected";
-export type AiActionType = "cv_review" | "nl_search" | "deep_match";
+export type AiActionType = "cv_review" | "nl_search" | "deep_match" | "cv_builder";
 export type AiUsageStatus = "success" | "fallback" | "rate_limited" | "error";
 export type GeminiKeyEventType = "ok" | "429_daily" | "429_rate" | "auth_error" | "error";
+
+export type CvBuilderLanguage = "id" | "en";
+export type CvBuilderTemplateKey = "classic-ats" | "fresh-grad-project" | "modern-minimal";
+export type CvBuilderDensity = "comfortable" | "compact";
+export type CvBuilderSectionKey =
+  | "summary"
+  | "experience"
+  | "projects"
+  | "education"
+  | "skills"
+  | "certifications";
+export type CvBuilderBulletProvenance = "user" | "ai_grounded" | "ai_needs_review";
+
+export interface CvBuilderBulletItem {
+  id: string;
+  text: string;
+  provenance: CvBuilderBulletProvenance;
+  verifiedByUser: boolean;
+}
+
+export interface CvBuilderExperienceEntry {
+  id: string;
+  role: string;
+  company: string;
+  location?: string | null;
+  startDate: string;
+  endDate: string;
+  isCurrent: boolean;
+  entryType: "work" | "internship" | "organization";
+  rawNotes: string;
+  toolsUsed: string[];
+  bullets: CvBuilderBulletItem[];
+}
+
+export interface CvBuilderProjectEntry {
+  id: string;
+  name: string;
+  role?: string | null;
+  url?: string | null;
+  period?: string | null;
+  rawNotes: string;
+  toolsUsed: string[];
+  bullets: CvBuilderBulletItem[];
+}
+
+export interface CvBuilderEducationEntry {
+  id: string;
+  institution: string;
+  degreeMajor: string;
+  location?: string | null;
+  startYear?: string | null;
+  endYear?: string | null;
+  gpa?: string | null;
+  showGpa: boolean;
+  achievements?: string | null;
+}
+
+export interface CvBuilderCertificationEntry {
+  id: string;
+  name: string;
+  issuer?: string | null;
+  year?: string | null;
+}
+
+export interface CvBuilderDocument {
+  version: 1;
+  language: CvBuilderLanguage;
+  templateKey: CvBuilderTemplateKey;
+  density: CvBuilderDensity;
+  targetRole: string | null;
+  sectionOrder: CvBuilderSectionKey[];
+  identity: {
+    fullName: string;
+    email: string;
+    phone: string;
+    city: string;
+    linkedinUrl?: string | null;
+    portfolioUrl?: string | null;
+  };
+  summary: {
+    text: string;
+    provenance: CvBuilderBulletProvenance;
+    visible: boolean;
+  };
+  experiences: CvBuilderExperienceEntry[];
+  projects: CvBuilderProjectEntry[];
+  educations: CvBuilderEducationEntry[];
+  certifications: CvBuilderCertificationEntry[];
+  skills: {
+    technical: string[];
+    tools: string[];
+    softOrDomain: string[];
+    languages: string[];
+    suggestedFromAi: string[];
+  };
+  lastAiGeneratedAt: string | null;
+}
 
 export const ADMIN_AUDIT_ACTIONS = [
   "job.create",
@@ -478,6 +575,7 @@ export const cvProfiles = pgTable(
     rawText: text("raw_text").notNull(),
     parsedJson: jsonb("parsed_json").$type<CvParsedProfile>().notNull(),
     reviewJson: jsonb("review_json").$type<CvReviewResult>().notNull(),
+    builderJson: jsonb("builder_json").$type<CvBuilderDocument | null>(),
     embedding: vector("embedding", { dimensions: EMBEDDING_DIMENSIONS }).notNull(),
     embeddingModel: text("embedding_model").notNull().default(DEFAULT_EMBEDDING_MODEL),
     isActive: boolean("is_active").notNull().default(true),
@@ -489,7 +587,10 @@ export const cvProfiles = pgTable(
       "chk_cv_profiles_target_role_source",
       sql`${table.targetRoleSource} IN ('user', 'auto_detected')`,
     ),
-    check("chk_cv_profiles_source_type", sql`${table.sourceType} IN ('pdf', 'text', 'preset')`),
+    check(
+      "chk_cv_profiles_source_type",
+      sql`${table.sourceType} IN ('pdf', 'text', 'preset', 'builder')`,
+    ),
     check(
       "chk_cv_profiles_share_channel",
       sql`${table.shareChannel} IS NULL OR ${table.shareChannel} IN ('png_download', 'linkedin', 'x', 'copy_text')`,
@@ -617,7 +718,7 @@ export const aiUsageLogs = pgTable(
   (table) => [
     check(
       "chk_ai_usage_logs_action_type",
-      sql`${table.actionType} IN ('cv_review', 'nl_search', 'deep_match')`,
+      sql`${table.actionType} IN ('cv_review', 'nl_search', 'deep_match', 'cv_builder')`,
     ),
     check(
       "chk_ai_usage_logs_status",
@@ -935,7 +1036,7 @@ export const aiFeatureConfigs = pgTable(
   (table) => [
     check(
       "chk_ai_feature_configs_key",
-      sql`${table.featureKey} IN ('cv_review', 'deep_match', 'nl_search')`,
+      sql`${table.featureKey} IN ('cv_review', 'deep_match', 'nl_search', 'cv_builder')`,
     ),
     check("chk_ai_feature_configs_credit_cost", sql`${table.creditCost} BETWEEN 0 AND 1000`),
     check(

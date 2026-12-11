@@ -20,6 +20,7 @@ interface AiLogsListResponse {
 
 const ACTION_BADGES: Readonly<Record<AiActionType, { label: string; variant: ChipVariant }>> = {
   cv_review: { label: "AI CV Review", variant: "teal" },
+  cv_builder: { label: "AI CV Builder", variant: "teal" },
   deep_match: { label: "AI Deep Review", variant: "match" },
   nl_search: { label: "AI Search", variant: "neutral" },
 };
@@ -151,6 +152,7 @@ export function AdminAiLogsPanel() {
         >
           <option value="all">Semua Fitur AI</option>
           <option value="cv_review">AI CV Review</option>
+          <option value="cv_builder">AI CV Builder</option>
           <option value="deep_match">AI Deep Review</option>
           <option value="nl_search">AI Search</option>
         </select>

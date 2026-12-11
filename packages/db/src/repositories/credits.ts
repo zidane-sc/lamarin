@@ -124,7 +124,7 @@ export interface CreditOverviewDto {
 export interface ReserveCreditsInput {
   userId: string;
   amount: number;
-  actionType: "cv_review" | "nl_search" | "deep_match";
+  actionType: "cv_review" | "nl_search" | "deep_match" | "cv_builder";
   description: string;
   idempotencyKey: string;
   referenceId?: string | null;
@@ -149,7 +149,7 @@ export type ReserveCreditsResult =
 export interface RefundCreditsInput {
   userId: string;
   amount: number;
-  actionType: "cv_review" | "nl_search" | "deep_match";
+  actionType: "cv_review" | "nl_search" | "deep_match" | "cv_builder";
   originalIdempotencyKey: string;
   description: string;
   referenceId?: string | null;
