@@ -566,9 +566,19 @@ export async function getAdminAnalyticsDashboard(
     ),
     scrape_agg AS (
       SELECT
-        count(*) FILTER (WHERE started_at >= now() - interval '24 hours' AND status IN ('success', 'partial'))::int AS "recentScrapeRuns24hSuccess",
-        count(*) FILTER (WHERE started_at >= now() - interval '24 hours' AND status = 'failed')::int AS "recentScrapeRuns24hFailed"
-      FROM public.scrape_runs
+        count(*) FILTER (WHERE sr.started_at >= now() - interval '24 hours' AND sr.status IN ('success', 'partial'))::int AS "recentScrapeRuns24hSuccess",
+        count(*) FILTER (
+          WHERE sr.started_at >= now() - interval '24 hours'
+            AND sr.status = 'failed'
+            AND NOT EXISTS (
+              SELECT 1
+              FROM public.scrape_runs later
+              WHERE later.source_portal = sr.source_portal
+                AND later.started_at > sr.started_at
+                AND later.status IN ('success', 'partial')
+            )
+        )::int AS "recentScrapeRuns24hFailed"
+      FROM public.scrape_runs sr
     ),
     storage_cv_agg AS (
       SELECT COALESCE(sum(file_size_bytes) FILTER (WHERE storage_path IS NOT NULL), 0)::bigint AS "cvStorageBytes"

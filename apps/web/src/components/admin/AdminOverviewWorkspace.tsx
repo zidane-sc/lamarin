@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BriefcaseBusiness,
+  Check,
   CheckCircle2,
   Coins,
   Cpu,
@@ -23,7 +24,7 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AdminSubnav } from "@/components/admin/AdminSubnav";
 import { Button } from "@/components/ui/Button";
 import { Chip, type ChipVariant } from "@/components/ui/Chip";
@@ -178,6 +179,12 @@ function QuotaProgressCard({
   );
 }
 
+const ADMIN_ACKED_ALERTS_STORAGE_KEY = "lamarin-admin-acked-alerts-v1";
+
+function buildAlertAckKey(alert: { id: string; title: string }): string {
+  return `${alert.id}::${alert.title}`;
+}
+
 export function AdminOverviewWorkspace({
   initialAnalytics,
   initialLoadError = false,
@@ -187,11 +194,50 @@ export function AdminOverviewWorkspace({
   const [trendView, setTrendView] = useState<TrendMetricView>("engagement");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [ackedAlertKeys, setAckedAlertKeys] = useState<string[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(
     initialLoadError
       ? "Sebagian data analitik gagal dimuat saat inisialisasi. Coba muat ulang."
       : null,
   );
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(ADMIN_ACKED_ALERTS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        setAckedAlertKeys(parsed.filter((item): item is string => typeof item === "string"));
+      }
+    } catch {
+      // Ignore malformed localStorage entries
+    }
+  }, []);
+
+  function acknowledgeAlert(alert: { id: string; title: string }) {
+    const key = buildAlertAckKey(alert);
+    setAckedAlertKeys((prev) => {
+      if (prev.includes(key)) {
+        return prev;
+      }
+      const next = [...prev.slice(-49), key];
+      try {
+        window.localStorage.setItem(ADMIN_ACKED_ALERTS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }
+
+  function resetAcknowledgedAlerts() {
+    setAckedAlertKeys([]);
+    try {
+      window.localStorage.removeItem(ADMIN_ACKED_ALERTS_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   async function fetchAnalytics(days: AnalyticsRangeDays) {
     if (isRefreshing) {
@@ -500,61 +546,96 @@ export function AdminOverviewWorkspace({
 
       <div className="mx-auto mt-6 w-full max-w-[1640px] space-y-6 px-4 sm:px-5 lg:px-6">
         {/* Operational Alerts */}
-        {alerts.length > 0 ? (
-          <section
-            aria-label="Peringatan operasional"
-            className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
-          >
-            {alerts.map((alert) => (
-              <div
-                key={alert.id}
-                className={cn(
-                  "flex items-start justify-between gap-3 rounded-xl border p-4 shadow-card",
-                  alert.tone === "rose"
-                    ? "border-[#FECDD3] bg-[#FFF1F2]"
-                    : alert.tone === "amber"
-                      ? "border-[#FDE68A] bg-[#FFFBEB]"
-                      : "border-[#99F6E4] bg-[#F0FDFA]",
-                )}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    {alert.tone === "rose" ? (
-                      <ShieldAlert className="h-4 w-4 shrink-0 text-[#BE123C]" aria-hidden="true" />
-                    ) : (
-                      <AlertTriangle
-                        className={cn(
-                          "h-4 w-4 shrink-0",
-                          alert.tone === "amber" ? "text-[#B45309]" : "text-[#0F766E]",
-                        )}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <h2 className="text-sm font-bold text-[#111827]">{alert.title}</h2>
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-[#334155]">{alert.detail}</p>
-                </div>
+        {(() => {
+          const ackedSet = new Set(ackedAlertKeys);
+          const visibleAlerts = alerts.filter((alert) => !ackedSet.has(buildAlertAckKey(alert)));
+          const hiddenAckedCount = alerts.length - visibleAlerts.length;
 
-                <Link
-                  href={alert.href}
-                  prefetch={false}
-                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F9FAFB]"
-                >
-                  <span>{alert.cta}</span>
-                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
+          if (visibleAlerts.length > 0) {
+            return (
+              <section
+                aria-label="Peringatan operasional"
+                className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
+              >
+                {visibleAlerts.map((alert) => (
+                  <div
+                    key={alert.id}
+                    className={cn(
+                      "flex items-start justify-between gap-3 rounded-xl border p-4 shadow-card",
+                      alert.tone === "rose"
+                        ? "border-[#FECDD3] bg-[#FFF1F2]"
+                        : alert.tone === "amber"
+                          ? "border-[#FDE68A] bg-[#FFFBEB]"
+                          : "border-[#99F6E4] bg-[#F0FDFA]",
+                    )}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        {alert.tone === "rose" ? (
+                          <ShieldAlert
+                            className="h-4 w-4 shrink-0 text-[#BE123C]"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <AlertTriangle
+                            className={cn(
+                              "h-4 w-4 shrink-0",
+                              alert.tone === "amber" ? "text-[#B45309]" : "text-[#0F766E]",
+                            )}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <h2 className="text-sm font-bold text-[#111827]">{alert.title}</h2>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-[#334155]">{alert.detail}</p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Link
+                        href={alert.href}
+                        prefetch={false}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F9FAFB]"
+                      >
+                        <span>{alert.cta}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => acknowledgeAlert(alert)}
+                        title="Tandai sudah dicek (Ack)"
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white/80 px-2 text-xs font-medium text-[#475569] transition-colors hover:bg-white hover:text-[#111827]"
+                      >
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Ack</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            );
+          }
+
+          return (
+            <section className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#86EFAC] bg-[#DCFCE7] px-4 py-3 text-sm font-medium text-[#15803D]">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Semua indikator operasional utama (misi, scraper 24 jam, dan indeks vektor) dalam
+                  kondisi sehat.
+                </span>
               </div>
-            ))}
-          </section>
-        ) : (
-          <section className="flex items-center gap-2.5 rounded-xl border border-[#86EFAC] bg-[#DCFCE7] px-4 py-3 text-sm font-medium text-[#15803D]">
-            <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              Semua indikator operasional utama (misi, scraper 24 jam, dan indeks vektor) dalam
-              kondisi sehat.
-            </span>
-          </section>
-        )}
+              {hiddenAckedCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={resetAcknowledgedAlerts}
+                  className="text-xs font-semibold underline hover:text-[#14532D]"
+                >
+                  Tampilkan {hiddenAckedCount} alert yang di-ack
+                </button>
+              ) : null}
+            </section>
+          );
+        })()}
 
         {/* Executive KPI Cards */}
         <section
