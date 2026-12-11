@@ -160,7 +160,7 @@ gh workflow run scrape-jobs.yml --repo zidane-sc/lamarin --ref main -f triggered
 
 ## 7. Backup Otomatis Database & Restore Drill (Telegram Terenkripsi)
 
-Karena Supabase Free Tier tidak menyediakan *automated daily backup* / PITR, workflow [`.github/workflows/backup-db.yml`](../.github/workflows/backup-db.yml) menjalankan backup terenkripsi harian pukul **03:00 WIB (`20:00 UTC`)** setelah pipeline scraper selesai:
+Karena Supabase Free Tier tidak menyediakan *automated daily backup* / PITR, workflow [`.github/workflows/backup-db.yml`](../.github/workflows/backup-db.yml) dipicu setiap hari pukul **03:47 WIB (`20:47 UTC`)** oleh `schomeserver` lewat `gh` CLI (`run-backup-dispatch.sh`), disertai *fallback schedule* pukul **04:23 WIB (`21:23 UTC`)** yang otomatis *skip* bila backup hari itu sudah sukses/berjalan:
 
 1. **Buat Passphrase Enkripsi (`BACKUP_ENCRYPTION_KEY`):**
    ```bash

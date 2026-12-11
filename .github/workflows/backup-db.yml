@@ -2,8 +2,8 @@ name: Daily Encrypted Database Backup
 
 on:
   schedule:
-    # 03:47 WIB (20:47 UTC) daily — non-:00 minute avoids GitHub cron queue spikes; runs independently of variable scraper schedule
-    - cron: "47 20 * * *"
+    # 04:23 WIB (21:23 UTC) daily fallback — skips automatically if schomeserver already dispatched today's backup (03:47 WIB)
+    - cron: "23 21 * * *"
   workflow_dispatch:
     inputs:
       lean:
@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: db-backup-pipeline
@@ -29,19 +30,66 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Check if backup already ran today (WIB)
+        id: backup_gate
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const repo = process.env.GITHUB_REPOSITORY;
+            const currentId = Number(process.env.CURRENT_RUN_ID);
+            const toWibDate = (d) => new Date(d.getTime() + 7 * 3600_000).toISOString().slice(0, 10);
+            const todayWib = toWibDate(new Date());
+            (async () => {
+              const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/backup-db.yml/runs?per_page=10`, {
+                headers: {
+                  Accept: "application/vnd.github+json",
+                  Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                  "X-GitHub-Api-Version": "2022-11-28",
+                },
+              });
+              if (!res.ok) {
+                console.log("Backup gate API check returned", res.status, "- proceeding with fallback run.");
+                fs.appendFileSync(process.env.GITHUB_OUTPUT, "should_run=true\n");
+                return;
+              }
+              const payload = await res.json();
+              const runs = Array.isArray(payload.workflow_runs) ? payload.workflow_runs : [];
+              const existing = runs.find((r) => {
+                if (!r || Number(r.id) === currentId) return false;
+                if (toWibDate(new Date(r.created_at)) !== todayWib) return false;
+                return r.conclusion === "success" || r.status === "queued" || r.status === "in_progress" || r.status === "waiting";
+              });
+              const shouldRun = !existing;
+              console.log(JSON.stringify({ todayWib, shouldRun, existingRunId: existing?.id ?? null, existingStatus: existing?.status ?? null, existingConclusion: existing?.conclusion ?? null }));
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_run=${shouldRun}\n`);
+            })().catch((err) => {
+              console.error("Backup gate check failed, proceeding with fallback run:", err?.message || err);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, "should_run=true\n");
+            });
+          '
+
       - name: Checkout repository
+        if: github.event_name == 'workflow_dispatch' || steps.backup_gate.outputs.should_run == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup pnpm
+        if: github.event_name == 'workflow_dispatch' || steps.backup_gate.outputs.should_run == 'true'
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
       - name: Setup Node.js
+        if: github.event_name == 'workflow_dispatch' || steps.backup_gate.outputs.should_run == 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
 
       - name: Install PostgreSQL 17 client (pg_dump / pg_restore)
+        if: github.event_name == 'workflow_dispatch' || steps.backup_gate.outputs.should_run == 'true'
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
@@ -51,9 +99,11 @@ jobs:
           pg_dump --version
 
       - name: Install dependencies
+        if: github.event_name == 'workflow_dispatch' || steps.backup_gate.outputs.should_run == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Run encrypted DB backup & deliver to Telegram
+        if: github.event_name == 'workflow_dispatch' || steps.backup_gate.outputs.should_run == 'true'
         env:
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
           PG_SSL_CA_CERT: ${{ secrets.PG_SSL_CA_CERT }}
@@ -70,7 +120,7 @@ jobs:
           pnpm db:backup -- $ARGS
 
       - name: Upload encrypted backup artifact (AES-256)
-        if: success() && inputs.upload_artifact != false && inputs.upload_artifact != 'false'
+        if: (github.event_name == 'workflow_dispatch' || steps.backup_gate.outputs.should_run == 'true') && success() && inputs.upload_artifact != false && inputs.upload_artifact != 'false'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: lamarin-db-backup-${{ github.run_id }}
@@ -79,7 +129,7 @@ jobs:
           retention-days: 14
 
       - name: Send Telegram failure alert
-        if: failure()
+        if: (github.event_name == 'workflow_dispatch' || steps.backup_gate.outputs.should_run == 'true') && failure()
         env:
           TELEGRAM_BACKUP_BOT_TOKEN: ${{ secrets.TELEGRAM_BACKUP_BOT_TOKEN }}
           TELEGRAM_BACKUP_CHAT_ID: ${{ secrets.TELEGRAM_BACKUP_CHAT_ID }}
