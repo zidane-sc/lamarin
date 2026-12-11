@@ -142,6 +142,16 @@ export function selectDeterministicDailySlotIndex(
   return value % slotCount;
 }
 
+const GHA_SCHEDULE_CORE_PORTALS = [
+  "karirhub",
+  "kalibrr",
+  "dealls",
+  "glints",
+  "techinasia",
+  "pintarnya",
+  "kitalulus",
+] as const;
+
 export async function hasDbCronRunSince(sinceUtc: Date): Promise<boolean> {
   const sql = getPgClient("direct");
   try {
@@ -151,6 +161,7 @@ export async function hasDbCronRunSince(sinceUtc: Date): Promise<boolean> {
         FROM public.scrape_runs
         WHERE triggered_by = 'cron'
           AND status IN ('success', 'partial', 'running')
+          AND source_portal = ANY(${[...GHA_SCHEDULE_CORE_PORTALS]}::text[])
           AND started_at >= ${sinceUtc.toISOString()}::timestamptz
       ) AS exists
     `;

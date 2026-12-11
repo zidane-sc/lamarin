@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       portal:
-        description: "Optional comma-separated portal keys or 'all' (e.g. all,kalibrr,karirhub,dealls,glints,techinasia,foundit,pintarnya,kitalulus)"
+        description: "Optional comma-separated portal keys or 'all' (default/cron skips foundit so foundit runs on external worker)"
         required: false
         default: ""
         type: string
@@ -110,10 +110,13 @@ jobs:
             if [ "$TRIGGERED_BY" = "cron" ]; then
               EXTRA_FLAGS="$EXTRA_FLAGS --shuffle-portals"
             fi
-            if [ -n "$PORTAL_VAL" ] && [ "$PORTAL_VAL" != "all" ]; then
+            if [ "$PORTAL_VAL" = "all" ]; then
+              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" $EXTRA_FLAGS
+            elif [ -n "$PORTAL_VAL" ]; then
               pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=$PORTAL_VAL" $EXTRA_FLAGS
             else
-              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" $EXTRA_FLAGS
+              # Default cron/dispatch skips foundit because Akamai blocks GitHub Actions datacenter IPs (handled on external worker)
+              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=karirhub,kalibrr,dealls,glints,techinasia,pintarnya,kitalulus" $EXTRA_FLAGS
             fi
             pnpm --filter @lamarin/scraper reembed --limit=5000
             pnpm --filter @lamarin/scraper housekeeping
