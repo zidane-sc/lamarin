@@ -16,7 +16,7 @@ import { clampAdapterLimit, MAX_PER_COMPANY_PER_PORTAL } from "./shared";
 
 const execFileAsync = promisify(execFile);
 
-const DEFAULT_PLAYWRIGHT_HARVEST_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_PLAYWRIGHT_HARVEST_TIMEOUT_MS = 25 * 60 * 1000;
 const DEFAULT_PYTHON_BIN_CANDIDATES = [
   process.env.JOBSTREET_PYTHON_BIN,
   process.env.VIRTUAL_ENV ? path.join(process.env.VIRTUAL_ENV, "bin", "python") : undefined,
@@ -172,7 +172,7 @@ export function createJobstreetAdapter(deps: JobstreetAdapterDeps = {}): JobScra
     allowedHosts: PORTAL_HOST_ALLOWLIST.jobstreet,
 
     async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
-      const limit = Math.min(clampAdapterLimit(options.limit), 500);
+      const limit = Math.min(clampAdapterLimit(options.limit), 3000);
       const timeoutMs =
         options.timeoutMs && options.timeoutMs > 60_000
           ? options.timeoutMs

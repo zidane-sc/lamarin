@@ -26,20 +26,47 @@ const FOUNDIT_FOREIGN_TITLE_OR_PATH_REGEX =
   /\b(?:bangkok\s+based|faria\s+lima|remote[-,\s]+india|malaysia|singapore|philippines|manila|vietnam|thailand|bangkok|australia|sydney|melbourne|united\s+states|united\s+kingdom|bengaluru|bangalore|mumbai|chennai|hyderabad|pune|delhi|noida|gurgaon|india)\b/i;
 
 const FOUNDIT_WHITE_COLLAR_QUERIES = [
+  "intern",
+  "internship",
+  "magang",
+  "fresh graduate",
+  "junior",
+  "management trainee",
   "software",
   "developer",
+  "frontend",
+  "backend",
+  "fullstack",
+  "mobile",
+  "qa",
+  "devops",
   "engineer",
   "data",
   "analyst",
   "design",
-  "marketing",
+  "ui ux",
   "product",
+  "digital marketing",
+  "social media",
+  "content",
   "finance",
   "accounting",
   "tax",
   "audit",
+  "operations",
+  "business development",
+  "sales",
   "admin",
   "hr",
+  "jakarta",
+  "bandung",
+  "surabaya",
+  "yogyakarta",
+  "bali",
+  "medan",
+  "tangerang",
+  "bekasi",
+  "remote",
 ] as const;
 
 const founditBoolOrNumberSchema = z.union([z.boolean(), z.number()]).optional().nullable();
@@ -459,7 +486,7 @@ export const founditAdapter: JobScraperAdapter = {
 
   async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
     const limit = clampAdapterLimit(options.limit);
-    const maxCandidates = Math.min(limit, 360);
+    const maxCandidates = Math.min(limit, 1500);
     const warnings: string[] = [];
 
     const searchEndpoints: string[] = [];
@@ -478,8 +505,13 @@ export const founditAdapter: JobScraperAdapter = {
             `https://www.foundit.id/middleware/jobsearch?start=25&limit=25&countries=Indonesia&sort=1&query=${encodeURIComponent(query)}`,
           );
         }
+        if (limit > 800) {
+          searchEndpoints.push(
+            `https://www.foundit.id/middleware/jobsearch?start=50&limit=25&countries=Indonesia&sort=1&query=${encodeURIComponent(query)}`,
+          );
+        }
       }
-      const generalPages = limit > 250 ? 6 : 3;
+      const generalPages = limit > 600 ? 12 : limit > 250 ? 6 : 3;
       for (let page = 0; page < generalPages; page += 1) {
         searchEndpoints.push(
           `https://www.foundit.id/middleware/jobsearch?start=${page * 25}&limit=25&countries=Indonesia&sort=1`,
