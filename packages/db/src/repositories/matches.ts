@@ -1,5 +1,6 @@
 import { and, desc, eq, type SQL, sql } from "drizzle-orm";
 import { checkDbHealth, db } from "../client";
+import { coercePortalLinks, coerceSourcePortals } from "../jobs/canonical";
 import { JOB_CARD_COLUMNS } from "../projections/index";
 import {
   type CategoryCluster,
@@ -245,6 +246,8 @@ interface RawCandidateRow {
   id: string;
   sourcePortal: string;
   sourceUrl: string;
+  sourcePortals?: unknown;
+  portalLinks?: unknown;
   title: string;
   companyName: string;
   companyLogoUrl: string | null;
@@ -274,10 +277,22 @@ function mapRawCandidateRow(row: RawCandidateRow): VectorJobCandidateDto {
       ? null
       : Number(row.vectorDistance);
 
+  const lastSeenAt = toDateOrNull(row.lastSeenAt) ?? new Date(0);
+  const postedAt = toDateOrNull(row.postedAt);
+  const portalLinks = coercePortalLinks(row.portalLinks, {
+    sourcePortal: row.sourcePortal,
+    sourceUrl: row.sourceUrl,
+    lastSeenAt,
+    postedAt,
+  });
+  const sourcePortals = coerceSourcePortals(row.sourcePortals, row.sourcePortal, portalLinks);
+
   return {
     id: row.id,
     sourcePortal: row.sourcePortal,
     sourceUrl: row.sourceUrl,
+    sourcePortals,
+    portalLinks,
     title: row.title,
     companyName: row.companyName,
     companyLogoUrl: row.companyLogoUrl ?? null,
@@ -295,9 +310,9 @@ function mapRawCandidateRow(row: RawCandidateRow): VectorJobCandidateDto {
     preferredSkills: toStringArray(row.preferredSkills),
     isFeatured: Boolean(row.isFeatured),
     status: row.status,
-    postedAt: toDateOrNull(row.postedAt),
+    postedAt,
     expiresAt: toDateOrNull(row.expiresAt),
-    lastSeenAt: toDateOrNull(row.lastSeenAt) ?? new Date(0),
+    lastSeenAt,
     vectorDistance:
       distanceNum !== null && Number.isFinite(distanceNum)
         ? Math.max(0, Math.min(2, distanceNum))
@@ -378,6 +393,8 @@ export async function findTopVectorJobCandidatesForCv(
       j.id AS "id",
       j.source_portal AS "sourcePortal",
       j.source_url AS "sourceUrl",
+      j.source_portals AS "sourcePortals",
+      j.portal_links AS "portalLinks",
       j.title AS "title",
       j.company_name AS "companyName",
       j.company_logo_url AS "companyLogoUrl",
@@ -413,6 +430,8 @@ export async function findTopVectorJobCandidatesForCv(
       j.id AS "id",
       j.source_portal AS "sourcePortal",
       j.source_url AS "sourceUrl",
+      j.source_portals AS "sourcePortals",
+      j.portal_links AS "portalLinks",
       j.title AS "title",
       j.company_name AS "companyName",
       j.company_logo_url AS "companyLogoUrl",
@@ -605,7 +624,14 @@ export async function listSavedMatchesForCv(
   return rows.map((row) => ({
     id: row.id,
     sourcePortal: row.sourcePortal,
+    sourcePortals: coerceSourcePortals(row.sourcePortals, row.sourcePortal),
     sourceUrl: row.sourceUrl,
+    portalLinks: coercePortalLinks(row.portalLinks, {
+      sourcePortal: row.sourcePortal,
+      sourceUrl: row.sourceUrl,
+      lastSeenAt: row.lastSeenAt,
+      postedAt: row.postedAt,
+    }),
     title: row.title,
     companyName: row.companyName,
     companyLogoUrl: row.companyLogoUrl,

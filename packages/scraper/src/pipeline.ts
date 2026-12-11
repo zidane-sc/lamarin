@@ -8,6 +8,7 @@ import {
   cleanupOldGeminiKeyEvents,
   cleanupQueryEmbeddingCache,
   closeDbClients,
+  computeJobCanonicalKey,
   type EmploymentType,
   type ExperienceLevel,
   getPgClient,
@@ -61,12 +62,14 @@ export const ORPHAN_CV_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface ExistingJobState {
   id: string;
+  canonicalKey?: string;
   sourcePortal: string;
   externalId: string;
   sourceUrl: string;
   contentHash: string;
   embeddingModel: string;
   hasEmbedding: boolean;
+  descriptionLength?: number;
 }
 
 export interface UpsertBatchResult {
@@ -110,6 +113,7 @@ export interface PipelineStore {
     portal: PortalKey,
     externalIds: readonly string[],
     sourceUrls: readonly string[],
+    canonicalKeys?: readonly string[],
   ): Promise<ExistingJobState[]>;
   upsertJobs(records: readonly NormalizedJobRecord[]): Promise<UpsertBatchResult>;
   countActiveJobs(portal: PortalKey): Promise<number>;
@@ -211,6 +215,40 @@ export function shouldArchivePortal(input: {
   return input.jobsFound >= computeArchiveThreshold(input.limit, input.activeCount);
 }
 
+function computeRecordCanonicalKey(job: NormalizedJobRecord): string {
+  return computeJobCanonicalKey({
+    sourcePortal: job.sourcePortal,
+    externalId: job.externalId,
+    title: job.title,
+    companyName: job.companyName,
+    city: job.city,
+    workMode: job.workMode,
+  });
+}
+
+function hasDisclosedSalary(job: Pick<NormalizedJobRecord, "salaryMin" | "salaryMax">): boolean {
+  return job.salaryMin !== null || job.salaryMax !== null;
+}
+
+function isIncomingCanonicalPreferred(
+  incoming: NormalizedJobRecord,
+  existing: NormalizedJobRecord,
+): boolean {
+  if (incoming.embedding && !existing.embedding) {
+    return true;
+  }
+  const incomingHasSalary = hasDisclosedSalary(incoming);
+  const existingHasSalary = hasDisclosedSalary(existing);
+  if (
+    incomingHasSalary &&
+    !existingHasSalary &&
+    incoming.descriptionRaw.length + 40 >= existing.descriptionRaw.length
+  ) {
+    return true;
+  }
+  return incoming.descriptionRaw.length > existing.descriptionRaw.length + 40;
+}
+
 export function deduplicateNormalizedJobs(
   jobs: readonly NormalizedJobRecord[],
   now: () => Date = () => new Date(),
@@ -221,6 +259,7 @@ export function deduplicateNormalizedJobs(
 } {
   const seenExternalIds = new Set<string>();
   const seenSourceUrls = new Set<string>();
+  const canonicalIndexMap = new Map<string, number>();
   const unique: NormalizedJobRecord[] = [];
   const logs: ScrapeLogEntry[] = [];
   let deduplicatedCount = 0;
@@ -252,8 +291,47 @@ export function deduplicateNormalizedJobs(
       continue;
     }
 
+    const canonicalKey = computeRecordCanonicalKey(job);
+    const existingCanonicalIdx = canonicalIndexMap.get(canonicalKey);
+    if (existingCanonicalIdx !== undefined) {
+      deduplicatedCount += 1;
+      const existing = unique[existingCanonicalIdx];
+      if (existing && isIncomingCanonicalPreferred(job, existing)) {
+        unique[existingCanonicalIdx] = {
+          ...job,
+          salaryMin: job.salaryMin ?? existing.salaryMin,
+          salaryMax: job.salaryMax ?? existing.salaryMax,
+          salaryCurrency:
+            job.salaryMin !== null || job.salaryMax !== null
+              ? job.salaryCurrency
+              : existing.salaryCurrency,
+          postedAt: existing.postedAt ?? job.postedAt,
+        };
+      } else if (existing && !hasDisclosedSalary(existing) && hasDisclosedSalary(job)) {
+        unique[existingCanonicalIdx] = {
+          ...existing,
+          salaryMin: job.salaryMin,
+          salaryMax: job.salaryMax,
+          salaryCurrency: job.salaryCurrency,
+          postedAt: existing.postedAt ?? job.postedAt,
+        };
+      }
+      seenExternalIds.add(job.externalId);
+      seenSourceUrls.add(job.sourceUrl);
+      logs.push(
+        createLogEntry(
+          "warn",
+          `Deduplicated batch item with duplicate canonicalKey=${canonicalKey}`,
+          { sourcePortal: job.sourcePortal, externalId: job.externalId },
+          now,
+        ),
+      );
+      continue;
+    }
+
     seenExternalIds.add(job.externalId);
     seenSourceUrls.add(job.sourceUrl);
+    canonicalIndexMap.set(canonicalKey, unique.length);
     unique.push(job);
   }
 
@@ -551,6 +629,120 @@ export function planLegacyActiveJobCleanups(activeRows: readonly LegacyCleanupCa
   return { archiveIds, metadataUpdates };
 }
 
+async function syncJobsPortalMetadata(
+  sql: ReturnType<typeof getPgClient>,
+  jobIds: readonly string[],
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(jobIds.filter((id) => id.trim().length > 0)));
+  if (uniqueIds.length === 0) {
+    return;
+  }
+
+  await sql`
+    WITH listing_ranked AS (
+      SELECT
+        jpl.job_id,
+        jpl.source_portal,
+        jpl.external_id,
+        jpl.source_url,
+        jpl.last_seen_at,
+        jpl.posted_at,
+        jpl.status,
+        j.source_portal AS current_primary_portal,
+        EXISTS (
+          SELECT 1
+          FROM public.job_portal_listings act
+          WHERE act.job_id = jpl.job_id
+            AND act.status = 'active'
+        ) AS has_active_listing
+      FROM public.job_portal_listings jpl
+      INNER JOIN public.jobs j ON j.id = jpl.job_id
+      WHERE jpl.job_id = ANY(${uniqueIds}::uuid[])
+    ),
+    eligible AS (
+      SELECT *
+      FROM listing_ranked
+      WHERE (has_active_listing AND status = 'active')
+         OR (NOT has_active_listing)
+    ),
+    distinct_portals AS (
+      SELECT DISTINCT ON (job_id, source_portal)
+        job_id,
+        source_portal,
+        external_id,
+        source_url,
+        last_seen_at,
+        posted_at,
+        current_primary_portal
+      FROM eligible
+      ORDER BY
+        job_id,
+        source_portal,
+        last_seen_at DESC
+    ),
+    aggregated AS (
+      SELECT
+        dp.job_id,
+        (ARRAY_AGG(
+          dp.source_portal
+          ORDER BY
+            CASE WHEN dp.source_portal = dp.current_primary_portal THEN 0 ELSE 1 END ASC,
+            dp.last_seen_at DESC,
+            dp.source_portal ASC
+        ))[1] AS primary_portal,
+        (ARRAY_AGG(
+          dp.external_id
+          ORDER BY
+            CASE WHEN dp.source_portal = dp.current_primary_portal THEN 0 ELSE 1 END ASC,
+            dp.last_seen_at DESC,
+            dp.source_portal ASC
+        ))[1] AS primary_external_id,
+        (ARRAY_AGG(
+          dp.source_url
+          ORDER BY
+            CASE WHEN dp.source_portal = dp.current_primary_portal THEN 0 ELSE 1 END ASC,
+            dp.last_seen_at DESC,
+            dp.source_portal ASC
+        ))[1] AS primary_source_url,
+        ARRAY_AGG(
+          dp.source_portal
+          ORDER BY
+            CASE WHEN dp.source_portal = dp.current_primary_portal THEN 0 ELSE 1 END ASC,
+            dp.last_seen_at DESC,
+            dp.source_portal ASC
+        ) AS source_portals,
+        jsonb_agg(
+          jsonb_build_object(
+            'portal', dp.source_portal,
+            'url', dp.source_url,
+            'lastSeenAt', to_char(dp.last_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            'postedAt', CASE
+              WHEN dp.posted_at IS NOT NULL
+              THEN to_char(dp.posted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+              ELSE NULL
+            END
+          )
+          ORDER BY
+            CASE WHEN dp.source_portal = dp.current_primary_portal THEN 0 ELSE 1 END ASC,
+            dp.last_seen_at DESC,
+            dp.source_portal ASC
+        ) AS portal_links
+      FROM distinct_portals dp
+      GROUP BY dp.job_id
+    )
+    UPDATE public.jobs j
+    SET
+      source_portal = COALESCE(a.primary_portal, j.source_portal),
+      external_id = COALESCE(a.primary_external_id, j.external_id),
+      source_url = COALESCE(a.primary_source_url, j.source_url),
+      source_portals = COALESCE(a.source_portals, ARRAY[j.source_portal]),
+      portal_links = COALESCE(a.portal_links, j.portal_links),
+      updated_at = now()
+    FROM aggregated a
+    WHERE j.id = a.job_id
+  `;
+}
+
 export function createPgPipelineStore(): PipelineStore {
   return {
     async createScrapeRun(input) {
@@ -604,58 +796,61 @@ export function createPgPipelineStore(): PipelineStore {
       `;
     },
 
-    async findExistingJobs(portal, externalIds, sourceUrls) {
-      if (externalIds.length === 0 && sourceUrls.length === 0) {
+    async findExistingJobs(portal, externalIds, sourceUrls, canonicalKeys = []) {
+      const extArray = Array.from(new Set(externalIds.filter((v) => v.length > 0)));
+      const urlArray = Array.from(new Set(sourceUrls.filter((v) => v.length > 0)));
+      const canonicalArray = Array.from(new Set(canonicalKeys.filter((v) => v.length > 0)));
+
+      if (extArray.length === 0 && urlArray.length === 0 && canonicalArray.length === 0) {
         return [];
       }
 
       const sql = getPgClient("direct");
-      const extArray = [...externalIds];
-      const urlArray = [...sourceUrls];
-
-      if (extArray.length > 0 && urlArray.length > 0) {
-        return sql<ExistingJobState[]>`
+      const rows = await sql<ExistingJobState[]>`
+        WITH matched AS (
           SELECT
-            id,
-            source_portal AS "sourcePortal",
-            external_id AS "externalId",
-            source_url AS "sourceUrl",
-            content_hash AS "contentHash",
-            embedding_model AS "embeddingModel",
-            (embedding IS NOT NULL) AS "hasEmbedding"
-          FROM public.jobs
-          WHERE (source_portal = ${portal} AND external_id = ANY(${extArray}::text[]))
-             OR source_url = ANY(${urlArray}::text[])
-        `;
-      }
-
-      if (extArray.length > 0) {
-        return sql<ExistingJobState[]>`
+            j.id,
+            j.canonical_key AS "canonicalKey",
+            jpl.source_portal AS "sourcePortal",
+            jpl.external_id AS "externalId",
+            jpl.source_url AS "sourceUrl",
+            j.content_hash AS "contentHash",
+            j.embedding_model AS "embeddingModel",
+            (j.embedding IS NOT NULL) AS "hasEmbedding",
+            length(j.description_raw)::int AS "descriptionLength"
+          FROM public.job_portal_listings jpl
+          INNER JOIN public.jobs j ON j.id = jpl.job_id
+          WHERE (${extArray.length > 0}::boolean AND jpl.source_portal = ${portal} AND jpl.external_id = ANY(${extArray}::text[]))
+             OR (${urlArray.length > 0}::boolean AND jpl.source_url = ANY(${urlArray}::text[]))
+          UNION ALL
           SELECT
-            id,
-            source_portal AS "sourcePortal",
-            external_id AS "externalId",
-            source_url AS "sourceUrl",
-            content_hash AS "contentHash",
-            embedding_model AS "embeddingModel",
-            (embedding IS NOT NULL) AS "hasEmbedding"
-          FROM public.jobs
-          WHERE source_portal = ${portal} AND external_id = ANY(${extArray}::text[])
-        `;
-      }
-
-      return sql<ExistingJobState[]>`
-        SELECT
+            j.id,
+            j.canonical_key AS "canonicalKey",
+            j.source_portal AS "sourcePortal",
+            j.external_id AS "externalId",
+            j.source_url AS "sourceUrl",
+            j.content_hash AS "contentHash",
+            j.embedding_model AS "embeddingModel",
+            (j.embedding IS NOT NULL) AS "hasEmbedding",
+            length(j.description_raw)::int AS "descriptionLength"
+          FROM public.jobs j
+          WHERE (${extArray.length > 0}::boolean AND j.source_portal = ${portal} AND j.external_id = ANY(${extArray}::text[]))
+             OR (${urlArray.length > 0}::boolean AND j.source_url = ANY(${urlArray}::text[]))
+             OR (${canonicalArray.length > 0}::boolean AND j.canonical_key = ANY(${canonicalArray}::text[]))
+        )
+        SELECT DISTINCT ON (id, "sourcePortal", "externalId", "sourceUrl")
           id,
-          source_portal AS "sourcePortal",
-          external_id AS "externalId",
-          source_url AS "sourceUrl",
-          content_hash AS "contentHash",
-          embedding_model AS "embeddingModel",
-          (embedding IS NOT NULL) AS "hasEmbedding"
-        FROM public.jobs
-        WHERE source_url = ANY(${urlArray}::text[])
+          "canonicalKey",
+          "sourcePortal",
+          "externalId",
+          "sourceUrl",
+          "contentHash",
+          "embeddingModel",
+          "hasEmbedding",
+          "descriptionLength"
+        FROM matched
       `;
+      return rows;
     },
 
     async upsertJobs(records) {
@@ -669,10 +864,56 @@ export function createPgPipelineStore(): PipelineStore {
 
       for (let i = 0; i < records.length; i += DEFAULT_UPSERT_CHUNK_SIZE) {
         const chunk = records.slice(i, i + DEFAULT_UPSERT_CHUNK_SIZE);
-        const payload = chunk.map((job) => ({
+        const canonicalWinners = new Map<string, NormalizedJobRecord>();
+        const uniqueListingsMap = new Map<
+          string,
+          { canonicalKey: string; job: NormalizedJobRecord }
+        >();
+
+        for (const job of chunk) {
+          const canonicalKey = computeRecordCanonicalKey(job);
+          const listingKey = `${job.sourcePortal}:${job.externalId}`;
+          uniqueListingsMap.set(listingKey, { canonicalKey, job });
+
+          const existingWinner = canonicalWinners.get(canonicalKey);
+          if (!existingWinner) {
+            canonicalWinners.set(canonicalKey, job);
+          } else if (isIncomingCanonicalPreferred(job, existingWinner)) {
+            canonicalWinners.set(canonicalKey, {
+              ...job,
+              salaryMin: job.salaryMin ?? existingWinner.salaryMin,
+              salaryMax: job.salaryMax ?? existingWinner.salaryMax,
+              salaryCurrency:
+                job.salaryMin !== null || job.salaryMax !== null
+                  ? job.salaryCurrency
+                  : existingWinner.salaryCurrency,
+              postedAt: existingWinner.postedAt ?? job.postedAt,
+            });
+          } else if (!hasDisclosedSalary(existingWinner) && hasDisclosedSalary(job)) {
+            canonicalWinners.set(canonicalKey, {
+              ...existingWinner,
+              salaryMin: job.salaryMin,
+              salaryMax: job.salaryMax,
+              salaryCurrency: job.salaryCurrency,
+              postedAt: existingWinner.postedAt ?? job.postedAt,
+            });
+          }
+        }
+
+        const payload = Array.from(canonicalWinners.entries()).map(([canonicalKey, job]) => ({
+          canonical_key: canonicalKey,
           source_portal: job.sourcePortal,
           external_id: job.externalId,
           source_url: job.sourceUrl,
+          source_portals_json: [job.sourcePortal],
+          portal_links_json: [
+            {
+              portal: job.sourcePortal,
+              url: job.sourceUrl,
+              lastSeenAt: new Date().toISOString(),
+              postedAt: job.postedAt ? job.postedAt.toISOString() : null,
+            },
+          ],
           content_hash: job.contentHash,
           title: job.title,
           company_name: job.companyName,
@@ -699,13 +940,16 @@ export function createPgPipelineStore(): PipelineStore {
         }));
 
         const payloadJson = JSON.stringify(payload);
-        const returned = await sql<{ id: string; inserted: boolean }[]>`
+        const returned = await sql<{ id: string; canonicalKey: string; inserted: boolean }[]>`
           WITH incoming AS (
             SELECT *
             FROM jsonb_to_recordset((${payloadJson}::text)::jsonb) AS r(
+              canonical_key text,
               source_portal text,
               external_id text,
               source_url text,
+              source_portals_json jsonb,
+              portal_links_json jsonb,
               content_hash text,
               title text,
               company_name text,
@@ -732,9 +976,12 @@ export function createPgPipelineStore(): PipelineStore {
             )
           )
           INSERT INTO public.jobs (
+            canonical_key,
             source_portal,
             external_id,
             source_url,
+            source_portals,
+            portal_links,
             content_hash,
             title,
             company_name,
@@ -763,9 +1010,12 @@ export function createPgPipelineStore(): PipelineStore {
             scraped_at
           )
           SELECT
+            r.canonical_key,
             r.source_portal,
             r.external_id,
             r.source_url,
+            COALESCE(ARRAY(SELECT jsonb_array_elements_text(r.source_portals_json)), ARRAY[r.source_portal]),
+            COALESCE(r.portal_links_json, '[]'::jsonb),
             r.content_hash,
             r.title,
             r.company_name,
@@ -796,32 +1046,178 @@ export function createPgPipelineStore(): PipelineStore {
             now(),
             now()
           FROM incoming r
-          ON CONFLICT (source_portal, external_id) DO UPDATE
+          ON CONFLICT (canonical_key) DO UPDATE
           SET
-            source_url = EXCLUDED.source_url,
-            content_hash = EXCLUDED.content_hash,
-            title = EXCLUDED.title,
-            company_name = EXCLUDED.company_name,
-            company_logo_url = EXCLUDED.company_logo_url,
-            location_raw = EXCLUDED.location_raw,
-            city = EXCLUDED.city,
-            work_mode = EXCLUDED.work_mode,
-            employment_type = EXCLUDED.employment_type,
-            category_cluster = EXCLUDED.category_cluster,
-            experience_level = EXCLUDED.experience_level,
-            salary_min = EXCLUDED.salary_min,
-            salary_max = EXCLUDED.salary_max,
-            salary_currency = EXCLUDED.salary_currency,
-            description_raw = EXCLUDED.description_raw,
-            summary_short = EXCLUDED.summary_short,
-            required_skills = EXCLUDED.required_skills,
-            preferred_skills = EXCLUDED.preferred_skills,
-            requirements_json = EXCLUDED.requirements_json,
+            source_portal = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.source_portal
+              ELSE public.jobs.source_portal
+            END,
+            external_id = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.external_id
+              ELSE public.jobs.external_id
+            END,
+            source_url = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.source_url
+              ELSE public.jobs.source_url
+            END,
+            content_hash = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.content_hash
+              ELSE public.jobs.content_hash
+            END,
+            title = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.title
+              ELSE public.jobs.title
+            END,
+            company_name = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.company_name
+              ELSE public.jobs.company_name
+            END,
+            company_logo_url = COALESCE(
+              CASE
+                WHEN public.jobs.status = 'archived'
+                  OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                  OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+                THEN EXCLUDED.company_logo_url
+                ELSE public.jobs.company_logo_url
+              END,
+              public.jobs.company_logo_url,
+              EXCLUDED.company_logo_url
+            ),
+            location_raw = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.location_raw
+              ELSE public.jobs.location_raw
+            END,
+            city = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN COALESCE(EXCLUDED.city, public.jobs.city)
+              ELSE COALESCE(public.jobs.city, EXCLUDED.city)
+            END,
+            work_mode = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.work_mode
+              ELSE public.jobs.work_mode
+            END,
+            employment_type = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.employment_type
+              ELSE public.jobs.employment_type
+            END,
+            category_cluster = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.category_cluster
+              ELSE public.jobs.category_cluster
+            END,
+            experience_level = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.experience_level
+              ELSE public.jobs.experience_level
+            END,
+            salary_min = CASE
+              WHEN EXCLUDED.salary_min IS NOT NULL
+                AND (
+                  (public.jobs.salary_min IS NULL AND public.jobs.salary_max IS NULL)
+                  OR public.jobs.status = 'archived'
+                  OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                )
+              THEN EXCLUDED.salary_min
+              ELSE COALESCE(public.jobs.salary_min, EXCLUDED.salary_min)
+            END,
+            salary_max = CASE
+              WHEN EXCLUDED.salary_max IS NOT NULL
+                AND (
+                  (public.jobs.salary_min IS NULL AND public.jobs.salary_max IS NULL)
+                  OR public.jobs.status = 'archived'
+                  OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                )
+              THEN EXCLUDED.salary_max
+              ELSE COALESCE(public.jobs.salary_max, EXCLUDED.salary_max)
+            END,
+            salary_currency = CASE
+              WHEN (EXCLUDED.salary_min IS NOT NULL OR EXCLUDED.salary_max IS NOT NULL)
+                AND (
+                  (public.jobs.salary_min IS NULL AND public.jobs.salary_max IS NULL)
+                  OR public.jobs.status = 'archived'
+                  OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                )
+              THEN EXCLUDED.salary_currency
+              ELSE public.jobs.salary_currency
+            END,
+            description_raw = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.description_raw
+              ELSE public.jobs.description_raw
+            END,
+            summary_short = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.summary_short
+              ELSE public.jobs.summary_short
+            END,
+            required_skills = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.required_skills
+              ELSE public.jobs.required_skills
+            END,
+            preferred_skills = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.preferred_skills
+              ELSE public.jobs.preferred_skills
+            END,
+            requirements_json = CASE
+              WHEN public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              THEN EXCLUDED.requirements_json
+              ELSE public.jobs.requirements_json
+            END,
             embedding = CASE
               WHEN EXCLUDED.embedding IS NOT NULL THEN EXCLUDED.embedding
               WHEN public.jobs.content_hash = EXCLUDED.content_hash
                 AND public.jobs.embedding_model = EXCLUDED.embedding_model
               THEN public.jobs.embedding
+              WHEN NOT (
+                public.jobs.status = 'archived'
+                OR (public.jobs.source_portal = EXCLUDED.source_portal AND public.jobs.external_id = EXCLUDED.external_id)
+                OR length(EXCLUDED.description_raw) > length(public.jobs.description_raw) + 40
+              ) THEN public.jobs.embedding
               ELSE NULL
             END,
             embedding_model = CASE
@@ -831,23 +1227,106 @@ export function createPgPipelineStore(): PipelineStore {
             status = CASE
               WHEN COALESCE(EXCLUDED.expires_at, public.jobs.expires_at) IS NOT NULL
                 AND COALESCE(EXCLUDED.expires_at, public.jobs.expires_at) <= now()
+                AND public.jobs.source_portal = EXCLUDED.source_portal
               THEN 'archived'
               ELSE 'active'
             END,
-            posted_at = COALESCE(EXCLUDED.posted_at, public.jobs.posted_at),
+            posted_at = COALESCE(public.jobs.posted_at, EXCLUDED.posted_at),
             expires_at = COALESCE(EXCLUDED.expires_at, public.jobs.expires_at),
-            last_seen_at = now(),
+            last_seen_at = GREATEST(public.jobs.last_seen_at, now()),
             scraped_at = now(),
             updated_at = now()
-          RETURNING id, (xmax = 0) AS inserted
+          RETURNING id, canonical_key AS "canonicalKey", (xmax = 0) AS inserted
         `;
 
+        const jobIdByCanonical = new Map<string, string>();
         for (const row of returned) {
+          jobIdByCanonical.set(row.canonicalKey, row.id);
           if (row.inserted) {
             insertedCount += 1;
           } else {
             updatedCount += 1;
           }
+        }
+
+        const listingsPayload = Array.from(uniqueListingsMap.values())
+          .map(({ canonicalKey, job }) => {
+            const jobId = jobIdByCanonical.get(canonicalKey);
+            if (!jobId) {
+              return null;
+            }
+            const isExpired = job.expiresAt !== null && job.expiresAt.getTime() <= Date.now();
+            return {
+              job_id: jobId,
+              source_portal: job.sourcePortal,
+              external_id: job.externalId,
+              source_url: job.sourceUrl,
+              status: isExpired ? "archived" : "active",
+              posted_at: job.postedAt ? job.postedAt.toISOString() : null,
+              expires_at: job.expiresAt ? job.expiresAt.toISOString() : null,
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+
+        if (listingsPayload.length > 0) {
+          const listingsJson = JSON.stringify(listingsPayload);
+          await sql`
+            WITH incoming_listings AS (
+              SELECT *
+              FROM jsonb_to_recordset((${listingsJson}::text)::jsonb) AS l(
+                job_id uuid,
+                source_portal text,
+                external_id text,
+                source_url text,
+                status text,
+                posted_at timestamptz,
+                expires_at timestamptz
+              )
+            )
+            INSERT INTO public.job_portal_listings (
+              job_id,
+              source_portal,
+              external_id,
+              source_url,
+              status,
+              posted_at,
+              expires_at,
+              last_seen_at,
+              scraped_at
+            )
+            SELECT
+              l.job_id,
+              l.source_portal,
+              l.external_id,
+              l.source_url,
+              l.status,
+              l.posted_at,
+              l.expires_at,
+              now(),
+              now()
+            FROM incoming_listings l
+            WHERE NOT EXISTS (
+              SELECT 1
+              FROM public.job_portal_listings existing_url
+              WHERE existing_url.source_url = l.source_url
+                AND (
+                  existing_url.source_portal <> l.source_portal
+                  OR existing_url.external_id <> l.external_id
+                )
+            )
+            ON CONFLICT (source_portal, external_id) DO UPDATE
+            SET
+              job_id = EXCLUDED.job_id,
+              source_url = EXCLUDED.source_url,
+              status = EXCLUDED.status,
+              posted_at = COALESCE(EXCLUDED.posted_at, public.job_portal_listings.posted_at),
+              expires_at = COALESCE(EXCLUDED.expires_at, public.job_portal_listings.expires_at),
+              last_seen_at = now(),
+              scraped_at = now(),
+              updated_at = now()
+          `;
+
+          await syncJobsPortalMetadata(sql, Array.from(jobIdByCanonical.values()));
         }
       }
 
@@ -857,8 +1336,8 @@ export function createPgPipelineStore(): PipelineStore {
     async countActiveJobs(portal) {
       const sql = getPgClient("direct");
       const rows = await sql<{ count: number }[]>`
-        SELECT count(*)::int AS count
-        FROM public.jobs
+        SELECT count(DISTINCT job_id)::int AS count
+        FROM public.job_portal_listings
         WHERE source_portal = ${portal}
           AND status = 'active'
       `;
@@ -867,34 +1346,90 @@ export function createPgPipelineStore(): PipelineStore {
 
     async archiveStaleJobs(portal, olderThanDays) {
       const sql = getPgClient("direct");
-      const rows = await sql<{ count: number }[]>`
-        WITH archived AS (
-          UPDATE public.jobs
-          SET status = 'archived', updated_at = now()
-          WHERE source_portal = ${portal}
-            AND status = 'active'
-            AND last_seen_at < now() - make_interval(days => ${olderThanDays})
-          RETURNING id
-        )
-        SELECT count(*)::int AS count FROM archived
+      const staleListingRows = await sql<{ jobId: string }[]>`
+        UPDATE public.job_portal_listings
+        SET status = 'archived', updated_at = now()
+        WHERE source_portal = ${portal}
+          AND status = 'active'
+          AND last_seen_at < now() - make_interval(days => ${olderThanDays})
+        RETURNING job_id AS "jobId"
       `;
-      return rows[0]?.count ?? 0;
+
+      const affectedJobIds = Array.from(new Set(staleListingRows.map((row) => row.jobId)));
+      let archivedCount = staleListingRows.length;
+
+      if (affectedJobIds.length > 0) {
+        await sql`
+          UPDATE public.jobs j
+          SET status = 'archived', updated_at = now()
+          WHERE j.id = ANY(${affectedJobIds}::uuid[])
+            AND j.status = 'active'
+            AND NOT EXISTS (
+              SELECT 1
+              FROM public.job_portal_listings jpl
+              WHERE jpl.job_id = j.id
+                AND jpl.status = 'active'
+            )
+        `;
+
+        await syncJobsPortalMetadata(sql, affectedJobIds);
+      }
+
+      const legacyRows = await sql<{ id: string }[]>`
+        UPDATE public.jobs j
+        SET status = 'archived', updated_at = now()
+        WHERE j.source_portal = ${portal}
+          AND j.status = 'active'
+          AND j.last_seen_at < now() - make_interval(days => ${olderThanDays})
+          AND NOT EXISTS (
+            SELECT 1
+            FROM public.job_portal_listings jpl
+            WHERE jpl.job_id = j.id
+              AND jpl.status = 'active'
+          )
+        RETURNING j.id
+      `;
+      archivedCount += legacyRows.length;
+
+      return archivedCount;
     },
 
     async archiveExpiredJobs() {
       const sql = getPgClient("direct");
-      const rows = await sql<{ count: number }[]>`
-        WITH archived AS (
-          UPDATE public.jobs
-          SET status = 'archived', updated_at = now()
-          WHERE status = 'active'
-            AND expires_at IS NOT NULL
-            AND expires_at <= now()
-          RETURNING id
-        )
-        SELECT count(*)::int AS count FROM archived
+      const expiredListings = await sql<{ jobId: string }[]>`
+        UPDATE public.job_portal_listings
+        SET status = 'archived', updated_at = now()
+        WHERE status = 'active'
+          AND expires_at IS NOT NULL
+          AND expires_at <= now()
+        RETURNING job_id AS "jobId"
       `;
-      return rows[0]?.count ?? 0;
+
+      const rows = await sql<{ id: string }[]>`
+        UPDATE public.jobs j
+        SET status = 'archived', updated_at = now()
+        WHERE j.status = 'active'
+          AND (
+            (j.expires_at IS NOT NULL AND j.expires_at <= now())
+            OR (
+              EXISTS (SELECT 1 FROM public.job_portal_listings all_l WHERE all_l.job_id = j.id)
+              AND NOT EXISTS (
+                SELECT 1
+                FROM public.job_portal_listings act_l
+                WHERE act_l.job_id = j.id
+                  AND act_l.status = 'active'
+              )
+            )
+          )
+        RETURNING j.id
+      `;
+
+      const affectedActiveIds = Array.from(new Set(expiredListings.map((row) => row.jobId)));
+      if (affectedActiveIds.length > 0) {
+        await syncJobsPortalMetadata(sql, affectedActiveIds);
+      }
+
+      return rows.length;
     },
 
     async cleanupExpiredRateLimits() {
@@ -1048,6 +1583,12 @@ export function createPgPipelineStore(): PipelineStore {
             RETURNING id
           )
           SELECT count(*)::int AS count FROM archived
+        `;
+        await sql`
+          UPDATE public.job_portal_listings
+          SET status = 'archived', updated_at = now()
+          WHERE job_id = ANY(${archiveIds}::uuid[])
+            AND status = 'active'
         `;
         archivedOutOfScope = archivedRows[0]?.count ?? 0;
       }
@@ -1658,19 +2199,25 @@ export async function runScraperPipeline(
         }
 
         if (deduped.unique.length > 0 && !dryRun) {
+          const canonicalKeysForBatch = deduped.unique.map((j) => computeRecordCanonicalKey(j));
           const existingRows = await store.findExistingJobs(
             portal,
             deduped.unique.map((j) => j.externalId),
             deduped.unique.map((j) => j.sourceUrl),
+            canonicalKeysForBatch,
           );
 
           const byExternalId = new Map<string, ExistingJobState>();
           const bySourceUrl = new Map<string, ExistingJobState>();
+          const byCanonicalKey = new Map<string, ExistingJobState>();
           for (const row of existingRows) {
             if (row.sourcePortal === portal) {
               byExternalId.set(row.externalId, row);
             }
             bySourceUrl.set(row.sourceUrl, row);
+            if (row.canonicalKey) {
+              byCanonicalKey.set(row.canonicalKey, row);
+            }
           }
 
           const readyJobs: NormalizedJobRecord[] = [];
@@ -1692,12 +2239,18 @@ export async function runScraperPipeline(
           const jobsNeedingEmbedding: NormalizedJobRecord[] = [];
           for (const job of readyJobs) {
             const existing = byExternalId.get(job.externalId);
-            if (
+            const canonicalExisting = byCanonicalKey.get(computeRecordCanonicalKey(job));
+            const sameListingUnchanged =
               existing &&
               existing.contentHash === job.contentHash &&
               existing.embeddingModel === DEFAULT_EMBEDDING_MODEL &&
-              existing.hasEmbedding
-            ) {
+              existing.hasEmbedding;
+            const crossPortalCovered =
+              canonicalExisting?.hasEmbedding &&
+              canonicalExisting.embeddingModel === DEFAULT_EMBEDDING_MODEL &&
+              job.descriptionRaw.length <= (canonicalExisting.descriptionLength ?? 0) + 40;
+
+            if (sameListingUnchanged || crossPortalCovered) {
               skippedUnchangedCount += 1;
             } else {
               jobsNeedingEmbedding.push(job);

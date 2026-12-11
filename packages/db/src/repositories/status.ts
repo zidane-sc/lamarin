@@ -273,36 +273,41 @@ export async function getPortalStatusSummary(): Promise<PortalStatusSummaryDto> 
   const client = getPgClient("pooler");
 
   const summaryPromise = client<RawStatusSummaryRow[]>`
-    WITH active_portal_cluster AS MATERIALIZED (
+    WITH base_active AS MATERIALIZED (
       SELECT
         source_portal,
+        source_portals,
         category_cluster,
-        count(*)::int AS active_count,
-        count(*) FILTER (WHERE embedding IS NOT NULL)::int AS vector_ready_count,
-        max(last_seen_at) AS last_seen_at
+        (embedding IS NOT NULL) AS has_embedding,
+        last_seen_at
       FROM public.jobs
       WHERE status = 'active'
-      GROUP BY source_portal, category_cluster
     ),
     totals AS (
       SELECT
-        COALESCE(sum(active_count), 0)::int AS total_active_jobs,
-        COALESCE(sum(vector_ready_count), 0)::int AS total_vector_ready_jobs
-      FROM active_portal_cluster
+        count(*)::int AS total_active_jobs,
+        count(*) FILTER (WHERE has_embedding)::int AS total_vector_ready_jobs
+      FROM base_active
     ),
     active_counts AS (
       SELECT
-        source_portal,
-        sum(active_count)::int AS active_jobs,
+        portal AS source_portal,
+        count(*)::int AS active_jobs,
         max(last_seen_at) AS last_seen_at
-      FROM active_portal_cluster
-      GROUP BY source_portal
+      FROM base_active
+      CROSS JOIN LATERAL unnest(
+        CASE
+          WHEN cardinality(source_portals) > 0 THEN source_portals
+          ELSE ARRAY[source_portal]
+        END
+      ) AS portal
+      GROUP BY portal
     ),
     cluster_counts AS (
       SELECT
         category_cluster AS cluster,
-        sum(active_count)::int AS count
-      FROM active_portal_cluster
+        count(*)::int AS count
+      FROM base_active
       GROUP BY category_cluster
     ),
     latest_runs AS (
@@ -459,36 +464,41 @@ export async function getPublicPortalStatusSummary(): Promise<PublicPortalStatus
   const client = getPgClient("pooler");
 
   const summaryPromise = client<RawPublicStatusSummaryRow[]>`
-    WITH active_portal_cluster AS MATERIALIZED (
+    WITH base_active AS MATERIALIZED (
       SELECT
         source_portal,
+        source_portals,
         category_cluster,
-        count(*)::int AS active_count,
-        count(*) FILTER (WHERE embedding IS NOT NULL)::int AS vector_ready_count,
-        max(last_seen_at) AS last_seen_at
+        (embedding IS NOT NULL) AS has_embedding,
+        last_seen_at
       FROM public.jobs
       WHERE status = 'active'
-      GROUP BY source_portal, category_cluster
     ),
     totals AS (
       SELECT
-        COALESCE(sum(active_count), 0)::int AS total_active_jobs,
-        COALESCE(sum(vector_ready_count), 0)::int AS total_vector_ready_jobs
-      FROM active_portal_cluster
+        count(*)::int AS total_active_jobs,
+        count(*) FILTER (WHERE has_embedding)::int AS total_vector_ready_jobs
+      FROM base_active
     ),
     active_counts AS (
       SELECT
-        source_portal,
-        sum(active_count)::int AS active_jobs,
+        portal AS source_portal,
+        count(*)::int AS active_jobs,
         max(last_seen_at) AS last_seen_at
-      FROM active_portal_cluster
-      GROUP BY source_portal
+      FROM base_active
+      CROSS JOIN LATERAL unnest(
+        CASE
+          WHEN cardinality(source_portals) > 0 THEN source_portals
+          ELSE ARRAY[source_portal]
+        END
+      ) AS portal
+      GROUP BY portal
     ),
     cluster_counts AS (
       SELECT
         category_cluster AS cluster,
-        sum(active_count)::int AS count
-      FROM active_portal_cluster
+        count(*)::int AS count
+      FROM base_active
       GROUP BY category_cluster
     ),
     latest_runs AS (

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
 import { db, getPgClient } from "../client";
+import { coercePortalLinks, coerceSourcePortals, type JobPortalLink } from "../jobs/canonical";
 import {
   decodeCursorOrThrow,
   encodeCursor,
@@ -22,6 +23,7 @@ import {
   type JobStatus,
   jobClosureReports,
   jobMatchReviews,
+  jobPortalListings,
   jobs,
   type SavedApplication,
   savedApplications,
@@ -80,6 +82,8 @@ export interface JobCardDto {
   id: string;
   sourcePortal: string;
   sourceUrl: string;
+  sourcePortals?: string[];
+  portalLinks?: JobPortalLink[];
   title: string;
   companyName: string;
   companyLogoUrl: string | null;
@@ -131,6 +135,8 @@ export interface JobDetailDto {
   sourcePortal: string;
   externalId: string;
   sourceUrl: string;
+  sourcePortals?: string[];
+  portalLinks?: JobPortalLink[];
   title: string;
   companyName: string;
   companyLogoUrl: string | null;
@@ -919,10 +925,19 @@ export function buildSkillSearchCandidates(query: string): string[] {
 function pickBaseJobCardFields(
   row: Omit<JobCardDto, "matchSummary">,
 ): Omit<JobCardDto, "matchSummary"> {
+  const portalLinks = coercePortalLinks(row.portalLinks, {
+    sourcePortal: row.sourcePortal,
+    sourceUrl: row.sourceUrl,
+    lastSeenAt: row.lastSeenAt,
+    postedAt: row.postedAt,
+  });
+  const sourcePortals = coerceSourcePortals(row.sourcePortals, row.sourcePortal, portalLinks);
   return {
     id: row.id,
     sourcePortal: row.sourcePortal,
     sourceUrl: row.sourceUrl,
+    sourcePortals,
+    portalLinks,
     title: row.title,
     companyName: row.companyName,
     companyLogoUrl: row.companyLogoUrl,
@@ -988,6 +1003,8 @@ interface DiversifiedRawRow {
   id: string;
   sourcePortal: string;
   sourceUrl: string;
+  sourcePortals?: unknown;
+  portalLinks?: unknown;
   title: string;
   companyName: string;
   companyLogoUrl: string | null;
@@ -1117,7 +1134,16 @@ export async function listActiveJobs(
   }
 
   if (input.sourcePortals && input.sourcePortals.length > 0) {
-    conditions.push(inArray(jobs.sourcePortal, [...input.sourcePortals]));
+    const normalizedPortals = Array.from(
+      new Set(input.sourcePortals.map((p) => p.trim().toLowerCase()).filter(Boolean)),
+    );
+    if (normalizedPortals.length > 0) {
+      const portalArraySql = sql`ARRAY[${sql.join(
+        normalizedPortals.map((p) => sql`${p}`),
+        sql`, `,
+      )}]::text[]`;
+      conditions.push(sql`${jobs.sourcePortals} && ${portalArraySql}`);
+    }
   }
 
   if (input.featuredOnly) {
@@ -1232,6 +1258,8 @@ export async function listActiveJobs(
           ${jobs.id} AS "id",
           ${jobs.sourcePortal} AS "sourcePortal",
           ${jobs.sourceUrl} AS "sourceUrl",
+          ${jobs.sourcePortals} AS "sourcePortals",
+          ${jobs.portalLinks} AS "portalLinks",
           ${jobs.title} AS "title",
           ${jobs.companyName} AS "companyName",
           ${jobs.companyLogoUrl} AS "companyLogoUrl",
@@ -1287,10 +1315,21 @@ export async function listActiveJobs(
 
     const items: JobCardDto[] = sliced.map((row) => {
       const matchOverall = coerceNullableNumber(row.matchOverallScore);
+      const lastSeenAt = coerceDateOrNull(row.lastSeenAt) ?? new Date(0);
+      const postedAt = coerceDateOrNull(row.postedAt);
+      const portalLinks = coercePortalLinks(row.portalLinks, {
+        sourcePortal: row.sourcePortal,
+        sourceUrl: row.sourceUrl,
+        lastSeenAt,
+        postedAt,
+      });
+      const sourcePortals = coerceSourcePortals(row.sourcePortals, row.sourcePortal, portalLinks);
       return {
         id: row.id,
         sourcePortal: row.sourcePortal,
         sourceUrl: row.sourceUrl,
+        sourcePortals,
+        portalLinks,
         title: row.title,
         companyName: row.companyName,
         companyLogoUrl: row.companyLogoUrl ?? null,
@@ -1308,9 +1347,9 @@ export async function listActiveJobs(
         preferredSkills: coerceStringArray(row.preferredSkills),
         isFeatured: Boolean(row.isFeatured),
         status: row.status,
-        postedAt: coerceDateOrNull(row.postedAt),
+        postedAt,
         expiresAt: coerceDateOrNull(row.expiresAt),
-        lastSeenAt: coerceDateOrNull(row.lastSeenAt) ?? new Date(0),
+        lastSeenAt,
         matchSummary:
           normalizedActiveCvId && matchOverall !== null
             ? {
@@ -1992,6 +2031,7 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         experience_level,
         work_mode,
         source_portal,
+        source_portals,
         salary_min,
         salary_max,
         salary_currency,
@@ -2022,14 +2062,14 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         count(*) FILTER (WHERE work_mode = 'remote')::int AS "remote",
         count(*) FILTER (WHERE work_mode = 'hybrid')::int AS "hybrid",
         count(*) FILTER (WHERE work_mode = 'onsite')::int AS "onsite",
-        count(*) FILTER (WHERE source_portal = 'glints')::int AS "glints",
-        count(*) FILTER (WHERE source_portal = 'karirhub')::int AS "karirhub",
-        count(*) FILTER (WHERE source_portal = 'techinasia')::int AS "techinasia",
-        count(*) FILTER (WHERE source_portal = 'kalibrr')::int AS "kalibrr",
-        count(*) FILTER (WHERE source_portal = 'dealls')::int AS "dealls",
-        count(*) FILTER (WHERE source_portal = 'foundit')::int AS "foundit",
-        count(*) FILTER (WHERE source_portal = 'pintarnya')::int AS "pintarnya",
-        count(*) FILTER (WHERE source_portal = 'kitalulus')::int AS "kitalulus",
+        count(*) FILTER (WHERE 'glints' = ANY(source_portals))::int AS "glints",
+        count(*) FILTER (WHERE 'karirhub' = ANY(source_portals))::int AS "karirhub",
+        count(*) FILTER (WHERE 'techinasia' = ANY(source_portals))::int AS "techinasia",
+        count(*) FILTER (WHERE 'kalibrr' = ANY(source_portals))::int AS "kalibrr",
+        count(*) FILTER (WHERE 'dealls' = ANY(source_portals))::int AS "dealls",
+        count(*) FILTER (WHERE 'foundit' = ANY(source_portals))::int AS "foundit",
+        count(*) FILTER (WHERE 'pintarnya' = ANY(source_portals))::int AS "pintarnya",
+        count(*) FILTER (WHERE 'kitalulus' = ANY(source_portals))::int AS "kitalulus",
         count(*) FILTER (WHERE (salary_min IS NOT NULL OR salary_max IS NOT NULL) AND NOT (source_portal = 'kalibrr' AND upper(salary_currency) = 'PHP') AND NOT (upper(salary_currency) = 'IDR' AND COALESCE(salary_max, salary_min, 0) < 100000))::int AS "withSalaryCount"
       FROM base_active
     ),
@@ -2510,6 +2550,12 @@ export async function submitJobClosureReport(
         .where(and(eq(jobs.id, trimmedJobId), eq(jobs.status, "active")))
         .returning({ id: jobs.id });
       if (archivedRows.length > 0) {
+        await tx
+          .update(jobPortalListings)
+          .set({ status: "archived", updatedAt: new Date() })
+          .where(
+            and(eq(jobPortalListings.jobId, trimmedJobId), eq(jobPortalListings.status, "active")),
+          );
         jobStatus = "archived";
         autoArchived = true;
       }

@@ -160,6 +160,42 @@ describe("scraper pipeline & deduplication", () => {
     expect(result.logs).toHaveLength(2);
   });
 
+  it("deduplicates same-batch reposts by canonicalKey and keeps richest description & salary", () => {
+    const basicRepost = normalizeJob(
+      makeRawJob(1, {
+        externalId: "glints-1",
+        sourceUrl: "https://glints.com/id/opportunities/jobs/1",
+        title: "Accounting & Tax",
+        companyName: "PT Nanina Indonesia",
+        locationRaw: "Jakarta Barat",
+        salaryMin: null,
+        salaryMax: null,
+        descriptionRaw: "Ringkas: kelola pajak bulanan dan jurnal.",
+      }),
+    );
+    const richerRepost = normalizeJob(
+      makeRawJob(2, {
+        externalId: "glints-2",
+        sourceUrl: "https://glints.com/id/opportunities/jobs/2",
+        title: "  accounting &   tax ",
+        companyName: "Nanina Indonesia",
+        locationRaw: "Jakarta Barat",
+        salaryMin: 6000000,
+        salaryMax: 8500000,
+        descriptionRaw:
+          "Tanggung jawab lengkap: menyusun laporan keuangan bulanan, rekonsiliasi fiskal, SPT Masa PPh 21/23/25 dan PPN, audit internal, serta koordinasi konsultan pajak eksternal.",
+      }),
+    );
+
+    const result = deduplicateNormalizedJobs([basicRepost, richerRepost]);
+
+    expect(result.unique).toHaveLength(1);
+    expect(result.unique[0]?.externalId).toBe("glints-2");
+    expect(result.unique[0]?.salaryMin).toBe(6000000);
+    expect(result.deduplicatedCount).toBe(1);
+    expect(result.logs[0]?.message).toContain("duplicate canonicalKey=");
+  });
+
   it("skips cross-owner sourceUrl collisions from existing DB state during pipeline upsert", async () => {
     const store = createMockStore({
       findExistingJobs: vi.fn(
@@ -584,14 +620,34 @@ describe("scraper pipeline & deduplication", () => {
     expect(dbRow.embedding).toEqual(makeVector(42));
   });
 
-  it("emits safe ON CONFLICT embedding CASE and countActiveJobs SQL in createPgPipelineStore", async () => {
+  it("emits safe canonical ON CONFLICT SQL, portal_links sync, and listing-based countActiveJobs in createPgPipelineStore", async () => {
+    const norm = normalizeJob(makeRawJob(1, { externalId: "sql-check-1" }));
+    const { computeJobCanonicalKey } = await import("@lamarin/db");
+    const expectedCanonical = computeJobCanonicalKey({
+      sourcePortal: norm.sourcePortal,
+      externalId: norm.externalId,
+      title: norm.title,
+      companyName: norm.companyName,
+      city: norm.city,
+      workMode: norm.workMode,
+    });
+
     mockPgState.queries = [];
     mockPgState.customHandler = (sqlText) => {
-      if (sqlText.includes("SELECT count(*)::int AS count FROM public.jobs")) {
+      if (
+        sqlText.includes("FROM public.job_portal_listings") &&
+        sqlText.includes("count(DISTINCT job_id)")
+      ) {
         return [{ count: 14 }];
       }
-      if (sqlText.includes("ON CONFLICT (source_portal, external_id) DO UPDATE")) {
-        return [{ id: "id-1", inserted: false }];
+      if (sqlText.includes("ON CONFLICT (canonical_key) DO UPDATE")) {
+        return [
+          {
+            id: "11111111-1111-4111-8111-111111111111",
+            canonicalKey: expectedCanonical,
+            inserted: false,
+          },
+        ];
       }
       return [];
     };
@@ -601,18 +657,27 @@ describe("scraper pipeline & deduplication", () => {
       const activeCount = await pgStore.countActiveJobs("dealls");
       expect(activeCount).toBe(14);
 
-      const norm = normalizeJob(makeRawJob(1, { externalId: "sql-check-1" }));
       const upsertRes = await pgStore.upsertJobs([norm]);
       expect(upsertRes).toEqual({ insertedCount: 0, updatedCount: 1 });
 
       const upsertSql = mockPgState.queries.find((q) =>
-        q.includes("ON CONFLICT (source_portal, external_id) DO UPDATE"),
+        q.includes("ON CONFLICT (canonical_key) DO UPDATE"),
       );
       expect(upsertSql).toBeDefined();
-      expect(upsertSql).toContain(
-        "embedding = CASE WHEN EXCLUDED.embedding IS NOT NULL THEN EXCLUDED.embedding WHEN public.jobs.content_hash = EXCLUDED.content_hash AND public.jobs.embedding_model = EXCLUDED.embedding_model THEN public.jobs.embedding ELSE NULL END",
-      );
+      expect(upsertSql).toContain("ON CONFLICT (canonical_key) DO UPDATE");
+      expect(upsertSql).toContain("WHEN NOT (");
+      expect(upsertSql).toContain("THEN public.jobs.embedding");
       expect(upsertSql).not.toContain("COALESCE(EXCLUDED.embedding, public.jobs.embedding)");
+
+      const listingsSql = mockPgState.queries.find((q) =>
+        q.includes("INSERT INTO public.job_portal_listings"),
+      );
+      expect(listingsSql).toBeDefined();
+
+      const syncSql = mockPgState.queries.find((q) =>
+        q.includes("source_portals = COALESCE(a.source_portals"),
+      );
+      expect(syncSql).toBeDefined();
     } finally {
       mockPgState.customHandler = null;
     }

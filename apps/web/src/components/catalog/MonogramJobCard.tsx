@@ -11,6 +11,7 @@ import {
   formatEmploymentExperienceText,
   formatRelativeAgeId,
   getJobFreshnessInfo,
+  getNormalizedJobPortalLinks,
   getPortalDisplayLabel,
   WORK_MODE_LABELS,
 } from "@/lib/catalog/format";
@@ -153,7 +154,9 @@ export function MonogramJobCard({
   const cityText = job.city?.trim();
   const locationFact = cityText ? `${workModeLabel} · ${cityText}` : workModeLabel;
   const skillBadges = buildSkillBadges(job);
-  const safeUrl = safeExternalUrl(job.sourceUrl);
+  const portalLinks = getNormalizedJobPortalLinks(job, safeExternalUrl);
+  const safeUrl = portalLinks[0]?.url ?? safeExternalUrl(job.sourceUrl);
+  const extraPortalCount = Math.max(0, portalLinks.length - 1);
   const matchScore = job.matchSummary ? Math.round(job.matchSummary.overallScore) : null;
 
   return (
@@ -173,6 +176,15 @@ export function MonogramJobCard({
                 <span className="truncate">
                   {portalLabel} · {relativeAge}
                 </span>
+                {extraPortalCount > 0 ? (
+                  <Chip
+                    variant="teal"
+                    title={`Tersedia di ${portalLinks.map((item) => item.label).join(", ")}`}
+                    className="px-2 py-0 text-[11px] leading-4"
+                  >
+                    +{extraPortalCount} portal
+                  </Chip>
+                ) : null}
                 {job.isFeatured ? (
                   <Chip variant="amber" className="px-2 py-0 text-[11px] leading-4">
                     Unggulan

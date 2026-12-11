@@ -28,6 +28,7 @@ import type {
   MissionKey,
   MissionSubmissionStatus,
 } from "../credits/constants";
+import type { JobPortalLink } from "../jobs/canonical";
 
 export const EMBEDDING_DIMENSIONS = 768 as const;
 export const DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001:768:v1" as const;
@@ -261,9 +262,12 @@ export const jobs = pgTable(
   "jobs",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    canonicalKey: text("canonical_key").notNull(),
     sourcePortal: text("source_portal").notNull(),
     externalId: text("external_id").notNull(),
-    sourceUrl: text("source_url").notNull().unique(),
+    sourceUrl: text("source_url").notNull(),
+    sourcePortals: text("source_portals").array().notNull().default(sql`'{}'::text[]`),
+    portalLinks: jsonb("portal_links").$type<JobPortalLink[]>().notNull().default([]),
     contentHash: text("content_hash").notNull(),
     title: text("title").notNull(),
     companyName: text("company_name").notNull(),
@@ -297,7 +301,7 @@ export const jobs = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    unique("uq_jobs_source_external").on(table.sourcePortal, table.externalId),
+    unique("uq_jobs_canonical_key").on(table.canonicalKey),
     check("chk_jobs_work_mode", sql`${table.workMode} IN ('remote', 'hybrid', 'onsite')`),
     check(
       "chk_jobs_employment_type",
@@ -376,6 +380,45 @@ export const jobs = pgTable(
     index("idx_jobs_active_expires_at")
       .on(table.expiresAt)
       .where(sql`${table.status} = 'active' AND ${table.expiresAt} IS NOT NULL`),
+    index("idx_jobs_active_source_portals_gin")
+      .using("gin", table.sourcePortals)
+      .where(sql`${table.status} = 'active'`),
+    index("idx_jobs_admin_source_portals_gin").using("gin", table.sourcePortals),
+  ],
+);
+
+export const jobPortalListings = pgTable(
+  "job_portal_listings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    jobId: uuid("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    sourcePortal: text("source_portal").notNull(),
+    externalId: text("external_id").notNull(),
+    sourceUrl: text("source_url").notNull(),
+    status: text("status").$type<JobStatus>().notNull().default("active"),
+    postedAt: timestamp("posted_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    scrapedAt: timestamp("scraped_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("uq_job_portal_listings_source_external").on(table.sourcePortal, table.externalId),
+    unique("uq_job_portal_listings_source_url").on(table.sourceUrl),
+    check("chk_job_portal_listings_status", sql`${table.status} IN ('active', 'archived')`),
+    index("idx_job_portal_listings_job_status_seen").on(
+      table.jobId,
+      table.status,
+      table.lastSeenAt.desc(),
+    ),
+    index("idx_job_portal_listings_portal_status_seen").on(
+      table.sourcePortal,
+      table.status,
+      table.lastSeenAt.desc(),
+    ),
   ],
 );
 

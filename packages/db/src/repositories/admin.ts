@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import { db, getPgClient } from "../client";
+import { computeJobCanonicalKey, type JobPortalLink } from "../jobs/canonical";
 import {
   adminAuditLogsCursorSchema,
   adminFeedbackCursorSchema,
@@ -22,6 +23,7 @@ import {
   exhibitionFeedback,
   type JobStatus,
   jobMatchReviews,
+  jobPortalListings,
   jobs,
   type ScrapeRunStatus,
   savedApplications,
@@ -274,9 +276,11 @@ export async function listAdminJobsForCuration(
     );
   }
 
-  const normalizedPortal = input.portal?.trim();
+  const normalizedPortal = input.portal?.trim().toLowerCase();
   if (normalizedPortal && normalizedPortal !== "all") {
-    conditions.push(eq(jobs.sourcePortal, normalizedPortal));
+    conditions.push(
+      sql`(${normalizedPortal} = ANY(${jobs.sourcePortals}) OR ${jobs.sourcePortal} = ${normalizedPortal})`,
+    );
   }
 
   if (input.status && input.status !== "all") {
@@ -853,9 +857,11 @@ export async function listAdminJobsFull(
     );
   }
 
-  const normalizedPortal = input.portal?.trim();
+  const normalizedPortal = input.portal?.trim().toLowerCase();
   if (normalizedPortal && normalizedPortal !== "all") {
-    conditions.push(eq(jobs.sourcePortal, normalizedPortal));
+    conditions.push(
+      sql`(${normalizedPortal} = ANY(${jobs.sourcePortals}) OR ${jobs.sourcePortal} = ${normalizedPortal})`,
+    );
   }
 
   if (input.cluster && input.cluster !== "all") {
@@ -1081,18 +1087,40 @@ export async function createAdminManualJob(
       ? normalizeEmbeddingVectorForJob(input.embedding)
       : null;
 
+  const portal = (input.sourcePortal?.trim() || "manual").toLowerCase();
+  const externalId = input.externalId.trim();
+  const sourceUrl = input.sourceUrl.trim();
+  const title = input.title.trim();
+  const companyName = input.companyName.trim();
+  const city = input.city?.trim() || null;
+  const canonicalKey = computeJobCanonicalKey({
+    sourcePortal: portal,
+    externalId,
+    title,
+    companyName,
+    city,
+    workMode: input.workMode,
+  });
+  const nowIso = now.toISOString();
+  const portalLinks: JobPortalLink[] = sourceUrl
+    ? [{ portal, url: sourceUrl, lastSeenAt: nowIso, postedAt: nowIso }]
+    : [];
+
   const rows = await db
     .insert(jobs)
     .values({
-      sourcePortal: (input.sourcePortal?.trim() || "manual").toLowerCase(),
-      externalId: input.externalId.trim(),
-      sourceUrl: input.sourceUrl.trim(),
+      canonicalKey,
+      sourcePortal: portal,
+      externalId,
+      sourceUrl,
+      sourcePortals: [portal],
+      portalLinks,
       contentHash: input.contentHash.trim(),
-      title: input.title.trim(),
-      companyName: input.companyName.trim(),
+      title,
+      companyName,
       companyLogoUrl: input.companyLogoUrl?.trim() || null,
-      locationRaw: input.locationRaw?.trim() || input.city?.trim() || null,
-      city: input.city?.trim() || null,
+      locationRaw: input.locationRaw?.trim() || city || null,
+      city,
       workMode: input.workMode,
       employmentType: input.employmentType,
       categoryCluster: input.categoryCluster,
@@ -1120,6 +1148,24 @@ export async function createAdminManualJob(
   const created = rows[0];
   if (!created) {
     throw new Error("Failed to insert manual job");
+  }
+
+  if (sourceUrl) {
+    await db
+      .insert(jobPortalListings)
+      .values({
+        jobId: created.id,
+        sourcePortal: portal,
+        externalId,
+        sourceUrl,
+        status: created.status,
+        postedAt: now,
+        lastSeenAt: now,
+        scrapedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing();
   }
 
   return {
@@ -1227,6 +1273,13 @@ export async function updateAdminJobFull(
     return null;
   }
 
+  if (input.status !== undefined) {
+    await db
+      .update(jobPortalListings)
+      .set({ status: updated.status, updatedAt: new Date() })
+      .where(eq(jobPortalListings.jobId, updated.id));
+  }
+
   const [savedCountRows, matchCountRows] = await Promise.all([
     db
       .select({ count: sql<number>`count(*)::int` })
@@ -1292,6 +1345,17 @@ export async function bulkUpdateAdminJobs(input: {
     .set(updateFields)
     .where(inArray(jobs.id, validIds))
     .returning({ id: jobs.id });
+
+  if (rows.length > 0 && (input.action === "archive" || input.action === "activate")) {
+    const updatedIds = rows.map((row) => row.id);
+    await db
+      .update(jobPortalListings)
+      .set({
+        status: input.action === "archive" ? "archived" : "active",
+        updatedAt: now,
+      })
+      .where(inArray(jobPortalListings.jobId, updatedIds));
+  }
 
   return {
     affectedCount: rows.length,

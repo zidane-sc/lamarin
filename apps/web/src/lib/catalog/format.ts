@@ -1163,3 +1163,80 @@ export function getJobFreshnessInfo(
     expiresDateLabel: formatIndonesianDateShort(input.expiresAt),
   };
 }
+
+export interface NormalizedJobPortalLink {
+  portal: string;
+  label: string;
+  url: string;
+  isPrimary: boolean;
+  lastSeenAt?: string | null;
+  postedAt?: string | null;
+}
+
+/**
+ * Normalizes multi-portal apply links for a canonical job, keeping the primary portal first
+ * and filtering every link through the provided URL sanitizer.
+ */
+export function getNormalizedJobPortalLinks(
+  job: {
+    sourcePortal: string;
+    sourceUrl: string;
+    portalLinks?: ReadonlyArray<{
+      portal: string;
+      url: string;
+      lastSeenAt?: string | null;
+      postedAt?: string | null;
+    }>;
+  },
+  sanitizeUrl: (rawUrl: string | null | undefined) => string | null,
+): NormalizedJobPortalLink[] {
+  const primaryPortal = job.sourcePortal.trim().toLowerCase();
+  const seenPortals = new Set<string>();
+  const collected: NormalizedJobPortalLink[] = [];
+
+  const pushEntry = (entry: {
+    portal: string;
+    url: string;
+    lastSeenAt?: string | null;
+    postedAt?: string | null;
+  }) => {
+    const portal = entry.portal.trim().toLowerCase();
+    if (!portal || seenPortals.has(portal)) {
+      return;
+    }
+    const safeUrl = sanitizeUrl(entry.url);
+    if (!safeUrl) {
+      return;
+    }
+    seenPortals.add(portal);
+    collected.push({
+      portal,
+      label: getPortalDisplayLabel(portal),
+      url: safeUrl,
+      isPrimary: portal === primaryPortal,
+      lastSeenAt: entry.lastSeenAt ?? null,
+      postedAt: entry.postedAt ?? null,
+    });
+  };
+
+  if (Array.isArray(job.portalLinks)) {
+    for (const item of job.portalLinks) {
+      if (item && typeof item.portal === "string" && typeof item.url === "string") {
+        pushEntry(item);
+      }
+    }
+  }
+
+  pushEntry({
+    portal: job.sourcePortal,
+    url: job.sourceUrl,
+  });
+
+  collected.sort((a, b) => {
+    if (a.isPrimary && !b.isPrimary) return -1;
+    if (!a.isPrimary && b.isPrimary) return 1;
+    return 0;
+  });
+
+  return collected;
+}

@@ -297,6 +297,21 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("GRANT ALL ON public.job_closure_reports TO service_role;");
   });
 
+  it("0012_canonical_jobs_dedup.sql adds canonical_key, portal_links, and locks job_portal_listings with RLS", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(currentDir, "../../drizzle/0012_canonical_jobs_dedup.sql");
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("CREATE OR REPLACE FUNCTION public.compute_job_canonical_key");
+    expect(sqlText).toContain("CREATE TABLE IF NOT EXISTS public.job_portal_listings");
+    expect(sqlText).toContain("ALTER TABLE public.job_portal_listings ENABLE ROW LEVEL SECURITY;");
+    expect(sqlText).toContain("REVOKE ALL ON public.job_portal_listings FROM PUBLIC;");
+    expect(sqlText).toContain("GRANT ALL ON public.job_portal_listings TO service_role;");
+    expect(sqlText).toContain("uq_jobs_canonical_key");
+    expect(sqlText).toContain("idx_jobs_active_source_portals_gin");
+    expect(sqlText).toContain("idx_jobs_admin_source_portals_gin");
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -313,6 +328,7 @@ describe("security hardening migration & migration runner", () => {
       "0009_ai_key_error_details.sql",
       "0010_jobs_performance_indexes.sql",
       "0011_job_expiry_and_closure_reports.sql",
+      "0012_canonical_jobs_dedup.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

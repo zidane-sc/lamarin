@@ -37,6 +37,15 @@ export {
   PAID_SEARCH_SESSION_TTL_SECONDS,
 } from "./credits/constants";
 export {
+  coercePortalLinks,
+  coerceSourcePortals,
+  computeJobCanonicalKey,
+  type JobPortalLink,
+  normalizeCompanyNameForCanonical,
+  normalizeJobTitleForCanonical,
+  normalizeLocationBucketForCanonical,
+} from "./jobs/canonical";
+export {
   type DispatchTelegramAlertDeps,
   fetchTelegramWithRetry,
   formatCompactSafeStack,

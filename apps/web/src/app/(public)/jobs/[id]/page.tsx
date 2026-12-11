@@ -38,6 +38,7 @@ import {
   formatJobDescriptionDisplay,
   formatRelativeAgeId,
   getJobFreshnessInfo,
+  getNormalizedJobPortalLinks,
   getPortalDisplayLabel,
   parsePlainTextDescription,
   sanitizeSummaryShortDisplay,
@@ -152,7 +153,23 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
   const postedAge = job.postedAt ? formatRelativeAgeId(job.postedAt, nowMs) : null;
   const freshness = getJobFreshnessInfo(job, nowMs);
   const locationDisplay = job.city?.trim() || job.locationRaw?.trim() || "Indonesia";
+  const portalLinks = getNormalizedJobPortalLinks(job, safeExternalUrl);
   const safeApplyUrl = safeExternalUrl(job.sourceUrl);
+  const primaryPortalLink =
+    portalLinks[0] ??
+    (safeApplyUrl
+      ? {
+          portal: job.sourcePortal,
+          label: portalLabel,
+          url: safeApplyUrl,
+          isPrimary: true,
+        }
+      : null);
+  const alternatePortalLinks = portalLinks.filter(
+    (link) => link.portal !== primaryPortalLink?.portal,
+  );
+  const allPortalsSummary =
+    portalLinks.length > 0 ? portalLinks.map((item) => item.label).join(" · ") : portalLabel;
   const isInternalDirectJob = job.sourcePortal === "manual" || job.sourcePortal === "partner";
   const summaryDisplay = sanitizeSummaryShortDisplay(
     job.summaryShort,
@@ -182,8 +199,9 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
           </Link>
 
           <p className="text-xs font-medium text-[#5B6779]">
-            Sumber Asli: <span className="font-semibold text-[#334155]">{portalLabel}</span> ·
-            Diperbarui {updatedAge}
+            {portalLinks.length > 1 ? `Sumber (${portalLinks.length} portal)` : "Sumber Asli"}:{" "}
+            <span className="font-semibold text-[#334155]">{allPortalsSummary}</span> · Diperbarui{" "}
+            {updatedAge}
             {freshness.expiresDateLabel ? ` · Batas lamaran ${freshness.expiresDateLabel}` : ""}
           </p>
         </div>
@@ -225,8 +243,12 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   {job.isFeatured ? <Chip variant="amber">Partner Unggulan</Chip> : null}
-                  <Chip variant="teal">
-                    {portalLabel} · {clusterMeta?.label ?? job.categoryCluster}
+                  <Chip
+                    variant="teal"
+                    title={portalLinks.length > 1 ? allPortalsSummary : undefined}
+                  >
+                    {portalLinks.length > 1 ? `${portalLinks.length} Portal` : portalLabel} ·{" "}
+                    {clusterMeta?.label ?? job.categoryCluster}
                   </Chip>
                   {postedAge ? <Chip variant="neutral">Tayang {postedAge}</Chip> : null}
                 </div>
@@ -294,9 +316,9 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
 
             {/* Primary & Secondary CTAs */}
             <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-              {safeApplyUrl ? (
+              {primaryPortalLink ? (
                 <a
-                  href={safeApplyUrl}
+                  href={primaryPortalLink.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={buttonVariants({
@@ -305,7 +327,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                     className: "min-h-[44px] w-full sm:w-auto",
                   })}
                 >
-                  <span>Lamar di Portal {portalLabel}</span>
+                  <span>Lamar di Portal {primaryPortalLink.label}</span>
                   <ExternalLink className="h-4 w-4" aria-hidden="true" />
                 </a>
               ) : (
@@ -318,6 +340,30 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
 
               <CopyJobLinkButton jobTitle={job.title} companyName={job.companyName} />
             </div>
+
+            {alternatePortalLinks.length > 0 ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-[#5B6779]">
+                  Lamar di portal lain ({alternatePortalLinks.length}):
+                </span>
+                {alternatePortalLinks.map((alt) => (
+                  <a
+                    key={alt.portal}
+                    href={alt.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className={buttonVariants({
+                      variant: "secondary",
+                      size: "sm",
+                      className: "min-h-[38px] gap-1.5",
+                    })}
+                  >
+                    <span>{alt.label}</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            ) : null}
 
             <ReportClosedJobButton jobId={job.id} initialArchived={job.status === "archived"} />
 
@@ -469,9 +515,9 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
             <Bookmark className="h-4 w-4" aria-hidden="true" />
             <span>Simpan &amp; AI</span>
           </a>
-          {safeApplyUrl ? (
+          {primaryPortalLink ? (
             <a
-              href={safeApplyUrl}
+              href={primaryPortalLink.url}
               target="_blank"
               rel="noopener noreferrer"
               className={buttonVariants({
@@ -480,7 +526,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
                 className: "min-h-[44px] flex-1",
               })}
             >
-              <span>Lamar di {portalLabel}</span>
+              <span>Lamar di {primaryPortalLink.label}</span>
               <ExternalLink className="h-4 w-4" aria-hidden="true" />
             </a>
           ) : (

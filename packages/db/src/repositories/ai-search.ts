@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { checkDbHealth, getDb } from "../client";
+import { coercePortalLinks, coerceSourcePortals } from "../jobs/canonical";
 import { JOB_CARD_COLUMNS } from "../projections/index";
 import {
   type AiActionType,
@@ -1419,6 +1420,8 @@ interface RawSearchRow {
   id: string;
   sourcePortal: string;
   sourceUrl: string;
+  sourcePortals?: unknown;
+  portalLinks?: unknown;
   title: string;
   companyName: string;
   companyLogoUrl: string | null;
@@ -1496,10 +1499,22 @@ function mapRawRowToHybridItem(
     }
   }
 
+  const lastSeenAt = toRequiredDate(row.lastSeenAt);
+  const postedAt = toDateOrNull(row.postedAt);
+  const portalLinks = coercePortalLinks(row.portalLinks, {
+    sourcePortal: row.sourcePortal,
+    sourceUrl: row.sourceUrl,
+    lastSeenAt,
+    postedAt,
+  });
+  const sourcePortals = coerceSourcePortals(row.sourcePortals, row.sourcePortal, portalLinks);
+
   return {
     id: row.id,
     sourcePortal: row.sourcePortal,
     sourceUrl: row.sourceUrl,
+    sourcePortals,
+    portalLinks,
     title: row.title,
     companyName: row.companyName,
     companyLogoUrl: row.companyLogoUrl ?? null,
@@ -1517,9 +1532,9 @@ function mapRawRowToHybridItem(
     preferredSkills,
     isFeatured: Boolean(row.isFeatured),
     status: row.status,
-    postedAt: toDateOrNull(row.postedAt),
+    postedAt,
     expiresAt: toDateOrNull(row.expiresAt),
-    lastSeenAt: toRequiredDate(row.lastSeenAt),
+    lastSeenAt,
     matchSummary,
     relevanceScore: clampRelevanceScore(row.relevanceScore),
     vectorSimilarity:
@@ -2281,6 +2296,8 @@ async function runVectorSearchPass(
         j.id AS "id",
         j.source_portal AS "sourcePortal",
         j.source_url AS "sourceUrl",
+        j.source_portals AS "sourcePortals",
+        j.portal_links AS "portalLinks",
         j.title AS "title",
         j.company_name AS "companyName",
         j.company_logo_url AS "companyLogoUrl",
@@ -2319,6 +2336,8 @@ async function runVectorSearchPass(
         s."id",
         s."sourcePortal",
         s."sourceUrl",
+        s."sourcePortals",
+        s."portalLinks",
         s."title",
         s."companyName",
         s."companyLogoUrl",
@@ -2351,6 +2370,8 @@ async function runVectorSearchPass(
       tr."id",
       tr."sourcePortal",
       tr."sourceUrl",
+      tr."sourcePortals",
+      tr."portalLinks",
       tr."title",
       tr."companyName",
       tr."companyLogoUrl",
@@ -2411,6 +2432,8 @@ async function runVectorSearchPass(
         j.id AS "id",
         j.source_portal AS "sourcePortal",
         j.source_url AS "sourceUrl",
+        j.source_portals AS "sourcePortals",
+        j.portal_links AS "portalLinks",
         j.title AS "title",
         j.company_name AS "companyName",
         j.company_logo_url AS "companyLogoUrl",
@@ -2448,6 +2471,8 @@ async function runVectorSearchPass(
       s."id",
       s."sourcePortal",
       s."sourceUrl",
+      s."sourcePortals",
+      s."portalLinks",
       s."title",
       s."companyName",
       s."companyLogoUrl",
