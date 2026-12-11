@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { createServerSupabaseClientMock, hasSupabasePublicEnvMock, getUserProfileRoleMock } =
   vi.hoisted(() => ({
@@ -21,11 +21,21 @@ vi.mock("@lamarin/db", async (importOriginal) => {
 });
 
 import { getAuthSessionContext } from "@/lib/auth";
+import {
+  fetchSupabaseJwksFromOrigin,
+  getCachedSupabaseJwks,
+  resetCachedSupabaseJwksForTests,
+} from "@/lib/auth/jwks";
 
 describe("getAuthSessionContext JWKS fast path & ban checks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetCachedSupabaseJwksForTests();
     hasSupabasePublicEnvMock.mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("uses local auth.getClaims() fast path without calling auth.getUser() when sub claim is valid", async () => {
@@ -127,5 +137,47 @@ describe("getAuthSessionContext JWKS fast path & ban checks", () => {
     expect(session?.userId).toBe("33333333-3333-4333-8333-333333333333");
     expect(session?.role).toBe("admin");
     expect(session?.isVerified).toBe(true);
+  });
+
+  it("passes cached SUPABASE_JWKS_JSON into auth.getClaims() options and validates fetched JWKS payloads", async () => {
+    const sampleJwks = {
+      keys: [
+        {
+          kty: "EC",
+          kid: "kid-es256-1",
+          alg: "ES256",
+          crv: "P-256",
+          x: "abc",
+          y: "def",
+          key_ops: ["verify"],
+        },
+      ],
+    };
+    vi.stubEnv("SUPABASE_JWKS_JSON", JSON.stringify(sampleJwks));
+
+    const getClaimsMock = vi.fn(async () => ({
+      data: { claims: { sub: "44444444-4444-4444-8444-444444444444", email: "jwks@example.com" } },
+      error: null,
+    }));
+    createServerSupabaseClientMock.mockResolvedValue({
+      auth: { getClaims: getClaimsMock, getUser: vi.fn() },
+    });
+    getUserProfileRoleMock.mockResolvedValue({
+      role: "user",
+      fullName: "JWKS User",
+      emailVerifiedAt: new Date("2026-12-11T02:00:00.000Z"),
+      bannedUntil: null,
+    });
+
+    const session = await getAuthSessionContext();
+    expect(session?.userId).toBe("44444444-4444-4444-8444-444444444444");
+    expect(getClaimsMock).toHaveBeenCalledWith(undefined, { jwks: sampleJwks });
+
+    const cachedFromEnv = await getCachedSupabaseJwks("https://proj.supabase.co");
+    expect(cachedFromEnv).toEqual(sampleJwks);
+
+    const mockFetch = vi.fn(async () => new Response(JSON.stringify(sampleJwks), { status: 200 }));
+    const fetched = await fetchSupabaseJwksFromOrigin("https://proj.supabase.co", mockFetch);
+    expect(fetched).toEqual(sampleJwks);
   });
 });

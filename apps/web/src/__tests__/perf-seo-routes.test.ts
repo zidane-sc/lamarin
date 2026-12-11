@@ -1,10 +1,13 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { createServerClientMock, listActiveJobsMock } = vi.hoisted(() => ({
-  createServerClientMock: vi.fn(),
-  listActiveJobsMock: vi.fn(),
-}));
+const { createServerClientMock, listActiveJobsMock, getAdminAnalyticsDashboardMock } = vi.hoisted(
+  () => ({
+    createServerClientMock: vi.fn(),
+    listActiveJobsMock: vi.fn(),
+    getAdminAnalyticsDashboardMock: vi.fn(),
+  }),
+);
 
 vi.mock("@supabase/ssr", () => ({
   createServerClient: createServerClientMock,
@@ -15,11 +18,13 @@ vi.mock("@lamarin/db", async (importOriginal) => {
   return {
     ...actual,
     listActiveJobs: listActiveJobsMock,
+    getAdminAnalyticsDashboard: getAdminAnalyticsDashboardMock,
   };
 });
 
 import robots from "@/app/robots";
 import sitemap from "@/app/sitemap";
+import { getCachedAdminAnalyticsDashboard } from "@/lib/admin/analytics-cache";
 import { getCachedPublicCatalogJobs } from "@/lib/catalog/query";
 import { proxy } from "@/proxy";
 
@@ -112,5 +117,54 @@ describe("performance & SEO optimizations", () => {
     listActiveJobsMock.mockRejectedValueOnce(new Error("DB offline"));
     const fallbackEntries = await sitemap();
     expect(fallbackEntries.length).toBe(7);
+  });
+
+  it("proxy uses local getClaims() for page navigations without calling getUser() and defers email_confirmed check to page SSR", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://proj.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "anon-key");
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://lamarin-drab.vercel.app");
+
+    const getClaimsMock = vi.fn().mockResolvedValueOnce({
+      data: { claims: { sub: "11111111-1111-4111-8111-111111111111", email: "a@b.com" } },
+      error: null,
+    });
+    const getUserMock = vi.fn();
+    createServerClientMock.mockReturnValueOnce({
+      auth: { getClaims: getClaimsMock, getUser: getUserMock },
+    });
+
+    const authedRes = await proxy(
+      new NextRequest("https://lamarin-drab.vercel.app/admin", {
+        headers: { cookie: "sb-proj-auth-token=active-token" },
+      }),
+    );
+    expect(authedRes.status).toBe(200);
+    expect(getClaimsMock).toHaveBeenCalledTimes(1);
+    expect(getUserMock).not.toHaveBeenCalled();
+
+    const getClaimsAnonMock = vi.fn().mockResolvedValueOnce({
+      data: null,
+      error: null,
+    });
+    const getUserAnonMock = vi.fn();
+    createServerClientMock.mockReturnValueOnce({
+      auth: { getClaims: getClaimsAnonMock, getUser: getUserAnonMock },
+    });
+
+    const anonProtectedRes = await proxy(new NextRequest("https://lamarin-drab.vercel.app/admin"));
+    expect(anonProtectedRes.status).toBe(307);
+    expect(anonProtectedRes.headers.get("location")).toBe(
+      "https://lamarin-drab.vercel.app/login?next=%2Fadmin",
+    );
+    expect(getClaimsAnonMock).toHaveBeenCalledTimes(1);
+    expect(getUserAnonMock).not.toHaveBeenCalled();
+  });
+
+  it("getCachedAdminAnalyticsDashboard delegates cleanly to getAdminAnalyticsDashboard when incrementalCache is absent", async () => {
+    getAdminAnalyticsDashboardMock.mockResolvedValueOnce({ rangeDays: 30, generatedAt: "ok" });
+    const res = await getCachedAdminAnalyticsDashboard(30);
+    expect(res).toEqual({ rangeDays: 30, generatedAt: "ok" });
+    expect(getAdminAnalyticsDashboardMock).toHaveBeenCalledWith(30);
   });
 });

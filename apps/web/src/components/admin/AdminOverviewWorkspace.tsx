@@ -239,14 +239,15 @@ export function AdminOverviewWorkspace({
     }
   }
 
-  async function fetchAnalytics(days: AnalyticsRangeDays) {
+  async function fetchAnalytics(days: AnalyticsRangeDays, fresh = false) {
     if (isRefreshing) {
       return;
     }
     setIsRefreshing(true);
     setErrorMessage(null);
     try {
-      const res = await fetch(`/api/admin/analytics?days=${days}`, {
+      const qs = fresh ? `days=${days}&fresh=1` : `days=${days}`;
+      const res = await fetch(`/api/admin/analytics?${qs}`, {
         method: "GET",
         cache: "no-store",
       });
@@ -513,7 +514,7 @@ export function AdminOverviewWorkspace({
                 <Button
                   variant="secondary"
                   size="md"
-                  onClick={() => void fetchAnalytics(rangeDays)}
+                  onClick={() => void fetchAnalytics(rangeDays, true)}
                   disabled={isRefreshing}
                   className="min-h-[44px]"
                 >

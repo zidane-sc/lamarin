@@ -1,5 +1,10 @@
 import { type AnalyticsRangeDays, getAdminAnalyticsDashboard } from "@lamarin/db";
+import { revalidateTag } from "next/cache";
 import { z } from "zod";
+import {
+  ADMIN_ANALYTICS_CACHE_TAG,
+  getCachedAdminAnalyticsDashboard,
+} from "@/lib/admin/analytics-cache";
 import { requireAdmin } from "@/lib/auth";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import {
@@ -16,6 +21,7 @@ const ADMIN_ANALYTICS_WINDOW_SECONDS = 60 as const;
 const analyticsQuerySchema = z
   .object({
     days: z.enum(["7", "30"]).default("30"),
+    fresh: z.enum(["0", "1", "true", "false"]).optional(),
   })
   .strict();
 
@@ -70,6 +76,7 @@ export async function GET(req: Request) {
 
   const parsed = analyticsQuerySchema.safeParse({
     days: searchParams.get("days") ?? undefined,
+    fresh: searchParams.get("fresh") ?? undefined,
   });
   if (!parsed.success) {
     return apiError({
@@ -82,11 +89,20 @@ export async function GET(req: Request) {
   }
 
   const rangeDays: AnalyticsRangeDays = parsed.data.days === "7" ? 7 : 30;
+  const forceFresh = parsed.data.fresh === "1" || parsed.data.fresh === "true";
 
   try {
-    const dashboard = await timing.measure("db_analytics", () =>
-      getAdminAnalyticsDashboard(rangeDays),
-    );
+    const dashboard = await timing.measure("db_analytics", async () => {
+      if (forceFresh) {
+        try {
+          revalidateTag(ADMIN_ANALYTICS_CACHE_TAG, { expire: 0 });
+        } catch {
+          // Ignore outside Next incremental cache context (e.g. unit tests)
+        }
+        return getAdminAnalyticsDashboard(rangeDays);
+      }
+      return getCachedAdminAnalyticsDashboard(rangeDays);
+    });
     return apiSuccess(
       { analytics: dashboard },
       {

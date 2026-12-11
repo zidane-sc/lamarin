@@ -1,7 +1,8 @@
-import { type AdminAnalyticsDashboardDto, getAdminAnalyticsDashboard } from "@lamarin/db";
+import type { AdminAnalyticsDashboardDto } from "@lamarin/db";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AdminOverviewWorkspace } from "@/components/admin/AdminOverviewWorkspace";
+import { getCachedAdminAnalyticsDashboard } from "@/lib/admin/analytics-cache";
 import { getAuthSessionContext } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -129,7 +130,7 @@ export default async function AdminOverviewPage() {
   let initialLoadError = false;
 
   try {
-    initialAnalytics = await getAdminAnalyticsDashboard(30);
+    initialAnalytics = await getCachedAdminAnalyticsDashboard(30);
   } catch {
     initialLoadError = true;
   }

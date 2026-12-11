@@ -156,6 +156,9 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 ---
 
 ## Handoff Log Antar-Agent
+- **2026-12-11 (Optimasi Cold-Load Auth JWKS Data Cache, Proxy `getClaims()`, & Cache Analitik Admin):**
+  - Menambahkan `getCachedSupabaseJwks()` (`apps/web/src/lib/auth/jwks.ts`, Next.js Data Cache 1 jam + in-memory + fallback `kid` otomatis) untuk `getAuthSessionContext()` & `proxy.ts`, mengalihkan navigasi halaman HTML `proxy.ts` dari HTTP `getUser()` ke `getClaims()`, dan membungkus SSR `/admin` serta default `/api/admin/analytics` dengan `getCachedAdminAnalyticsDashboard()` (`unstable_cache` 30 dtk, tag `admin-analytics`) + `?fresh=1` pada tombol Refresh di `AdminOverviewWorkspace`.
+  - **Verifikasi:** `pnpm lint` (`406` file), `pnpm typecheck` (`4/4` paket), `pnpm test` (`61` file, `694` tests), dan `pnpm build` (Next.js `16.5.0`) lulus 0 error.
 - **2026-12-11 (Optimasi Concurrency, Non-Blocking Pooler, Auth JWKS, & Scaling Indeks):**
   - Menghapus `runWithTxMutex` serial di `packages/db/src/client.ts` dan menaikkan pooler baca/transaksi ke `max: 5` (`max_pipeline: 1` untuk pooler transaksi), mengkonsolidasikan `3` `SET LOCAL` vector search menjadi `1` `SELECT set_config(..., true)`, mengaktifkan verifikasi JWT lokal via `getClaims()` (`ES256` JWKS) + sinkronisasi trigger `profiles.banned_until` (`0014_concurrency_and_scaling_indexes.sql`), mengurangi query `getCreditOverviewForUser`, serta memparalelkan pipeline `POST /api/search/ai`.
   - **Dampak Query DB Produksi:** `0014_concurrency_and_scaling_indexes.sql` terpasang di Supabase produksi (`applied=1`); `EXPLAIN ANALYZE` query `software-it` + `remote` turun `332.566 ms` → `11.957 ms`, dan uji `6` transaksi paralel di Supavisor `:6543` selesai dalam `582 ms` (`0` error).

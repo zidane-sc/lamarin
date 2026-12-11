@@ -324,3 +324,16 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
   - `pnpm typecheck` (`4/4` paket): **lulus tanpa error**.
   - `pnpm test` (`61` file, `691` tests: `175` db termasuk `client.test.ts`, `ai-search.test.ts`, `migration-security.test.ts`; `86` ai; `117` scraper; `313` web termasuk `auth-session.test.ts` & `perf-seo-routes.test.ts`): **seluruhnya lulus**.
   - `pnpm --filter @lamarin/db db:migrate`: **`0014_concurrency_and_scaling_indexes.sql` diterapkan (`applied=1, warnings=0`)**.
+
+---
+
+## Pembaruan — Optimasi Cold-Load Auth JWKS Data Cache, Proxy `getClaims()`, & Cache Analitik Admin (`2026-12-11`)
+- **Ringkasan Perubahan:**
+  - **Shared Data Cache JWKS (`apps/web/src/lib/auth/jwks.ts`, `apps/web/src/lib/auth/index.ts`):** Menambahkan `getCachedSupabaseJwks()` (in-memory 1 jam + Next.js Data Cache `unstable_cache` 3600 dtk + dukungan opsional `SUPABASE_JWKS_JSON` & fallback otomatis bila `kid` key dirotasi) lalu meneruskannya ke `supabase.auth.getClaims(undefined, { jwks })` secara paralel dengan pembuatan Supabase client agar cold Lambda tidak perlu lagi menembak HTTP `/.well-known/jwks.json`.
+  - **Proxy Navigasi Non-Blocking (`apps/web/src/proxy.ts`):** Mengalihkan verifikasi sesi navigasi halaman HTML di `proxy.ts` ke `getClaims()` dengan fallback aman ke `getUser()`. Saat memakai `getClaims()`, pengecekan verifikasi email tidak lagi mengandalkan claim JWT yang berpotensi basi melainkan didelegasikan langsung ke `getAuthSessionContext()` berbasis PostgreSQL (`profiles.email_verified_at`), sekaligus tetap mempertahankan blokir `banned_until` / `user_banned` pada fallback dan seluruh endpoint privat.
+  - **Cache Analitik Admin + Bypass Refresh (`apps/web/src/lib/admin/analytics-cache.ts`, `apps/web/src/app/(admin)/admin/page.tsx`, `apps/web/src/app/api/admin/analytics/route.ts`, `apps/web/src/components/admin/AdminOverviewWorkspace.tsx`):** Memasang `getCachedAdminAnalyticsDashboard()` (TTL 30 dtk, tag `admin-analytics`) untuk SSR awal `/admin` dan pembacaan default `/api/admin/analytics`, sambil menyediakan `?fresh=1` (terhubung ke tombol Refresh di `AdminOverviewWorkspace`) untuk bypass cache & memanggil `revalidateTag("admin-analytics", { expire: 0 })` saat admin membutuhkan data *real-time* detik ini.
+- **Verifikasi:**
+  - `pnpm lint` (`biome check .`, `406` file): **0 error**.
+  - `pnpm typecheck` (`4/4` paket): **lulus tanpa error**.
+  - `pnpm test` (`61` file, `694` tests: `175` db, `86` ai, `117` scraper, `316` web termasuk test `proxy` `getClaims()`, `getCachedSupabaseJwks`, dan `getCachedAdminAnalyticsDashboard`): **seluruhnya lulus**.
+  - `pnpm build` (`Next.js 16.5.0` Turbopack): **sukses**.

@@ -3,6 +3,7 @@ import "server-only";
 import { getUserProfileRole, type ProfileRole } from "@lamarin/db";
 import type { NextResponse } from "next/server";
 import { cache } from "react";
+import { getCachedSupabaseJwks, type SupabaseJwks } from "@/lib/auth/jwks";
 import { type ApiErrorEnvelope, apiError } from "@/lib/http/response";
 import { createServerSupabaseClient, hasSupabasePublicEnv } from "@/lib/supabase/server";
 
@@ -28,7 +29,10 @@ export const getAuthSessionContext = cache(async (): Promise<AuthSessionContext 
   }
 
   try {
-    const supabase = await createServerSupabaseClient();
+    const [supabase, cachedJwks] = await Promise.all([
+      createServerSupabaseClient(),
+      getCachedSupabaseJwks(),
+    ]);
 
     let userId: string | null = null;
     let email = "";
@@ -37,7 +41,10 @@ export const getAuthSessionContext = cache(async (): Promise<AuthSessionContext 
     let authBannedUntilMs = Number.NaN;
 
     const authClient = supabase.auth as unknown as {
-      getClaims?: () => Promise<{
+      getClaims?: (
+        jwt?: string,
+        options?: { jwks?: SupabaseJwks },
+      ) => Promise<{
         data?: { claims?: Record<string, unknown> | null } | null;
         error?: unknown;
       }>;
@@ -56,10 +63,13 @@ export const getAuthSessionContext = cache(async (): Promise<AuthSessionContext 
     };
 
     // Fast path: local asymmetric JWKS verification (0 network round-trips to Supabase Auth).
+    // Uses Data Cache / in-memory public JWKS with automatic fallback in GoTrueClient when kid rotates.
     // Falls back to getUser() when getClaims() is unavailable (e.g. unit test mocks) or fails.
     if (typeof authClient.getClaims === "function") {
       try {
-        const claimsRes = await authClient.getClaims();
+        const claimsRes = cachedJwks
+          ? await authClient.getClaims(undefined, { jwks: cachedJwks })
+          : await authClient.getClaims();
         const claims = claimsRes?.data?.claims;
         if (
           !claimsRes?.error &&

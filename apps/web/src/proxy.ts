@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse, type ProxyConfig } from "next/server";
+import { getCachedSupabaseJwks, type SupabaseJwks } from "@/lib/auth/jwks";
 import { safeRedirectPath } from "@/lib/security/url";
 
 const PROTECTED_PAGE_PREFIXES = [
@@ -244,21 +245,68 @@ export async function proxy(request: NextRequest) {
     email_confirmed_at?: string | null;
     banned_until?: string | null;
   } | null = null;
+  let usedGetClaims = false;
   let isBanned = false;
   try {
-    const { data, error } = await supabase.auth.getUser();
-    user = data.user;
-    if (error) {
-      const errCode = typeof error.code === "string" ? error.code.toLowerCase() : "";
-      const errMsg = typeof error.message === "string" ? error.message.toLowerCase() : "";
-      if (errCode === "user_banned" || errMsg.includes("banned")) {
-        isBanned = true;
+    const authClient = supabase.auth as unknown as {
+      getClaims?: (
+        jwt?: string,
+        options?: { jwks?: SupabaseJwks },
+      ) => Promise<{
+        data?: { claims?: Record<string, unknown> | null } | null;
+        error?: unknown;
+      }>;
+      getUser: () => Promise<{
+        data: {
+          user: {
+            email?: string | null;
+            email_confirmed_at?: string | null;
+            banned_until?: string | null;
+          } | null;
+        };
+        error: { code?: string; message?: string } | null;
+      }>;
+    };
+
+    let shouldFallbackToGetUser = true;
+    if (typeof authClient.getClaims === "function") {
+      try {
+        const jwks = await getCachedSupabaseJwks(supabaseUrl);
+        const claimsRes = jwks
+          ? await authClient.getClaims(undefined, { jwks })
+          : await authClient.getClaims();
+        if (!claimsRes?.error) {
+          shouldFallbackToGetUser = false;
+          usedGetClaims = true;
+          const claims = claimsRes?.data?.claims;
+          if (claims && typeof claims.sub === "string" && claims.sub.length > 0) {
+            user = {
+              email: typeof claims.email === "string" ? claims.email : null,
+              email_confirmed_at:
+                typeof claims.email_confirmed_at === "string" ? claims.email_confirmed_at : null,
+            };
+          }
+        }
+      } catch {
+        shouldFallbackToGetUser = true;
       }
     }
-    if (user?.banned_until) {
-      const bannedUntilMs = Date.parse(user.banned_until);
-      if (Number.isFinite(bannedUntilMs) && bannedUntilMs > Date.now()) {
-        isBanned = true;
+
+    if (shouldFallbackToGetUser) {
+      const { data, error } = await authClient.getUser();
+      user = data.user;
+      if (error) {
+        const errCode = typeof error.code === "string" ? error.code.toLowerCase() : "";
+        const errMsg = typeof error.message === "string" ? error.message.toLowerCase() : "";
+        if (errCode === "user_banned" || errMsg.includes("banned")) {
+          isBanned = true;
+        }
+      }
+      if (user?.banned_until) {
+        const bannedUntilMs = Date.parse(user.banned_until);
+        if (Number.isFinite(bannedUntilMs) && bannedUntilMs > Date.now()) {
+          isBanned = true;
+        }
       }
     }
   } catch {
@@ -287,7 +335,10 @@ export async function proxy(request: NextRequest) {
       });
     }
 
-    if (!user.email_confirmed_at) {
+    // When verified via getClaims(), defer email_confirmed_at check to Server Components
+    // (getAuthSessionContext reads authoritative profiles.email_verified_at from PostgreSQL)
+    // so newly verified users with an unrefreshed JWT are never bounced back to /verify-email.
+    if (!usedGetClaims && !user.email_confirmed_at) {
       return buildProtectedRedirectResponse(request, "/verify-email", cspHeader, {
         searchParams: user.email ? { email: user.email } : undefined,
         sourceResponse: response,
