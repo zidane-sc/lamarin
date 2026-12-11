@@ -16,7 +16,7 @@ import { clampAdapterLimit, MAX_PER_COMPANY_PER_PORTAL } from "./shared";
 
 const execFileAsync = promisify(execFile);
 
-const DEFAULT_PLAYWRIGHT_HARVEST_TIMEOUT_MS = 25 * 60 * 1000;
+const DEFAULT_PLAYWRIGHT_HARVEST_TIMEOUT_MS = 40 * 60 * 1000;
 const DEFAULT_PYTHON_BIN_CANDIDATES = [
   process.env.JOBSTREET_PYTHON_BIN,
   process.env.VIRTUAL_ENV ? path.join(process.env.VIRTUAL_ENV, "bin", "python") : undefined,
