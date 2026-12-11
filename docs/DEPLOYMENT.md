@@ -130,15 +130,10 @@ GEMINI_API_KEY="<GEMINI_API_KEY>" \
 ```
 
 ### Trigger Harian Deterministik dari `schomeserver` (Hybrid + Fallback Malam)
-Agar scraper tidak bergantung pada penjadwalan `on: schedule` GitHub Actions yang kerap tertunda/terlewat, `schomeserver` dapat memicu `workflow_dispatch` dengan `triggered_by=cron` pada jam acak (mis. via systemd timer + `RandomizedDelaySec=2h`). Slot `schedule` malam (`~23:13 WIB`) tetap dipertahankan sebagai cadangan (*fallback* otomatis `skip` bila hari itu sudah tercatat `triggered_by='cron'` di DB):
+Agar scraper tidak bergantung pada penjadwalan `on: schedule` GitHub Actions yang kerap tertunda/terlewat, `schomeserver` menggunakan `gh` CLI lewat `/home/schomeserver/.config/lamarin/run-gha-dispatch.sh` pada cron `37 6,10,14,18,21 * * *` WIB (dengan `gate` acak harian + jitter `0–45` menit). Slot `schedule` malam (`~23:13 WIB`) di workflow tetap dipertahankan sebagai cadangan (*fallback* otomatis `skip` bila hari itu sudah tercatat `triggered_by='cron'` di DB):
 
 ```bash
-curl -fsS -X POST \
-  -H "Accept: application/vnd.github+json" \
-  -H "Authorization: Bearer ${GITHUB_DISPATCH_TOKEN}" \
-  -H "X-GitHub-Api-Version: 2022-11-28" \
-  "https://api.github.com/repos/zidane-sc/lamarin/actions/workflows/scrape-jobs.yml/dispatches" \
-  -d '{"ref":"main","inputs":{"triggered_by":"cron"}}'
+gh workflow run scrape-jobs.yml --repo zidane-sc/lamarin --ref main -f triggered_by=cron
 ```
 
 ---
