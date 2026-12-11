@@ -13,7 +13,12 @@ import type {
   JobScraperAdapter,
   RawScrapedJob,
 } from "../types";
-import { clampAdapterLimit, firstNonEmpty, MAX_PER_COMPANY_PER_PORTAL, sanitizeSlugSegment } from "./shared";
+import {
+  clampAdapterLimit,
+  firstNonEmpty,
+  MAX_PER_COMPANY_PER_PORTAL,
+  sanitizeSlugSegment,
+} from "./shared";
 
 const execFileAsync = promisify(execFile);
 
@@ -805,7 +810,7 @@ export function parseGlintsHtml(html: string, limit: number): RawScrapedJob[] {
   return jobs;
 }
 
-const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boolean }> = [
+const _GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boolean }> = [
   {
     url: "https://glints.com/id/opportunities/jobs/explore?country=ID&jobTypes=INTERNSHIP",
     internshipOnly: true,
@@ -973,7 +978,9 @@ export function createGlintsAdapter(deps: GlintsAdapterDeps = {}): JobScraperAda
               employmentTypeHint: item.workTypeText?.trim() || null,
               categoryHint: item.categoryHint?.trim() || null,
               salaryText: item.salaryText?.trim() || null,
-              postedAt: Number.isFinite(parsedDate) ? new Date(Math.min(parsedDate, Date.now())) : null,
+              postedAt: Number.isFinite(parsedDate)
+                ? new Date(Math.min(parsedDate, Date.now()))
+                : null,
               isFeatured: Boolean(item.isFeatured),
             });
           }
@@ -1004,146 +1011,146 @@ export function createGlintsAdapter(deps: GlintsAdapterDeps = {}): JobScraperAda
       }
 
       const maxCompanyPerPortal = limit > 250 ? 12 : MAX_GLINTS_PER_COMPANY;
-    const internQuota = Math.min(limit, Math.max(15, Math.ceil(limit * 0.45)));
-    const defaultEndpoint: { url: string; internshipOnly?: boolean } = {
-      url: "https://glints.com/id/opportunities/jobs/explore?country=ID",
-    };
-    const endpointsToTry = [defaultEndpoint];
-    const collectedJobs: RawScrapedJob[] = [];
-    const seenIds = new Set<string>();
-    const companyTotals = new Map<string, number>();
-    const warnings: string[] = [];
-    let lastErrorStatus: string | null = null;
-    let sawChallenge = false;
-    let sawAnyOk = false;
-    let consecutiveZeroAdded = 0;
+      const internQuota = Math.min(limit, Math.max(15, Math.ceil(limit * 0.45)));
+      const defaultEndpoint: { url: string; internshipOnly?: boolean } = {
+        url: "https://glints.com/id/opportunities/jobs/explore?country=ID",
+      };
+      const endpointsToTry = [defaultEndpoint];
+      const collectedJobs: RawScrapedJob[] = [];
+      const seenIds = new Set<string>();
+      const companyTotals = new Map<string, number>();
+      const warnings: string[] = [];
+      let lastErrorStatus: string | null = null;
+      let sawChallenge = false;
+      let sawAnyOk = false;
+      let consecutiveZeroAdded = 0;
 
-    try {
-      for (const { url: endpoint, internshipOnly } of endpointsToTry) {
-        if (collectedJobs.length >= limit) {
-          break;
-        }
-        if (internshipOnly && collectedJobs.length >= internQuota) {
-          continue;
-        }
-
-        let response: Response;
-        try {
-          response = await politeFetch(endpoint, {
-            allowedHosts: this.allowedHosts,
-            timeoutMs: options.timeoutMs ?? 20_000,
-            delayMs: options.requestDelayMs,
-            userAgent: options.userAgent,
-            fetchImpl: options.fetchImpl,
-            dnsLookup: options.dnsLookup,
-            logger: options.logger,
-          });
-        } catch (endpointErr) {
-          const msg =
-            endpointErr instanceof Error
-              ? redactScraperErrorMessage(endpointErr)
-              : "Unknown Glints request error";
-          lastErrorStatus = msg;
-          warnings.push(`Glints endpoint skipped: ${msg}`);
-          continue;
-        }
-
-        const html = await response.text();
-        if (isBotChallengePage(response.status, html)) {
-          sawChallenge = true;
-          lastErrorStatus = `JS challenge / HTTP ${response.status}`;
-          warnings.push(
-            `Glints protected by bot challenge (HTTP ${response.status}) — skipped politely`,
-          );
-          break;
-        }
-
-        if (!response.ok) {
-          lastErrorStatus = `HTTP ${response.status}`;
-          warnings.push(`Glints returned HTTP ${response.status}`);
-          continue;
-        }
-
-        sawAnyOk = true;
-        const parsed = parseGlintsHtml(html, limit);
-        const passCap = internshipOnly ? Math.min(limit, internQuota) : limit;
-        let addedInEndpoint = 0;
-        for (const job of parsed) {
-          if (collectedJobs.length >= passCap) {
+      try {
+        for (const { url: endpoint, internshipOnly } of endpointsToTry) {
+          if (collectedJobs.length >= limit) {
             break;
           }
-          if (seenIds.has(job.externalId)) {
+          if (internshipOnly && collectedJobs.length >= internQuota) {
             continue;
           }
-          seenIds.add(job.externalId);
-          if (limit > maxCompanyPerPortal && isOutOfScopeJobListing(job)) {
-            continue;
-          }
-          const compKey = job.companyName.toLowerCase();
-          const count = companyTotals.get(compKey) ?? 0;
-          if (limit > maxCompanyPerPortal && count >= maxCompanyPerPortal) {
-            continue;
-          }
-          companyTotals.set(compKey, count + 1);
-          collectedJobs.push(job);
-          addedInEndpoint += 1;
-        }
 
-        if (addedInEndpoint === 0) {
-          consecutiveZeroAdded += 1;
-          if (consecutiveZeroAdded >= 5) {
+          let response: Response;
+          try {
+            response = await politeFetch(endpoint, {
+              allowedHosts: this.allowedHosts,
+              timeoutMs: options.timeoutMs ?? 20_000,
+              delayMs: options.requestDelayMs,
+              userAgent: options.userAgent,
+              fetchImpl: options.fetchImpl,
+              dnsLookup: options.dnsLookup,
+              logger: options.logger,
+            });
+          } catch (endpointErr) {
+            const msg =
+              endpointErr instanceof Error
+                ? redactScraperErrorMessage(endpointErr)
+                : "Unknown Glints request error";
+            lastErrorStatus = msg;
+            warnings.push(`Glints endpoint skipped: ${msg}`);
+            continue;
+          }
+
+          const html = await response.text();
+          if (isBotChallengePage(response.status, html)) {
+            sawChallenge = true;
+            lastErrorStatus = `JS challenge / HTTP ${response.status}`;
+            warnings.push(
+              `Glints protected by bot challenge (HTTP ${response.status}) — skipped politely`,
+            );
             break;
           }
-        } else {
-          consecutiveZeroAdded = 0;
-        }
-      }
 
-      if (sawChallenge && collectedJobs.length === 0) {
+          if (!response.ok) {
+            lastErrorStatus = `HTTP ${response.status}`;
+            warnings.push(`Glints returned HTTP ${response.status}`);
+            continue;
+          }
+
+          sawAnyOk = true;
+          const parsed = parseGlintsHtml(html, limit);
+          const passCap = internshipOnly ? Math.min(limit, internQuota) : limit;
+          let addedInEndpoint = 0;
+          for (const job of parsed) {
+            if (collectedJobs.length >= passCap) {
+              break;
+            }
+            if (seenIds.has(job.externalId)) {
+              continue;
+            }
+            seenIds.add(job.externalId);
+            if (limit > maxCompanyPerPortal && isOutOfScopeJobListing(job)) {
+              continue;
+            }
+            const compKey = job.companyName.toLowerCase();
+            const count = companyTotals.get(compKey) ?? 0;
+            if (limit > maxCompanyPerPortal && count >= maxCompanyPerPortal) {
+              continue;
+            }
+            companyTotals.set(compKey, count + 1);
+            collectedJobs.push(job);
+            addedInEndpoint += 1;
+          }
+
+          if (addedInEndpoint === 0) {
+            consecutiveZeroAdded += 1;
+            if (consecutiveZeroAdded >= 5) {
+              break;
+            }
+          } else {
+            consecutiveZeroAdded = 0;
+          }
+        }
+
+        if (sawChallenge && collectedJobs.length === 0) {
+          return {
+            jobs: [],
+            warnings,
+            status: "partial",
+            errorSummary: lastErrorStatus ?? "JS challenge",
+          };
+        }
+
+        if (!sawAnyOk && collectedJobs.length === 0) {
+          return {
+            jobs: [],
+            warnings,
+            status: "failed",
+            errorSummary: lastErrorStatus ?? "HTTP failure",
+          };
+        }
+
+        if (collectedJobs.length === 0) {
+          return {
+            jobs: [],
+            warnings:
+              warnings.length > 0 ? warnings : ["Glints HTML loaded with 0 extractable job cards"],
+            status: "partial",
+            errorSummary: "No extractable Glints job cards",
+          };
+        }
+
         return {
-          jobs: [],
+          jobs: collectedJobs,
           warnings,
-          status: "partial",
-          errorSummary: lastErrorStatus ?? "JS challenge",
+          status: "success",
         };
-      }
-
-      if (!sawAnyOk && collectedJobs.length === 0) {
+      } catch (error) {
+        const message =
+          error instanceof Error ? redactScraperErrorMessage(error) : "Unknown Glints error";
+        options.logger?.error("Glints adapter failed", { error: message });
         return {
           jobs: [],
-          warnings,
+          warnings: [message],
           status: "failed",
-          errorSummary: lastErrorStatus ?? "HTTP failure",
+          errorSummary: message,
         };
       }
-
-      if (collectedJobs.length === 0) {
-        return {
-          jobs: [],
-          warnings:
-            warnings.length > 0 ? warnings : ["Glints HTML loaded with 0 extractable job cards"],
-          status: "partial",
-          errorSummary: "No extractable Glints job cards",
-        };
-      }
-
-      return {
-        jobs: collectedJobs,
-        warnings,
-        status: "success",
-      };
-    } catch (error) {
-      const message =
-        error instanceof Error ? redactScraperErrorMessage(error) : "Unknown Glints error";
-      options.logger?.error("Glints adapter failed", { error: message });
-      return {
-        jobs: [],
-        warnings: [message],
-        status: "failed",
-        errorSummary: message,
-      };
-    }
-  },
+    },
   };
 }
 
