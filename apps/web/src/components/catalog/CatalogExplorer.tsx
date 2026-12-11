@@ -1006,6 +1006,8 @@ export function CatalogExplorer({
                 aria-hidden="true"
               />
               <input
+                id={`${idPrefix}-city-input`}
+                name="city"
                 type="text"
                 value={cityInput}
                 onChange={(event) => setCityInput(event.target.value)}
@@ -1449,6 +1451,7 @@ export function CatalogExplorer({
 
                       <Link
                         href="/profile?tab=preferensi"
+                        prefetch={false}
                         className="inline-flex min-h-[44px] items-center px-2 text-xs font-semibold text-[#5B6779] hover:text-[#0F766E] hover:underline lg:min-h-[34px]"
                       >
                         Ubah
@@ -1533,6 +1536,7 @@ export function CatalogExplorer({
                   </div>
                   <Link
                     href="/profile?tab=preferensi"
+                    prefetch={false}
                     className="inline-flex min-h-[44px] shrink-0 items-center gap-1 font-bold text-[#0F766E] hover:underline lg:min-h-[34px]"
                   >
                     <span>Lengkapi Preferensi</span>
@@ -1559,12 +1563,14 @@ export function CatalogExplorer({
                 <div className="flex shrink-0 items-center gap-2">
                   <Link
                     href="/profile?tab=preferensi"
+                    prefetch={false}
                     className="inline-flex min-h-[44px] items-center rounded-lg border border-[#99F6E4] bg-white px-3 font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]/40 lg:min-h-[34px]"
                   >
                     Atur Preferensi
                   </Link>
                   <Link
                     href="/cv"
+                    prefetch={false}
                     className="inline-flex min-h-[44px] items-center gap-1 rounded-lg bg-[#0F766E] px-3 font-semibold text-white transition-colors hover:bg-[#115E59] lg:min-h-[34px]"
                   >
                     <span>Unggah CV</span>
@@ -1596,6 +1602,7 @@ export function CatalogExplorer({
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Link
                     href="/profile?tab=preferensi"
+                    prefetch={false}
                     className="inline-flex min-h-[44px] items-center gap-1 rounded-lg border border-[#99F6E4] bg-[#F0FDFA] px-3 font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1] lg:min-h-[34px]"
                   >
                     <span>Atur Preferensi</span>
@@ -1627,6 +1634,7 @@ export function CatalogExplorer({
               <div className="flex shrink-0 items-center gap-1.5">
                 <Link
                   href="/cv"
+                  prefetch={false}
                   className="inline-flex min-h-[44px] shrink-0 items-center font-bold text-[#0F766E] hover:underline lg:min-h-[34px]"
                 >
                   Buka AI CV Review →

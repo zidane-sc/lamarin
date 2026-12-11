@@ -312,6 +312,19 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("idx_jobs_admin_source_portals_gin");
   });
 
+  it("0013_job_seeker_filter_indexes.sql creates active single-facet keyset indexes", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(
+      currentDir,
+      "../../drizzle/0013_job_seeker_filter_indexes.sql",
+    );
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("idx_jobs_active_work_mode_keyset");
+    expect(sqlText).toContain("idx_jobs_active_employment_type_keyset");
+    expect(sqlText).toContain("idx_jobs_active_experience_level_keyset");
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -329,6 +342,7 @@ describe("security hardening migration & migration runner", () => {
       "0010_jobs_performance_indexes.sql",
       "0011_job_expiry_and_closure_reports.sql",
       "0012_canonical_jobs_dedup.sql",
+      "0013_job_seeker_filter_indexes.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

@@ -186,6 +186,12 @@ export async function proxy(request: NextRequest) {
     return createNextResponse();
   }
 
+  // API routes authenticate and refresh session cookies inside their own Route Handlers via getAuthSessionContext().
+  // Skipping Supabase SSR getUser() here avoids a duplicate auth network round-trip on every API request while preserving CSP headers.
+  if (pathname.startsWith("/api/")) {
+    return createNextResponse();
+  }
+
   // Fast path: skip Supabase SSR client creation when a public route has no Supabase auth cookie.
   const hasSbCookie = request.cookies.getAll().some((cookie) => cookie.name.startsWith("sb-"));
   if (!isProtectedPage && !hasSbCookie) {

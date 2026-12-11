@@ -295,3 +295,18 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
   - `pnpm build` (`Next.js 16.5.0` Turbopack): **sukses**.
   - Live dry-run CLI (`pnpm --filter @lamarin/scraper scrape --portal=foundit,pintarnya,kitalulus --limit=5 --dry-run --skip-embedding`): `foundit` `5` (`success`), `pintarnya` `5` (`success`), `kitalulus` `5` (`success`).
   - Live ingest produksi (`--portal=foundit,pintarnya,kitalulus --limit=150 --concurrency=3 --triggered-by=manual`) + `reembed` (`--limit=50`): `450` lowongan masuk ke DB produksi (`foundit` `150`, `pintarnya` `150`, `kitalulus` `150`), seluruh `450/450` ter-vectorize (`150/150` per portal).
+
+---
+
+## Pembaruan — Optimasi Performa Job Seeker, Cache Publik, Indeks Filter DB, & SEO (`2026-12-11`)
+- **Ringkasan Perubahan:**
+  - **Proxy Auth (`/api/*`) (`apps/web/src/proxy.ts`):** Melewatkan pemanggilan ulang `supabase.auth.getUser()` pada rute `/api/*` di `proxy.ts` (tetap mempertahankan `Content-Security-Policy` + nonce), karena Route Handler sudah memanggil `getAuthSessionContext()` / `requireVerifiedUser()` langsung—menghilangkan network round-trip ganda ke Supabase Auth pada setiap request API terautentikasi.
+  - **Cache Katalog Tamu & CDN Headers (`apps/web/src/lib/catalog/query.ts`, `app/api/jobs/route.ts`, `components/catalog/CatalogSectionServer.tsx`, `app/api/status/route.ts`, `app/api/jobs/facets/route.ts`):** Menambahkan `getCachedPublicCatalogJobs` (`unstable_cache` 30 dtk ber-tag `jobs-catalog` dengan fallback aman di luar Next runtime) untuk query katalog tamu pada SSR `/jobs` maupun `GET /api/jobs` (tanpa mengubah `Vary: Cookie` / `Cache-Control: private, no-store` untuk sesi terautentikasi), serta menyertakan `CDN-Cache-Control` pada `/api/status` dan `/api/jobs/facets`.
+  - **Prefetch `_rsc` Terkendali (`(public)/page.tsx`, `HomeHeroSearch.tsx`, `HomeFeaturedCatalogSection.tsx`, `MonogramJobCard.tsx`, `JobBookmarkButton.tsx`, `SearchCapsule.tsx`, `CatalogExplorer.tsx`, `JobCopilotSidebar.tsx`):** Memasang `prefetch={false}` pada tautan kartu lowongan, tombol bookmark login, chip klaster/filter, dan tautan `/cv` untuk mencegah puluhan request `_rsc` latar belakang (termasuk `307` redirect `/cv` pada tamu).
+  - **Indeks Keyset Filter Tunggal (`packages/db/drizzle/0013_job_seeker_filter_indexes.sql`):** Menambahkan 3 partial B-tree index (`idx_jobs_active_work_mode_keyset`, `idx_jobs_active_employment_type_keyset`, `idx_jobs_active_experience_level_keyset` `WHERE status = 'active'`) dan menerapkannya ke DB produksi via `pnpm db:migrate` (`applied=1`). Uji `EXPLAIN (ANALYZE, BUFFERS)` query `work_mode = 'remote'` turun dari `664.617 ms` (`Sort` + skip-scan `1.093` buffer) menjadi **`5.792 ms`** (`Index Scan using idx_jobs_active_work_mode_keyset`, `214` buffer).
+  - **SEO & Aksesibilitas Form (`apps/web/src/app/robots.ts`, `sitemap.ts`, `HomeHeroSearch.tsx`, `CatalogExplorer.tsx`, `TrackerWorkspace.tsx`, `TrackerCard.tsx`):** Menambahkan `robots.txt` dan `sitemap.xml` dinamis (memakai `resolvePublicAppOrigin` + fallback aman saat DB offline), serta melengkapi atribut `id` dan `name` pada input pencarian & filter di `/`, `/jobs`, dan `/tracker`.
+- **Verifikasi:**
+  - `pnpm lint` (`biome check .`, `403` file): **0 error**.
+  - `pnpm typecheck` (`4/4` paket): **lulus tanpa error**.
+  - `pnpm test` (`60` file, `687` tests: `174` db termasuk `migration-security.test.ts`, `86` ai, `117` scraper, `310` web termasuk `perf-seo-routes.test.ts`): **seluruhnya lulus**.
+  - `pnpm build` (`Next.js 16.5.0` Turbopack): **sukses** (`/robots.txt` static, `/sitemap.xml` dynamic).

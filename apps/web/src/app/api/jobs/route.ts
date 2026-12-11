@@ -5,7 +5,11 @@ import {
   listActiveJobs,
 } from "@lamarin/db";
 import { getAuthSessionContext } from "@/lib/auth";
-import { InvalidCatalogQueryError, parseCatalogSearchParams } from "@/lib/catalog/query";
+import {
+  getCachedPublicCatalogJobs,
+  InvalidCatalogQueryError,
+  parseCatalogSearchParams,
+} from "@/lib/catalog/query";
 import { apiError, apiSuccess, generateRequestId, ServerTiming } from "@/lib/http/response";
 import { buildUserOrIpBucket, checkRateLimit, rateLimitExceededResponse } from "@/lib/rate-limit";
 import { clientIpHash, hasSupabaseAuthCookie } from "@/lib/security";
@@ -57,26 +61,30 @@ export async function GET(req: Request) {
       }
     }
 
+    const jobsQueryInput = {
+      q: parsedQuery.q,
+      roles: parsedQuery.roles,
+      cluster: parsedQuery.cluster,
+      employmentTypes: parsedQuery.employmentTypes,
+      experienceLevels: parsedQuery.experienceLevels,
+      workModes: parsedQuery.workModes,
+      sourcePortals: parsedQuery.sourcePortals,
+      city: parsedQuery.city,
+      featuredOnly: parsedQuery.featuredOnly,
+      hasSalaryOnly: parsedQuery.hasSalaryOnly,
+      postedWithinDays: parsedQuery.postedWithinDays,
+      sort: parsedQuery.sort,
+      cursor: parsedQuery.cursor,
+      limit: parsedQuery.limit,
+      diversifyCompanies: true,
+      activeCvId,
+      activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
+    };
+
     const result = await timing.measure("db_jobs", () =>
-      listActiveJobs({
-        q: parsedQuery.q,
-        roles: parsedQuery.roles,
-        cluster: parsedQuery.cluster,
-        employmentTypes: parsedQuery.employmentTypes,
-        experienceLevels: parsedQuery.experienceLevels,
-        workModes: parsedQuery.workModes,
-        sourcePortals: parsedQuery.sourcePortals,
-        city: parsedQuery.city,
-        featuredOnly: parsedQuery.featuredOnly,
-        hasSalaryOnly: parsedQuery.hasSalaryOnly,
-        postedWithinDays: parsedQuery.postedWithinDays,
-        sort: parsedQuery.sort,
-        cursor: parsedQuery.cursor,
-        limit: parsedQuery.limit,
-        diversifyCompanies: true,
-        activeCvId,
-        activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
-      }),
+      session || hasAuthCookie
+        ? listActiveJobs(jobsQueryInput)
+        : getCachedPublicCatalogJobs(jobsQueryInput),
     );
 
     const savedJobMap =

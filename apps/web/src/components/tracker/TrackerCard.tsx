@@ -457,6 +457,8 @@ export function TrackerCard({
 
                 <div className="relative min-w-0 flex-1 border-x border-[#E2E8F0]">
                   <select
+                    id={`tracker-card-status-${item.id}`}
+                    name="status"
                     value={item.status}
                     disabled={isStatusPending}
                     onChange={(event) => {

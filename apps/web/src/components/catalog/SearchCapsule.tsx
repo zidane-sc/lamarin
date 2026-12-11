@@ -284,6 +284,7 @@ export function SearchCapsule({
                   Saldo:{" "}
                   <Link
                     href="/credits"
+                    prefetch={false}
                     className={cn(
                       "font-bold hover:underline",
                       creditBalance < nlSearchCost ? "text-[#BE123C]" : "text-[#0F766E]",
@@ -357,6 +358,7 @@ export function SearchCapsule({
           {isAiTab && !isAuthenticated ? (
             <Link
               href={loginHref}
+              prefetch={false}
               className={buttonVariants({
                 variant: "primary",
                 size: "lg",
@@ -369,6 +371,7 @@ export function SearchCapsule({
           ) : isAiTab && !isVerifiedUser ? (
             <Link
               href={verifyEmailHref}
+              prefetch={false}
               className={buttonVariants({
                 variant: "primary",
                 size: "lg",

@@ -32,6 +32,8 @@ export function HomeHeroSearch() {
             aria-hidden="true"
           />
           <input
+            id="home-hero-search"
+            name="q"
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -60,6 +62,7 @@ export function HomeHeroSearch() {
             <Link
               key={item.label}
               href={item.href}
+              prefetch={false}
               className="inline-flex min-h-[44px] items-center rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-[11.5px] font-medium text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] sm:min-h-[32px] sm:px-2.5"
             >
               {item.label}
@@ -73,6 +76,7 @@ export function HomeHeroSearch() {
               ? `/jobs?tab=ai&q=${encodeURIComponent(query.trim())}`
               : "/jobs?tab=ai"
           }
+          prefetch={false}
           className="inline-flex min-h-[44px] shrink-0 items-center gap-1 font-semibold text-[#0F766E] hover:underline sm:min-h-[32px]"
         >
           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />

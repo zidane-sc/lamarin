@@ -4,6 +4,7 @@ import type {
   CategoryCluster,
   EmploymentType,
   ExperienceLevel,
+  ListActiveJobsInput,
   ListActiveJobsResult,
   PublicPortalStatusSummaryDto,
   WorkMode,
@@ -399,3 +400,28 @@ export const getCachedHomePreviewJobs: () => Promise<ListActiveJobsResult> = uns
     revalidate: 60,
   },
 );
+
+const getCachedPublicCatalogJobsInner = unstable_cache(
+  async (serializedInput: string) => {
+    const parsed = JSON.parse(serializedInput) as ListActiveJobsInput;
+    return listActiveJobs(parsed);
+  },
+  ["lamarin-public-catalog-jobs-v1"],
+  {
+    tags: ["jobs-catalog"],
+    revalidate: 30,
+  },
+);
+
+export async function getCachedPublicCatalogJobs(
+  input: ListActiveJobsInput,
+): Promise<ListActiveJobsResult> {
+  try {
+    return await getCachedPublicCatalogJobsInner(JSON.stringify(input));
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("incrementalCache")) {
+      return listActiveJobs(input);
+    }
+    throw err;
+  }
+}

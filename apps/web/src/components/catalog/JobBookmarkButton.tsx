@@ -39,6 +39,7 @@ export function JobBookmarkButton({
     return (
       <Link
         href={loginHref ?? `/login?next=${encodeURIComponent(`/jobs/${jobId}`)}`}
+        prefetch={false}
         aria-label="Masuk untuk menyimpan lowongan ke Pelacak"
         title="Simpan ke Pelacak Lamaran"
         className={cn(

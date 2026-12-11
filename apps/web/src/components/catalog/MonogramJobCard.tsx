@@ -253,6 +253,7 @@ export function MonogramJobCard({
         <h3 className="mt-2.5 min-w-0">
           <Link
             href={`/jobs/${job.id}`}
+            prefetch={false}
             title={job.title}
             className="flex min-h-[44px] items-center rounded text-[15.5px] font-bold leading-snug text-[#111827] transition-colors hover:text-[#0F766E] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
           >
@@ -329,6 +330,7 @@ export function MonogramJobCard({
         <div className="flex shrink-0 items-center gap-1.5">
           <Link
             href={`/jobs/${job.id}`}
+            prefetch={false}
             className={buttonVariants({
               variant: "ghost",
               size: "sm",
@@ -354,6 +356,7 @@ export function MonogramJobCard({
           ) : (
             <Link
               href={`/jobs/${job.id}`}
+              prefetch={false}
               className={buttonVariants({
                 variant: "soft",
                 size: "sm",

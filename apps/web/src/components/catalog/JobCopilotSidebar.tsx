@@ -111,6 +111,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
 
         <Link
           href={authActionHref}
+          prefetch={false}
           className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-4 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2DD4BF]"
         >
           <span>
@@ -238,6 +239,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
 
           <Link
             href="/cv"
+            prefetch={false}
             className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115E59]"
           >
             <span>Kelola CV &amp; Analisis</span>
@@ -262,6 +264,7 @@ export async function JobCopilotSidebar({ job }: JobCopilotSidebarProps) {
 
           <Link
             href="/cv"
+            prefetch={false}
             className="mt-5 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#2DD4BF] px-4 text-sm font-bold text-[#042F2E] transition-colors hover:bg-[#5EEAD4]"
           >
             <span>

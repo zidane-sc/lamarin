@@ -56,6 +56,7 @@ export async function HomeFeaturedCatalogSection() {
       <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:flex-wrap md:overflow-visible md:pb-0">
         <Link
           href="/jobs"
+          prefetch={false}
           className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#0F766E] bg-[#0F766E] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#115E59] sm:min-h-[38px]"
         >
           <span>Semua Bidang</span>
@@ -70,6 +71,7 @@ export async function HomeFeaturedCatalogSection() {
             <Link
               key={cluster}
               href={`/jobs?cluster=${cluster}`}
+              prefetch={false}
               className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#E5E7EB] bg-white px-3.5 text-xs font-semibold text-[#334155] transition-colors hover:border-[#99F6E4] hover:bg-[#F0FDFA] hover:text-[#0F766E] sm:min-h-[38px]"
             >
               <span>{CLUSTER_META[cluster].label}</span>
@@ -116,6 +118,7 @@ export async function HomeFeaturedCatalogSection() {
 
         <Link
           href="/jobs"
+          prefetch={false}
           className={buttonVariants({
             variant: "primary",
             size: "lg",

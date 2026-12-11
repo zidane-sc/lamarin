@@ -17,6 +17,7 @@ import {
 } from "@/lib/catalog/format";
 import {
   getCachedCatalogFacets,
+  getCachedPublicCatalogJobs,
   hasExplicitCatalogFilterParams,
   parseCatalogSearchParams,
   searchParamsRecordToUrlParams,
@@ -131,25 +132,29 @@ export async function CatalogSectionServer({ searchParamsPromise }: CatalogSecti
     }
   }
 
+  const jobsQueryInput = {
+    q: effectiveQuery.q,
+    roles: effectiveQuery.roles,
+    cluster: effectiveQuery.cluster,
+    employmentTypes: effectiveQuery.employmentTypes,
+    experienceLevels: effectiveQuery.experienceLevels,
+    workModes: effectiveQuery.workModes,
+    sourcePortals: effectiveQuery.sourcePortals,
+    city: effectiveQuery.city,
+    featuredOnly: effectiveQuery.featuredOnly,
+    hasSalaryOnly: effectiveQuery.hasSalaryOnly,
+    postedWithinDays: effectiveQuery.postedWithinDays,
+    sort: effectiveQuery.sort,
+    limit: effectiveQuery.limit,
+    diversifyCompanies: true,
+    activeCvId,
+    activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
+  };
+
   const [jobsResult, facetsResult, nlSearchConfig] = await Promise.allSettled([
-    listActiveJobs({
-      q: effectiveQuery.q,
-      roles: effectiveQuery.roles,
-      cluster: effectiveQuery.cluster,
-      employmentTypes: effectiveQuery.employmentTypes,
-      experienceLevels: effectiveQuery.experienceLevels,
-      workModes: effectiveQuery.workModes,
-      sourcePortals: effectiveQuery.sourcePortals,
-      city: effectiveQuery.city,
-      featuredOnly: effectiveQuery.featuredOnly,
-      hasSalaryOnly: effectiveQuery.hasSalaryOnly,
-      postedWithinDays: effectiveQuery.postedWithinDays,
-      sort: effectiveQuery.sort,
-      limit: effectiveQuery.limit,
-      diversifyCompanies: true,
-      activeCvId,
-      activeCvUserId: activeCvId && session?.isVerified ? session.userId : null,
-    }),
+    session?.isVerified
+      ? listActiveJobs(jobsQueryInput)
+      : getCachedPublicCatalogJobs(jobsQueryInput),
     getCachedCatalogFacets(),
     getCachedAiFeatureConfig("nl_search"),
   ]);

@@ -156,6 +156,9 @@ Acuan spesifikasi produk & skema: [`docs/PRD.md`](./PRD.md) | Acuan arsitektur &
 ---
 
 ## Handoff Log Antar-Agent
+- **2026-12-11 (Optimasi Performa Job Seeker, Cache Publik, Indeks Filter DB, & SEO):**
+  - Menghilangkan double `supabase.auth.getUser()` untuk `/api/*` di `proxy.ts`, menambah `getCachedPublicCatalogJobs` (`unstable_cache` 30 dtk tag `jobs-catalog`) + `CDN-Cache-Control` pada `/api/status` & `/api/jobs/facets`, mematikan prefetch agresif (`prefetch={false}`) pada kartu/chip/tautan privat, menerapkan migrasi `0013_job_seeker_filter_indexes.sql` (`idx_jobs_active_work_mode_keyset`, `idx_jobs_active_employment_type_keyset`, `idx_jobs_active_experience_level_keyset` — `EXPLAIN ANALYZE` query `remote` turun `664.6 ms` → `5.8 ms`), serta menambah `robots.ts`, `sitemap.ts`, dan atribut `id`/`name` form di `/`, `/jobs`, & `/tracker`.
+  - **Verifikasi:** `pnpm lint` (`403` file), `pnpm typecheck` (`4/4` paket), `pnpm test` (`60` file, `687` tests), `pnpm build`, & `pnpm --filter @lamarin/db db:migrate` lulus 0 error. *(Belum dideploy ke Vercel — push/deploy saat siap untuk mengaktifkan perubahan di `https://lamarin-drab.vercel.app`.)*
 - **2026-12-09 (Pemisahan Fokus `/admin/scraper` & Penyelarasan Istilah "Masukan"):**
   - Menghapus tab **Kurasi Lowongan** dan **Masukan Pameran** dari `/admin/scraper` (`AdminScraperWorkspace.tsx`, `app/(admin)/admin/scraper/page.tsx`, `GET /api/admin/scraper`), menambahkan redirect `?tab=curation` → `/admin/jobs` dan `?tab=feedback` → `/admin/feedback`, serta menyederhanakan label `AdminSubnav` menjadi **Scraper**.
   - Mengubah seluruh penyebutan UI, error message, metadata, audit summary, dan dokumentasi terkait dari **"Masukan Pameran"** menjadi **"Masukan"** di `/admin/feedback`, `/admin`, `/feedback`, `/tim`, `docs/PRD.md`, `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/TECHNICAL_PLAN.md`, `docs/DEPLOYMENT.md`, `docs/DEV_LOG.md`, dan `.impeccable/surfaces/docs-design-lamarin-figcraft.md`.

@@ -139,6 +139,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
             <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <Link
                 href="/cv"
+                prefetch={false}
                 className={buttonVariants({
                   variant: "primary",
                   size: "lg",
@@ -228,6 +229,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
                 </div>
                 <Link
                   href="/cv"
+                  prefetch={false}
                   className="inline-flex min-h-[44px] items-center gap-1 font-semibold text-[#2DD4BF] hover:underline sm:min-h-[32px]"
                 >
                   <span>Cek CV Kamu</span>
@@ -256,6 +258,7 @@ export default async function PublicLandingPage({ searchParams }: PublicLandingP
           </div>
           <Link
             href="/jobs"
+            prefetch={false}
             className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-[#0F766E] hover:text-[#115E59] sm:min-h-[36px]"
           >
             <span>Buka Semua Filter di Katalog</span>

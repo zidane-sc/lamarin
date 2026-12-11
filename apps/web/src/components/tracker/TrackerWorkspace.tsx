@@ -1513,6 +1513,8 @@ export function TrackerWorkspace({
                     aria-hidden="true"
                   />
                   <input
+                    id="tracker-search-input"
+                    name="q"
                     type="search"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
@@ -1555,6 +1557,8 @@ export function TrackerWorkspace({
                   </button>
 
                   <select
+                    id="tracker-sort-mobile"
+                    name="sortMobile"
                     value={sortBy}
                     onChange={(event) => setSortBy(event.target.value as TrackerSortOption)}
                     aria-label="Urutkan daftar lamaran (seluler)"
@@ -1576,6 +1580,8 @@ export function TrackerWorkspace({
                   )}
                 >
                   <select
+                    id="tracker-portal-filter"
+                    name="portal"
                     value={portalFilter}
                     onChange={(event) => setPortalFilter(event.target.value)}
                     aria-label="Filter portal lowongan"
@@ -1590,6 +1596,8 @@ export function TrackerWorkspace({
                   </select>
 
                   <select
+                    id="tracker-work-mode-filter"
+                    name="workMode"
                     value={workModeFilter}
                     onChange={(event) =>
                       setWorkModeFilter(event.target.value as TrackerWorkModeFilter)
@@ -1606,6 +1614,8 @@ export function TrackerWorkspace({
                   </select>
 
                   <select
+                    id="tracker-cover-letter-filter"
+                    name="coverLetter"
                     value={coverLetterFilter}
                     onChange={(event) =>
                       setCoverLetterFilter(event.target.value as TrackerCoverLetterFilter)
@@ -1619,6 +1629,8 @@ export function TrackerWorkspace({
                   </select>
 
                   <select
+                    id="tracker-sort-desktop"
+                    name="sortDesktop"
                     value={sortBy}
                     onChange={(event) => setSortBy(event.target.value as TrackerSortOption)}
                     aria-label="Urutkan daftar lamaran"
