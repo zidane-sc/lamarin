@@ -2503,11 +2503,11 @@ async function runVectorSearchPass(
 
   const rows = await getDb().transaction(async (tx) => {
     if (applyIterativeScan) {
-      await tx.execute(sql`SET LOCAL hnsw.iterative_scan = relaxed_order`);
-      await tx.execute(sql`SET LOCAL hnsw.max_scan_tuples = 20000`);
-      await tx.execute(sql`SET LOCAL hnsw.ef_search = 100`);
+      await tx.execute(
+        sql`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), set_config('hnsw.max_scan_tuples', '20000', true), set_config('hnsw.ef_search', '100', true)`,
+      );
     } else {
-      await tx.execute(sql`SET LOCAL hnsw.ef_search = 200`);
+      await tx.execute(sql`SELECT set_config('hnsw.ef_search', '200', true)`);
     }
     const executed = await tx.execute(querySql);
     return extractExecutedRows<RawSearchRow>(executed);

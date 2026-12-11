@@ -325,6 +325,22 @@ describe("security hardening migration & migration runner", () => {
     expect(sqlText).toContain("idx_jobs_active_experience_level_keyset");
   });
 
+  it("0014_concurrency_and_scaling_indexes.sql syncs banned_until and creates scaling indexes", async () => {
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const migrationPath = path.resolve(
+      currentDir,
+      "../../drizzle/0014_concurrency_and_scaling_indexes.sql",
+    );
+    const sqlText = await readFile(migrationPath, "utf8");
+
+    expect(sqlText).toContain("ADD COLUMN IF NOT EXISTS banned_until timestamptz");
+    expect(sqlText).toContain("idx_jobs_active_cluster_work_mode_keyset");
+    expect(sqlText).toContain("idx_jobs_active_work_mode_vector");
+    expect(sqlText).toContain("idx_cv_profiles_user_unlocked");
+    expect(sqlText).toContain("idx_credit_referrals_invitee");
+    expect(sqlText).toContain("idx_mission_submissions_user_mission_created");
+  });
+
   it("runMigrations enables RLS and revokes PUBLIC/anon/authenticated access on public._lamarin_migrations immediately after creation", async () => {
     const summary = await runMigrations();
 
@@ -343,6 +359,7 @@ describe("security hardening migration & migration runner", () => {
       "0011_job_expiry_and_closure_reports.sql",
       "0012_canonical_jobs_dedup.sql",
       "0013_job_seeker_filter_indexes.sql",
+      "0014_concurrency_and_scaling_indexes.sql",
     ]);
 
     expect(mockControl.sqlCalls[0]?.sql).toContain(

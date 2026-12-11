@@ -618,8 +618,6 @@ describe("ai-search repository", () => {
 
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
-        undefined,
         [
           makeRawJobRow({
             id: "11111111-1111-4111-8111-111111111111",
@@ -693,15 +691,13 @@ describe("ai-search repository", () => {
       });
 
       expect(mockState.txCount).toBe(1);
-      expect(mockState.txExecutedQueries).toHaveLength(4);
+      expect(mockState.txExecutedQueries).toHaveLength(2);
       expect(mockState.txExecutedQueries[0]?.sql).toBe(
-        "SET LOCAL hnsw.iterative_scan = relaxed_order",
+        "SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true), set_config('hnsw.max_scan_tuples', '20000', true), set_config('hnsw.ef_search', '100', true)",
       );
-      expect(mockState.txExecutedQueries[1]?.sql).toBe("SET LOCAL hnsw.max_scan_tuples = 20000");
-      expect(mockState.txExecutedQueries[2]?.sql).toBe("SET LOCAL hnsw.ef_search = 100");
 
-      const mainSql = mockState.txExecutedQueries[3]?.sql ?? "";
-      const mainParams = mockState.txExecutedQueries[3]?.params ?? [];
+      const mainSql = mockState.txExecutedQueries[1]?.sql ?? "";
+      const mainParams = mockState.txExecutedQueries[1]?.params ?? [];
       expect(mainSql).toContain("WITH vector_candidates AS MATERIALIZED");
       expect(mainSql).toContain("j.status = 'active' AND j.embedding IS NOT NULL");
       expect(mainSql).toContain("j.embedding_model =");
@@ -789,18 +785,16 @@ describe("ai-search repository", () => {
       expect(res1.iterativeScanApplied).toBe(false);
       expect(res2.iterativeScanApplied).toBe(false);
       expect(mockState.txExecutedQueries.map((q) => q.sql)).toContain(
-        "SET LOCAL hnsw.ef_search = 200",
+        "SELECT set_config('hnsw.ef_search', '200', true)",
       );
-      expect(mockState.txExecutedQueries.map((q) => q.sql)).not.toContain(
-        "SET LOCAL hnsw.iterative_scan = relaxed_order",
+      expect(mockState.txExecutedQueries.map((q) => q.sql).join("\n")).not.toContain(
+        "hnsw.iterative_scan",
       );
     });
 
     it("expands Jakarta sub-cities and Jabodetabek in SQL filter with exact location ranking boost", async () => {
       const vec = makeUnitVector();
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -834,15 +828,13 @@ describe("ai-search repository", () => {
       });
 
       expect(jakselResult.items).toHaveLength(3);
-      const jakselSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const jakselSql = mockState.txExecutedQueries[1]?.sql ?? "";
       expect(jakselSql).toContain("j.city = 'Jakarta'");
       expect(jakselSql).toContain("j.location_raw ILIKE");
       expect(jakselSql).toContain("CASE WHEN");
 
       mockState.txExecutedQueries = [];
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
@@ -860,7 +852,7 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      const jabodetabekSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const jabodetabekSql = mockState.txExecutedQueries[1]?.sql ?? "";
       expect(jabodetabekSql).toContain(
         "j.city IN ('Jakarta', 'Bogor', 'Depok', 'Tangerang', 'Bekasi')",
       );
@@ -874,8 +866,6 @@ describe("ai-search repository", () => {
 
       // 1. Vector path with valid activeCvUserId -> includes cp.user_id = $param::uuid
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
@@ -894,8 +884,8 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      const scopedVectorSql = mockState.txExecutedQueries[3]?.sql ?? "";
-      const scopedVectorParams = mockState.txExecutedQueries[3]?.params ?? [];
+      const scopedVectorSql = mockState.txExecutedQueries[1]?.sql ?? "";
+      const scopedVectorParams = mockState.txExecutedQueries[1]?.params ?? [];
       expect(scopedVectorSql).toContain("cp.user_id =");
       expect(scopedVectorParams).toContain(cvId);
       expect(scopedVectorParams).toContain(userId);
@@ -903,8 +893,6 @@ describe("ai-search repository", () => {
       // 2. Vector path with invalid activeCvUserId -> skips CV join completely
       mockState.txExecutedQueries = [];
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
@@ -923,7 +911,7 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      const unscopedVectorSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const unscopedVectorSql = mockState.txExecutedQueries[1]?.sql ?? "";
       expect(unscopedVectorSql).not.toContain("cv_profiles");
       expect(unscopedVectorSql).not.toContain("job_match_reviews");
 
@@ -1089,11 +1077,7 @@ describe("ai-search repository", () => {
       // 2) Relaxed vector pass (city relaxed, workMode preserved) returns 3 rows -> stays vector!
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
-        undefined,
         [],
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", totalCandidates: 3 }),
@@ -1118,8 +1102,8 @@ describe("ai-search repository", () => {
       expect(mockState.txCount).toBe(2);
       expect(mockState.selectCalls).toHaveLength(0);
 
-      const strictSql = mockState.txExecutedQueries[3]?.sql ?? "";
-      const relaxedSql = mockState.txExecutedQueries[7]?.sql ?? "";
+      const strictSql = mockState.txExecutedQueries[1]?.sql ?? "";
+      const relaxedSql = mockState.txExecutedQueries[3]?.sql ?? "";
       expect(strictSql).toContain("j.city ~*");
       expect(relaxedSql).not.toContain("j.city ~*");
       expect(relaxedSql).toContain("j.work_mode =");
@@ -1141,23 +1125,13 @@ describe("ai-search repository", () => {
       // 1) All 5 vector passes (strict + 4 remote-with-city steps) return 0 rows
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
+        [],
         undefined,
         [],
         undefined,
-        undefined,
-        undefined,
         [],
         undefined,
-        undefined,
-        undefined,
         [],
-        undefined,
-        undefined,
-        undefined,
-        [],
-        undefined,
-        undefined,
         undefined,
         [],
       ];
@@ -1282,7 +1256,7 @@ describe("ai-search repository", () => {
       });
 
       expect(mockState.txCount).toBe(2);
-      const vectorSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const vectorSql = mockState.txExecutedQueries[1]?.sql ?? "";
       expect(vectorSql).toContain("0.80");
       expect(vectorSql).toContain("0.20");
       expect(vectorSql).not.toContain("job_match_reviews");
@@ -1393,12 +1367,8 @@ describe("ai-search repository", () => {
       const vec = makeUnitVector();
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
-        undefined,
         // Pass 1 (strict Bandung): returns only 1 row (< MIN_RESULTS_BEFORE_RELAXATION = 3)
         [makeRawJobRow({ id: "11111111-1111-4111-8111-111111111111", city: "Bandung" })],
-        undefined,
-        undefined,
         undefined,
         // Pass 2 (relaxed city): returns 3 rows across Bandung & Jakarta
         [
@@ -1435,7 +1405,7 @@ describe("ai-search repository", () => {
       expect(result.relaxed).toBe(true);
       expect(result.relaxedFilters).toEqual(["city"]);
 
-      const relaxedVectorQuery = mockState.txExecutedQueries[7];
+      const relaxedVectorQuery = mockState.txExecutedQueries[3];
       expect(relaxedVectorQuery?.sql).toContain("0.03::float8");
       expect(relaxedVectorQuery?.params).toContain("(?:^|[^[:alnum:]])Bandung(?:$|[^[:alnum:]])");
     });
@@ -1444,8 +1414,6 @@ describe("ai-search repository", () => {
       const vec = makeUnitVector();
       // Vector search page 2 (offset=24, limit=24 -> clamped to 24, totalCandidates=25 -> returns 1 strict row, must NOT relax!)
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -1469,8 +1437,8 @@ describe("ai-search repository", () => {
       expect(mockState.txCount).toBe(1);
       expect(vecPage2.relaxed).toBe(false);
       expect(vecPage2.totalCandidates).toBe(25);
-      const vectorPageSql = mockState.txExecutedQueries[3]?.sql ?? "";
-      const vectorPageParams = mockState.txExecutedQueries[3]?.params ?? [];
+      const vectorPageSql = mockState.txExecutedQueries[1]?.sql ?? "";
+      const vectorPageParams = mockState.txExecutedQueries[1]?.params ?? [];
       expect(vectorPageSql).toContain("OFFSET");
       // offset=48 leaves remaining budget 60 - 48 = 12
       expect(vectorPageParams).toContain(12);
@@ -1515,8 +1483,6 @@ describe("ai-search repository", () => {
       const vec = makeUnitVector();
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
-        undefined,
         [
           makeRawJobRow({
             id: "77777777-7777-4777-8777-777777777777",
@@ -1555,8 +1521,8 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      const techSql = mockState.txExecutedQueries[3]?.sql ?? "";
-      const techParams = mockState.txExecutedQueries[3]?.params ?? [];
+      const techSql = mockState.txExecutedQueries[1]?.sql ?? "";
+      const techParams = mockState.txExecutedQueries[1]?.params ?? [];
       expect(techSql).toContain("j.salary_currency = 'IDR'");
       expect(techSql).toContain("j.salary_min IS NULL AND j.salary_max IS NULL");
       expect(techSql).toContain("0.90::float8");
@@ -1575,8 +1541,6 @@ describe("ai-search repository", () => {
 
       mockState.txExecutedQueries = [];
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -1614,7 +1578,7 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      const roleOnlySql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const roleOnlySql = mockState.txExecutedQueries[1]?.sql ?? "";
       expect(roleOnlySql).toContain('0.08::float8 * s."skillScore"');
       expect(roleOnlySql).not.toContain("-0.12::float8");
     });
@@ -1622,8 +1586,6 @@ describe("ai-search repository", () => {
     it("bridges internship+fresh_grad and non-internship+intern filters in SQL and prunes low-relevance tail", async () => {
       const vec = makeUnitVector();
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -1675,7 +1637,7 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      const bridgeSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const bridgeSql = mockState.txExecutedQueries[1]?.sql ?? "";
       expect(bridgeSql).toContain("j.experience_level IN ('intern', 'fresh_grad')");
       expect(res.relaxed).toBe(false);
       expect(res.items.map((i) => i.title)).toEqual([
@@ -1703,11 +1665,7 @@ describe("ai-search repository", () => {
 
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
-        undefined,
         unrelatedRows,
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -1756,7 +1714,7 @@ describe("ai-search repository", () => {
       expect(res.relaxed).toBe(true);
       expect(res.relaxedFilters).toEqual(["salaryMin"]);
       expect(res.items[0]?.title).toBe("Backend Developer Python");
-      const relaxedSalarySql = mockState.txExecutedQueries[7]?.sql ?? "";
+      const relaxedSalarySql = mockState.txExecutedQueries[3]?.sql ?? "";
       expect(relaxedSalarySql).toContain("-0.10::float8");
       expect(relaxedSalarySql).toContain("LEAST(0.88::float8");
     });
@@ -1808,16 +1766,7 @@ describe("ai-search repository", () => {
       ];
 
       // Strict returns 5 rows with 1 strong match (< 3), Tier 1 (relaxed city) finds no more strong matches
-      mockState.txExecuteResponses = [
-        undefined,
-        undefined,
-        undefined,
-        strictRows,
-        undefined,
-        undefined,
-        undefined,
-        strictRows,
-      ];
+      mockState.txExecuteResponses = [undefined, strictRows, undefined, strictRows];
 
       const res = await hybridSearchJobs({
         query: "content writer freelance jakarta",
@@ -1849,8 +1798,6 @@ describe("ai-search repository", () => {
 
       // 1) Multi-value workModes emits work_mode = ANY(...) in vector SQL
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -1889,7 +1836,7 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      const multiModeSql = mockState.txExecutedQueries[3]?.sql ?? "";
+      const multiModeSql = mockState.txExecutedQueries[1]?.sql ?? "";
       expect(multiModeSql).toContain("j.work_mode = ANY(");
       expect(multiModeRes.relaxed).toBe(false);
       expect(multiModeRes.items).toHaveLength(3);
@@ -1901,11 +1848,7 @@ describe("ai-search repository", () => {
       mockState.txExecutedQueries = [];
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
-        undefined,
         [],
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -1930,8 +1873,6 @@ describe("ai-search repository", () => {
           }),
         ],
         undefined,
-        undefined,
-        undefined,
         [],
       ];
 
@@ -1951,7 +1892,7 @@ describe("ai-search repository", () => {
       expect(mockState.txCount).toBe(3);
       expect(remoteBandungRes.relaxed).toBe(true);
       expect(remoteBandungRes.relaxedFilters).toEqual(["city"]);
-      const relaxedCitySql = mockState.txExecutedQueries[7]?.sql ?? "";
+      const relaxedCitySql = mockState.txExecutedQueries[3]?.sql ?? "";
       expect(relaxedCitySql).toContain("LEAST(0.88::float8");
 
       // 3) Sparse remote query with 2 exact topic matches checks cluster (still remote)
@@ -1959,8 +1900,6 @@ describe("ai-search repository", () => {
       mockState.txCount = 0;
       mockState.txExecutedQueries = [];
       mockState.txExecuteResponses = [
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -1980,8 +1919,6 @@ describe("ai-search repository", () => {
             totalCandidates: 2,
           }),
         ],
-        undefined,
-        undefined,
         undefined,
         [],
       ];
@@ -2013,8 +1950,6 @@ describe("ai-search repository", () => {
       mockState.txExecutedQueries = [];
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
-        undefined,
         [
           makeRawJobRow({
             id: "11111111-1111-4111-8111-111111111111",
@@ -2044,8 +1979,6 @@ describe("ai-search repository", () => {
             totalCandidates: 5,
           }),
         ],
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -2077,8 +2010,6 @@ describe("ai-search repository", () => {
           }),
         ],
         // Tier 2 (experienceLevel + cluster relaxed): same 1 topic match -> must NOT advance to city!
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -2134,8 +2065,6 @@ describe("ai-search repository", () => {
       mockState.txExecutedQueries = [];
       mockState.txExecuteResponses = [
         undefined,
-        undefined,
-        undefined,
         [
           makeRawJobRow({
             id: "55555555-5555-4555-8555-555555555555",
@@ -2176,8 +2105,8 @@ describe("ai-search repository", () => {
         supportsIterativeScan: true,
       });
 
-      const baliSql = mockState.txExecutedQueries[3]?.sql ?? "";
-      const baliParams = mockState.txExecutedQueries[3]?.params ?? [];
+      const baliSql = mockState.txExecutedQueries[1]?.sql ?? "";
+      const baliParams = mockState.txExecutedQueries[1]?.params ?? [];
       expect(baliSql).toContain("j.city ~*");
       expect(baliSql).not.toContain("j.city ILIKE");
       expect(
@@ -2191,12 +2120,8 @@ describe("ai-search repository", () => {
       mockState.txExecuteResponses = [
         // Strict (hybrid + Semarang + data-analytics): 0 rows
         undefined,
-        undefined,
-        undefined,
         [],
         // Tier 1 (cluster relaxed -> hybrid + Semarang): 3 off-topic Sales rows (0 topic matches, score 55%)
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({
@@ -2232,8 +2157,6 @@ describe("ai-search repository", () => {
         ],
         // Tier 2 (cluster + workMode relaxed -> Semarang onsite): finds Data Analyst in data-analytics!
         undefined,
-        undefined,
-        undefined,
         [
           makeRawJobRow({
             id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
@@ -2267,8 +2190,6 @@ describe("ai-search repository", () => {
           }),
         ],
         // Tighten confirmation pass with cluster='data-analytics' restored: returns same 3 items!
-        undefined,
-        undefined,
         undefined,
         [
           makeRawJobRow({

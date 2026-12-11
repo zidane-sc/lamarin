@@ -95,7 +95,7 @@ describe("db client configuration", () => {
     expect(postgresCalls[0]?.options).not.toHaveProperty("connection");
   });
 
-  it("uses max=3 and max_pipeline=0 on pooler in Vercel/production Fluid Compute mode", async () => {
+  it("uses max=5 and max_pipeline=0 on pooler in Vercel/production Fluid Compute mode", async () => {
     const originalVercel = process.env.VERCEL;
     process.env.VERCEL = "1";
     process.env.DATABASE_URL =
@@ -108,7 +108,7 @@ describe("db client configuration", () => {
       expect(postgresCalls).toHaveLength(1);
       expect(postgresCalls[0]?.options).toMatchObject({
         prepare: false,
-        max: 3,
+        max: 5,
         max_pipeline: 0,
       });
     } finally {
@@ -120,7 +120,7 @@ describe("db client configuration", () => {
     }
   });
 
-  it("delegates pooler.begin lazily to a serialized max=1 transaction client and closes both", async () => {
+  it("delegates pooler.begin lazily to a concurrent max=5, max_pipeline=1 transaction client and closes both", async () => {
     process.env.DATABASE_URL =
       "postgresql://postgres:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true";
 
@@ -130,7 +130,6 @@ describe("db client configuration", () => {
     const events: string[] = [];
     const tx1 = pooler.begin(async () => {
       events.push("start-1");
-      await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
       events.push("end-1");
@@ -143,13 +142,13 @@ describe("db client configuration", () => {
     });
 
     expect(await Promise.all([tx1, tx2])).toEqual(["first", "second"]);
-    expect(events).toEqual(["start-1", "end-1", "start-2", "end-2"]);
+    expect(events).toEqual(["start-1", "start-2", "end-2", "end-1"]);
     expect(postgresCalls).toHaveLength(2);
     expect(postgresCalls[1]?.options).toMatchObject({
       prepare: false,
-      max: 1,
+      max: 5,
+      max_pipeline: 1,
     });
-    expect(postgresCalls[1]?.options).not.toHaveProperty("max_pipeline");
     expect(postgresCalls[1]?.beginMock).toHaveBeenCalledTimes(2);
 
     await closeDbClients();

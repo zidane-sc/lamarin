@@ -52,6 +52,7 @@ export interface UserProfileRoleRecord {
   id: string;
   role: ProfileRole;
   emailVerifiedAt: Date | null;
+  bannedUntil?: Date | null;
   fullName?: string | null;
 }
 
@@ -216,6 +217,7 @@ export async function getUserProfileRole(userId: string): Promise<UserProfileRol
       id: profiles.id,
       role: profiles.role,
       emailVerifiedAt: profiles.emailVerifiedAt,
+      bannedUntil: profiles.bannedUntil,
       fullName: profiles.fullName,
     })
     .from(profiles)

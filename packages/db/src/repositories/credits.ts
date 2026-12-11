@@ -653,19 +653,17 @@ export async function getCreditOverviewForUser(
   }
 
   const normalizedUserId = userId.trim();
-  const { wallet } = await ensureCreditWalletForUser(normalizedUserId, options);
 
   const [
-    profileRows,
+    walletRows,
+    profileContextRows,
     claimRows,
     submissionRows,
-    sharedCvRows,
-    anyCvRows,
-    referralInviteeRows,
     referralInviterRows,
     txRows,
     orderRows,
   ] = await Promise.all([
+    db.select().from(creditWallets).where(eq(creditWallets.userId, normalizedUserId)).limit(1),
     db
       .select({
         fullName: profiles.fullName,
@@ -674,8 +672,22 @@ export async function getCreditOverviewForUser(
         preferredClusters: profiles.preferredClusters,
         preferredRoles: profiles.preferredRoles,
         preferredEmploymentTypes: profiles.preferredEmploymentTypes,
+        hasSharedCv: sql<boolean>`EXISTS (
+          SELECT 1
+          FROM ${cvProfiles} cp_s
+          WHERE cp_s."user_id" = ${profiles.id}
+            AND cp_s."share_unlocked_at" IS NOT NULL
+        )`,
+        hasAnyCv: sql<boolean>`EXISTS (
+          SELECT 1
+          FROM ${cvProfiles} cp_a
+          WHERE cp_a."user_id" = ${profiles.id}
+        )`,
+        referredStatus: creditReferrals.status,
+        referredCodeUsed: creditReferrals.referralCodeUsed,
       })
       .from(profiles)
+      .leftJoin(creditReferrals, eq(creditReferrals.inviteeUserId, profiles.id))
       .where(eq(profiles.id, normalizedUserId))
       .limit(1),
     db
@@ -706,24 +718,6 @@ export async function getCreditOverviewForUser(
         ),
       )
       .orderBy(desc(missionSubmissions.createdAt))
-      .limit(1),
-    db
-      .select({ id: cvProfiles.id })
-      .from(cvProfiles)
-      .where(and(eq(cvProfiles.userId, normalizedUserId), isNotNull(cvProfiles.shareUnlockedAt)))
-      .limit(1),
-    db
-      .select({ id: cvProfiles.id })
-      .from(cvProfiles)
-      .where(eq(cvProfiles.userId, normalizedUserId))
-      .limit(1),
-    db
-      .select({
-        status: creditReferrals.status,
-        referralCodeUsed: creditReferrals.referralCodeUsed,
-      })
-      .from(creditReferrals)
-      .where(eq(creditReferrals.inviteeUserId, normalizedUserId))
       .limit(1),
     db
       .select({
@@ -779,16 +773,29 @@ export async function getCreditOverviewForUser(
   const onceClaimedSet = new Set(
     claimRows.filter((row) => row.periodKey === "once").map((row) => row.missionKey),
   );
-  const profile = profileRows[0];
+
+  // Fast read-only path when wallet + initial signup bonus already exist (avoids FOR UPDATE tx on reads).
+  let wallet: CreditWalletDto;
+  if (walletRows[0] && onceClaimedSet.has("signup_verified")) {
+    wallet = mapWalletDto(walletRows[0]);
+  } else {
+    const ensured = await ensureCreditWalletForUser(normalizedUserId, options);
+    wallet = ensured.wallet;
+    if (ensured.signupBonusAwarded) {
+      onceClaimedSet.add("signup_verified");
+    }
+  }
+  const profileContext = profileContextRows[0];
   const isProfileEligible = Boolean(
-    profile?.fullName?.trim() &&
-      (profile.preferredRoles.length > 0 ||
-        profile.preferredClusters.length > 0 ||
-        Boolean(profile.preferredCity?.trim()) ||
-        Boolean(profile.preferredWorkMode) ||
-        profile.preferredEmploymentTypes.length > 0),
+    profileContext?.fullName?.trim() &&
+      (profileContext.preferredRoles.length > 0 ||
+        profileContext.preferredClusters.length > 0 ||
+        Boolean(profileContext.preferredCity?.trim()) ||
+        Boolean(profileContext.preferredWorkMode) ||
+        profileContext.preferredEmploymentTypes.length > 0),
   );
-  const isShareEligible = Boolean(sharedCvRows[0]);
+  const isShareEligible = Boolean(profileContext?.hasSharedCv);
+  const hasAnyCv = Boolean(profileContext?.hasAnyCv);
   const latestSubmission = submissionRows[0] ?? null;
 
   const missions: MissionStatusItemDto[] = [
@@ -835,7 +842,7 @@ export async function getCreditOverviewForUser(
 
   const rewardedCount = referralInviterRows.filter((r) => r.status === "rewarded").length;
   const pendingCount = referralInviterRows.filter((r) => r.status === "pending").length;
-  const wasReferredRow = referralInviteeRows[0] ?? null;
+  const wasReferred = Boolean(profileContext?.referredStatus);
 
   return {
     wallet,
@@ -845,10 +852,10 @@ export async function getCreditOverviewForUser(
       rewardedCount,
       pendingCount,
       maxReferrals: CREDIT_MISSIONS.REFERRAL_MAX_PER_INVITER,
-      wasReferred: Boolean(wasReferredRow),
-      referredStatus: wasReferredRow?.status ?? null,
-      referredCodeUsed: wasReferredRow?.referralCodeUsed ?? null,
-      canApplyReferralCode: !wasReferredRow && !anyCvRows[0],
+      wasReferred,
+      referredStatus: profileContext?.referredStatus ?? null,
+      referredCodeUsed: profileContext?.referredCodeUsed ?? null,
+      canApplyReferralCode: !wasReferred && !hasAnyCv,
       items: referralInviterRows.map((row) => ({
         id: row.id,
         inviteeDisplay: maskReferralEmailOrName(row.inviteeFullName, row.inviteeEmail),

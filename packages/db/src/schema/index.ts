@@ -203,6 +203,7 @@ export const profiles = pgTable(
     fullName: text("full_name"),
     avatarUrl: text("avatar_url"),
     emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    bannedUntil: timestamp("banned_until", { withTimezone: true }),
     role: text("role").$type<ProfileRole>().notNull().default("user"),
     preferredCity: text("preferred_city"),
     preferredWorkMode: text("preferred_work_mode").$type<WorkMode>(),

@@ -5,7 +5,6 @@ import {
   parseNaturalLanguageQuery,
 } from "@lamarin/ai";
 import {
-  type ActiveUnlockedCvRef,
   checkDbHealth,
   DEFAULT_AI_SEARCH_LIMIT,
   getActiveCvRefForUser,
@@ -137,8 +136,12 @@ export async function POST(req: Request) {
     return buildOriginErrorResponse(originCheck.reason, requestId);
   }
 
-  // Step 2: Verified user auth check
-  const auth = await timing.measure("auth", () => requireVerifiedUser(requestId));
+  // Step 2: Verified user auth + AI feature config + pgvector iterative_scan capability in parallel
+  const [auth, runtimeConfig, supportsIterativeScan] = await Promise.all([
+    timing.measure("auth", () => requireVerifiedUser(requestId)),
+    timing.measure("ai.config", () => resolveAiFeatureConfig("nl_search")),
+    timing.measure("db_cap", () => resolveIterativeScanSupport()),
+  ]);
   if (!auth.ok) {
     return auth.response;
   }
@@ -158,9 +161,6 @@ export async function POST(req: Request) {
   const remainingBudget = Math.max(1, MAX_AI_SEARCH_LIMIT - offset);
   const limit = Math.min(body.limit ?? DEFAULT_AI_SEARCH_LIMIT, remainingBudget);
 
-  const runtimeConfig = await timing.measure("ai.config", () =>
-    resolveAiFeatureConfig("nl_search"),
-  );
   if (!runtimeConfig.isEnabled) {
     return apiError({
       code: "AI_UNAVAILABLE",
@@ -175,14 +175,29 @@ export async function POST(req: Request) {
   const nlSearchCost = runtimeConfig.creditCost;
   const effectiveBurstLimit = runtimeConfig.burstLimitPerMin || BURST_RATE_LIMIT;
 
-  // Step 4: Burst rate limit check (configurable req/min per user)
-  const burstRate = await timing.measure("ratelimit", () =>
-    checkRateLimit({
-      bucketKey: `api:search:ai:burst:${userId}`,
-      limit: effectiveBurstLimit,
-      windowSeconds: BURST_WINDOW_SECONDS,
-    }),
-  );
+  // Step 4: Burst rate limit + active CV ref + continuation session check in parallel
+  const querySessionHash = createHash("sha256")
+    .update(body.query.trim().toLowerCase(), "utf8")
+    .digest("hex")
+    .slice(0, 24);
+  const sessionBucketKey = `paid:ai-search:${userId}:${querySessionHash}`;
+  const isContinuationRequest = offset > 0 || body.overrides !== undefined;
+
+  const [burstRate, activeCvRef, isFreeSessionAction] = await Promise.all([
+    timing.measure("ratelimit", () =>
+      checkRateLimit({
+        bucketKey: `api:search:ai:burst:${userId}`,
+        limit: effectiveBurstLimit,
+        windowSeconds: BURST_WINDOW_SECONDS,
+      }),
+    ),
+    timing.measure("cvref", () => getActiveCvRefForUser(userId).catch(() => null)),
+    isContinuationRequest
+      ? timing
+          .measure("session_check", () => hasActiveRateLimitBucket(sessionBucketKey))
+          .catch(() => false)
+      : Promise.resolve(false),
+  ]);
 
   if (!burstRate.allowed) {
     return rateLimitExceededResponse(
@@ -212,11 +227,6 @@ export async function POST(req: Request) {
   let reservedBalance = 0;
   let refundedInfo: { refunded: true; creditBalance: number } | null = null;
   const spendIdempotencyKey = `ai:nl_search:${userId}:${requestId}`;
-  const querySessionHash = createHash("sha256")
-    .update(body.query.trim().toLowerCase(), "utf8")
-    .digest("hex")
-    .slice(0, 24);
-  const sessionBucketKey = `paid:ai-search:${userId}:${querySessionHash}`;
 
   const refundReservedSearch = async (reason: string): Promise<number> => {
     if (!reservedCredits) {
@@ -250,13 +260,11 @@ export async function POST(req: Request) {
       roleTerms: effectiveRoleTerms,
     } = mergeNlFiltersWithOverrides(parsed, body.overrides);
 
-    // Pagination ("Muat Lebih Banyak") & filter-chip edits on an already-paid query session stay free.
-    const isContinuationRequest = offset > 0 || body.overrides !== undefined;
-    const isFreeSessionAction = isContinuationRequest
-      ? await timing
-          .measure("session_check", () => hasActiveRateLimitBucket(sessionBucketKey))
-          .catch(() => false)
-      : false;
+    const cacheQuery = parsed.normalizedQuery || body.query;
+    let creditsReservationResult:
+      | { ok: true; balance: number }
+      | { ok: false; balance: number; required: number }
+      | null = null;
 
     if (!isFreeSessionAction && nlSearchCost > 0) {
       const reservation = await timing.measure("db.credits.reserve", () =>
@@ -273,57 +281,56 @@ export async function POST(req: Request) {
       );
 
       if (!reservation.ok) {
-        return apiError({
-          code: "INSUFFICIENT_CREDITS",
-          status: 402,
-          message: `Kredit kamu (${reservation.balance} kredit) belum cukup untuk Pencarian Pintar AI (${reservation.required} kredit).`,
-          requestId,
-          timing,
-          details: {
-            required: reservation.required,
-            balance: reservation.balance,
-          },
-        });
+        creditsReservationResult = {
+          ok: false,
+          balance: reservation.balance,
+          required: reservation.required,
+        };
+      } else {
+        reservedCredits = true;
+        reservedBalance = reservation.balance;
+        creditsReservationResult = { ok: true, balance: reservation.balance };
       }
-
-      reservedCredits = true;
-      reservedBalance = reservation.balance;
     } else {
       reservedBalance = await getCreditBalanceForUser(userId, { assumeVerified: true }).catch(
         () => 0,
       );
     }
 
-    const cacheQuery = parsed.normalizedQuery || body.query;
+    if (creditsReservationResult && !creditsReservationResult.ok) {
+      return apiError({
+        code: "INSUFFICIENT_CREDITS",
+        status: 402,
+        message: `Kredit kamu (${creditsReservationResult.balance} kredit) belum cukup untuk Pencarian Pintar AI (${creditsReservationResult.required} kredit).`,
+        requestId,
+        timing,
+        details: {
+          required: creditsReservationResult.required,
+          balance: creditsReservationResult.balance,
+        },
+      });
+    }
 
-    // Step 7: Query embedding with L1+L2 cache + active CV ref + iterative_scan capability
-    const [embedRes, activeCvRef, supportsIterativeScan]: [
-      EmbedSearchQueryResult,
-      ActiveUnlockedCvRef | null,
-      boolean,
-    ] = await Promise.all([
-      timing.measure("embed", async () => {
-        try {
-          return await embedSearchQueryWithCache({
-            query: cacheQuery,
-            sharedCache: postgresQueryEmbeddingCache,
-          });
-        } catch (err) {
-          const details = getSafeAiErrorDetails(err);
-          return {
-            embedding: null,
-            cacheHit: false,
-            usedVectorSearch: false,
-            degradedReason: "embedding_unavailable",
-            errorMessage: details.errorMessage,
-            httpStatus: details.httpStatus,
-            errorCode: details.errorCode,
-          };
-        }
-      }),
-      timing.measure("cvref", () => getActiveCvRefForUser(userId).catch(() => null)),
-      timing.measure("db_cap", () => resolveIterativeScanSupport()),
-    ]);
+    // Step 7: Query embedding with L1+L2 cache (only after credit check passes)
+    const embedRes: EmbedSearchQueryResult = await timing.measure("embed", async () => {
+      try {
+        return await embedSearchQueryWithCache({
+          query: cacheQuery,
+          sharedCache: postgresQueryEmbeddingCache,
+        });
+      } catch (err) {
+        const details = getSafeAiErrorDetails(err);
+        return {
+          embedding: null,
+          cacheHit: false,
+          usedVectorSearch: false,
+          degradedReason: "embedding_unavailable",
+          errorMessage: details.errorMessage,
+          httpStatus: details.httpStatus,
+          errorCode: details.errorCode,
+        };
+      }
+    });
 
     const activeUnlockedCvId = activeCvRef?.id ?? null;
 
@@ -369,57 +376,68 @@ export async function POST(req: Request) {
     let creditsCharged = reservedCredits ? nlSearchCost : 0;
     let creditsRefunded = 0;
 
+    const postSearchTasks: Promise<unknown>[] = [];
     // If we reserved credits for AI semantic search, but Gemini embedding failed completely, auto-refund!
     if (reservedCredits && !embedRes.usedVectorSearch) {
-      await refundReservedSearch(embedRes.degradedReason ?? "embedding_unavailable");
+      postSearchTasks.push(
+        refundReservedSearch(embedRes.degradedReason ?? "embedding_unavailable"),
+      );
       creditsCharged = 0;
       creditsRefunded = nlSearchCost;
     } else if (!isFreeSessionAction && embedRes.usedVectorSearch) {
       // Unlock 2h free pagination & filter-chip adjustments for this paid query
-      await setSessionBucket(sessionBucketKey, PAID_SEARCH_SESSION_TTL_SECONDS).catch(
-        () => undefined,
+      postSearchTasks.push(
+        setSessionBucket(sessionBucketKey, PAID_SEARCH_SESSION_TTL_SECONDS).catch(() => undefined),
       );
     }
 
     const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
     if (embedRes.usedVectorSearch && !embedRes.cacheHit) {
-      await timing.measure("log", () =>
-        recordAiUsageLog({
-          userId,
-          actionType: "nl_search",
-          status: "success",
-          latencyMs,
-          metadataJson: {
-            usedVectorSearch: searchResult.usedVectorSearch,
-            cacheHit: false,
-            relaxed: searchResult.relaxed,
-            resultCount: searchResult.items.length,
-            creditsCharged,
-          },
-        }).catch(() => undefined),
+      postSearchTasks.push(
+        timing.measure("log", () =>
+          recordAiUsageLog({
+            userId,
+            actionType: "nl_search",
+            status: "success",
+            latencyMs,
+            metadataJson: {
+              usedVectorSearch: searchResult.usedVectorSearch,
+              cacheHit: false,
+              relaxed: searchResult.relaxed,
+              resultCount: searchResult.items.length,
+              creditsCharged,
+            },
+          }).catch(() => undefined),
+        ),
       );
     } else if (!embedRes.usedVectorSearch) {
-      await timing.measure("log", () =>
-        recordAiUsageLog({
-          userId,
-          actionType: "nl_search",
-          status: "fallback",
-          latencyMs,
-          metadataJson: {
-            usedVectorSearch: searchResult.usedVectorSearch,
-            cacheHit: embedRes.cacheHit,
-            relaxed: searchResult.relaxed,
-            resultCount: searchResult.items.length,
-            degradedReason: embedRes.degradedReason ?? "vector_unavailable",
-            creditsRefunded,
-            ...(embedRes.errorMessage ? { errorMessage: embedRes.errorMessage } : {}),
-            ...(embedRes.httpStatus !== null && embedRes.httpStatus !== undefined
-              ? { httpStatus: embedRes.httpStatus }
-              : {}),
-            ...(embedRes.errorCode ? { errorCode: embedRes.errorCode } : {}),
-          },
-        }).catch(() => undefined),
+      postSearchTasks.push(
+        timing.measure("log", () =>
+          recordAiUsageLog({
+            userId,
+            actionType: "nl_search",
+            status: "fallback",
+            latencyMs,
+            metadataJson: {
+              usedVectorSearch: searchResult.usedVectorSearch,
+              cacheHit: embedRes.cacheHit,
+              relaxed: searchResult.relaxed,
+              resultCount: searchResult.items.length,
+              degradedReason: embedRes.degradedReason ?? "vector_unavailable",
+              creditsRefunded,
+              ...(embedRes.errorMessage ? { errorMessage: embedRes.errorMessage } : {}),
+              ...(embedRes.httpStatus !== null && embedRes.httpStatus !== undefined
+                ? { httpStatus: embedRes.httpStatus }
+                : {}),
+              ...(embedRes.errorCode ? { errorCode: embedRes.errorCode } : {}),
+            },
+          }).catch(() => undefined),
+        ),
       );
+    }
+
+    if (postSearchTasks.length > 0) {
+      await Promise.all(postSearchTasks);
     }
 
     const totalAvailable = Math.min(

@@ -310,3 +310,17 @@ Catatan teknis proses pembangunan LamarIn per milestone (*Role Prompting*, itera
   - `pnpm typecheck` (`4/4` paket): **lulus tanpa error**.
   - `pnpm test` (`60` file, `687` tests: `174` db termasuk `migration-security.test.ts`, `86` ai, `117` scraper, `310` web termasuk `perf-seo-routes.test.ts`): **seluruhnya lulus**.
   - `pnpm build` (`Next.js 16.5.0` Turbopack): **sukses** (`/robots.txt` static, `/sitemap.xml` dynamic).
+
+---
+
+## Pembaruan — Optimasi Concurrency, Non-Blocking Pooler, Auth JWKS, & Scaling Indeks (`2026-12-11`)
+- **Ringkasan Perubahan:**
+  - **Pooler & Transaksi Non-Blocking (`packages/db/src/client.ts`):** Menghapus mutex serial `txMutexTail` / `runWithTxMutex`, menaikkan `max` pooler baca menjadi `5` (`max_pipeline: 0`), dan membuka pooler transaksi terpisah `max: 5` dengan `prepare: false, max_pipeline: 1` agar hingga 5 transaksi per instance Fluid Compute berjalan paralel di Supavisor `:6543` tanpa deadlock pipelining ataupun `UNSAFE_TRANSACTION`. Uji konkurensi langsung `6` transaksi paralel (`SELECT set_config(...)` + `pg_sleep(0.05)`) ke DB produksi selesai dalam `582 ms` (`0` error).
+  - **Single-Round-Trip GUC & Indeks Scaling (`packages/db/src/repositories/ai-search.ts`, `packages/db/drizzle/0014_concurrency_and_scaling_indexes.sql`, `packages/db/src/schema/index.ts`, `packages/db/src/repositories/profiles.ts`):** Mengkonsolidasikan `3` panggilan `SET LOCAL` per pass vector search menjadi `1` `SELECT set_config(..., true)`, menambah `profiles.banned_until` + trigger sinkronisasi `auth.users`, serta menerapkan 5 indeks scaling ke DB produksi (`idx_jobs_active_cluster_work_mode_keyset`, `idx_jobs_active_work_mode_vector`, `idx_cv_profiles_user_unlocked`, `idx_credit_referrals_invitee`, `idx_mission_submissions_user_mission_created`). `EXPLAIN (ANALYZE, BUFFERS)` query `category_cluster = 'software-it' AND work_mode = 'remote'` turun dari **`332.566 ms` → `11.957 ms`**.
+  - **Auth Fast Path Lokal JWKS (`apps/web/src/lib/auth/index.ts`):** Menggunakan `supabase.auth.getClaims()` (`ES256` JWKS lokal tanpa HTTP round-trip ke Supabase Auth) dengan fallback otomatis ke `supabase.auth.getUser()`, sambil tetap memverifikasi `profile.bannedUntil` dan `profile.emailVerifiedAt` dari PostgreSQL.
+  - **Collapse Query Kredit & Paralelisasi `/api/search/ai` (`packages/db/src/repositories/credits.ts`, `apps/web/src/app/api/search/ai/route.ts`):** Menambah fast path baca-saja tanpa `FOR UPDATE` di `getCreditOverviewForUser` dan menggabung 4 lookup profil/CV/referral menjadi 1 query (`7` query paralel vs `1 + 9` sebelumnya), serta memparalelkan langkah `[auth, runtimeConfig, supportsIterativeScan]`, `[burstRate, activeCvRef, isFreeSessionAction]`, dan post-search `[refund/setSessionBucket, recordAiUsageLog]` di `POST /api/search/ai`.
+- **Verifikasi:**
+  - `pnpm lint` (`biome check .`, `404` file): **0 error**.
+  - `pnpm typecheck` (`4/4` paket): **lulus tanpa error**.
+  - `pnpm test` (`61` file, `691` tests: `175` db termasuk `client.test.ts`, `ai-search.test.ts`, `migration-security.test.ts`; `86` ai; `117` scraper; `313` web termasuk `auth-session.test.ts` & `perf-seo-routes.test.ts`): **seluruhnya lulus**.
+  - `pnpm --filter @lamarin/db db:migrate`: **`0014_concurrency_and_scaling_indexes.sql` diterapkan (`applied=1, warnings=0`)**.

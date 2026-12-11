@@ -29,45 +29,120 @@ export const getAuthSessionContext = cache(async (): Promise<AuthSessionContext 
 
   try {
     const supabase = await createServerSupabaseClient();
-    const { data, error } = await supabase.auth.getUser();
-    if (error || !data.user) {
-      return null;
+
+    let userId: string | null = null;
+    let email = "";
+    let emailConfirmedAt: string | null = null;
+    let metadata: Record<string, unknown> | null = null;
+    let authBannedUntilMs = Number.NaN;
+
+    const authClient = supabase.auth as unknown as {
+      getClaims?: () => Promise<{
+        data?: { claims?: Record<string, unknown> | null } | null;
+        error?: unknown;
+      }>;
+      getUser: () => Promise<{
+        data: {
+          user: {
+            id: string;
+            email?: string | null;
+            email_confirmed_at?: string | null;
+            banned_until?: string | null;
+            user_metadata?: unknown;
+          } | null;
+        };
+        error: unknown;
+      }>;
+    };
+
+    // Fast path: local asymmetric JWKS verification (0 network round-trips to Supabase Auth).
+    // Falls back to getUser() when getClaims() is unavailable (e.g. unit test mocks) or fails.
+    if (typeof authClient.getClaims === "function") {
+      try {
+        const claimsRes = await authClient.getClaims();
+        const claims = claimsRes?.data?.claims;
+        if (
+          !claimsRes?.error &&
+          claims &&
+          typeof claims.sub === "string" &&
+          claims.sub.length > 0
+        ) {
+          userId = claims.sub;
+          email = typeof claims.email === "string" ? claims.email : "";
+          const rawMetadata = claims.user_metadata;
+          metadata =
+            rawMetadata && typeof rawMetadata === "object"
+              ? (rawMetadata as Record<string, unknown>)
+              : null;
+          if (typeof claims.email_confirmed_at === "string") {
+            emailConfirmedAt = claims.email_confirmed_at;
+          }
+        }
+      } catch {
+        // Fall through to getUser() below.
+      }
     }
 
-    const user = data.user;
-    if (typeof user.banned_until === "string" && user.banned_until.trim().length > 0) {
-      const bannedUntilMs = Date.parse(user.banned_until);
-      if (Number.isFinite(bannedUntilMs) && bannedUntilMs > Date.now()) {
+    if (!userId) {
+      const { data, error } = await authClient.getUser();
+      if (error || !data.user) {
         return null;
       }
+
+      const user = data.user;
+      userId = user.id;
+      email = user.email ?? "";
+      emailConfirmedAt = user.email_confirmed_at ?? null;
+      metadata =
+        user.user_metadata && typeof user.user_metadata === "object"
+          ? (user.user_metadata as Record<string, unknown>)
+          : null;
+      if (typeof user.banned_until === "string" && user.banned_until.trim().length > 0) {
+        authBannedUntilMs = Date.parse(user.banned_until);
+      }
+    }
+
+    if (Number.isFinite(authBannedUntilMs) && authBannedUntilMs > Date.now()) {
+      return null;
     }
 
     let role: ProfileRole = "user";
     let profileFullName: string | null | undefined;
+    let profileEmailVerifiedAt: Date | null | undefined;
+    let profileBannedUntil: Date | null | undefined;
     try {
-      const profile = await getUserProfileRole(user.id);
+      const profile = await getUserProfileRole(userId);
       if (profile) {
         role = profile.role;
         profileFullName = profile.fullName;
+        profileEmailVerifiedAt = profile.emailVerifiedAt;
+        profileBannedUntil = profile.bannedUntil;
       }
     } catch {
       // Allow public SSR pages to render with default "user" role if local DB is unavailable.
       role = "user";
     }
 
-    const metadata =
-      user.user_metadata && typeof user.user_metadata === "object"
-        ? (user.user_metadata as Record<string, unknown>)
-        : null;
+    if (profileBannedUntil instanceof Date && profileBannedUntil.getTime() > Date.now()) {
+      return null;
+    }
+
+    const effectiveEmailConfirmedAt =
+      profileEmailVerifiedAt !== undefined
+        ? profileEmailVerifiedAt
+          ? profileEmailVerifiedAt.toISOString()
+          : null
+        : emailConfirmedAt;
+
     const rawFullName =
       profileFullName !== undefined ? profileFullName : (metadata?.full_name ?? metadata?.name);
     const rawAvatarUrl = metadata?.avatar_url ?? metadata?.picture;
 
     return {
-      userId: user.id,
-      email: user.email ?? "",
-      emailConfirmedAt: user.email_confirmed_at ?? null,
-      isVerified: Boolean(user.email_confirmed_at),
+      userId,
+      email,
+      emailConfirmedAt: effectiveEmailConfirmedAt,
+      isVerified: Boolean(effectiveEmailConfirmedAt),
       role,
       fullName:
         typeof rawFullName === "string" && rawFullName.trim().length > 0

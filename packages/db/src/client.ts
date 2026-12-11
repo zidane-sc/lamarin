@@ -138,7 +138,6 @@ type DbClientCache = {
   directSql?: Sql;
   directTxSql?: Sql;
   directDb?: Database;
-  txMutexTail?: Promise<void>;
 };
 
 const globalForDb = globalThis as typeof globalThis & {
@@ -179,20 +178,6 @@ function createPgClient(url: string, options: CreatePgClientOptions): Sql {
   });
 }
 
-async function runWithTxMutex<T>(fn: () => Promise<T>): Promise<T> {
-  const cache = getCache();
-  const previous = cache.txMutexTail ?? Promise.resolve();
-  const run = previous.then(
-    () => fn(),
-    () => fn(),
-  );
-  cache.txMutexTail = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
-
 function attachSafePoolerBegin(
   sqlClient: Sql,
   url: string,
@@ -200,16 +185,18 @@ function attachSafePoolerBegin(
 ): void {
   // postgres@3.4.10 skips `onexecute` inside `sql.begin()` whenever `max_pipeline: 0` is set
   // (`sent.length < max_pipeline` short-circuits `0 < 0`), throwing `UNSAFE_TRANSACTION` when `max > 1`.
-  // Delegate `begin()` lazily to a dedicated `max: 1` pooler connection serialized by an in-process
-  // mutex so neither regular queries (`max_pipeline: 0`) nor concurrent transactions ever pipeline
-  // `Parse+Describe+Flush` behind `Sync` on PgBouncer/Supavisor `:6543`.
+  // Delegate `begin()` lazily to a dedicated pooler transaction client (`max: 5`, `max_pipeline: 1`,
+  // `prepare: false`). Because `begin()` moves each active connection into `reserved` until
+  // COMMIT/ROLLBACK and `max_pipeline: 1` enables `onexecute` without wire pipelining, up to 5
+  // concurrent transactions run in parallel without blocking one another or deadlocking PgBouncer `:6543`.
   const getOrCreateTxSql = (): Sql => {
     const cache = getCache();
     let txSql = cache[cacheKey];
     if (!txSql) {
       txSql = createPgClient(url, {
-        max: 1,
+        max: 5,
         prepare: false,
+        maxPipeline: 1,
       });
       if (txSql.options) {
         drizzle({ client: txSql, schema });
@@ -222,11 +209,10 @@ function attachSafePoolerBegin(
   Object.defineProperty(sqlClient, "begin", {
     configurable: true,
     writable: true,
-    value: (...args: unknown[]) =>
-      runWithTxMutex(() => {
-        const txSql = getOrCreateTxSql();
-        return (txSql.begin as (...beginArgs: unknown[]) => Promise<unknown>)(...args);
-      }),
+    value: (...args: unknown[]) => {
+      const txSql = getOrCreateTxSql();
+      return (txSql.begin as (...beginArgs: unknown[]) => Promise<unknown>)(...args);
+    },
   });
 }
 
@@ -259,9 +245,8 @@ export function getPgClient(mode: "pooler" | "direct" = "pooler"): Sql {
     if (!url) {
       throw new Error("Missing DATABASE_URL environment variable");
     }
-    const isProdOrServerless = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
     cache.poolerSql = createPgClient(url, {
-      max: isProdOrServerless ? 3 : 5,
+      max: 5,
       prepare: false,
       maxPipeline: 0,
     });
