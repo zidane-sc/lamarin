@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       portal:
-        description: "Optional comma-separated portal keys or 'all' (default/cron runs 7 GHA portals; foundit & jobstreet run on schomeserver)"
+        description: "Optional comma-separated portal keys or 'all' (default/cron runs 6 GHA portals; foundit, jobstreet & glints run on schomeserver)"
         required: false
         default: ""
         type: string
@@ -132,8 +132,8 @@ jobs:
             elif [ -n "$PORTAL_VAL" ]; then
               pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=$PORTAL_VAL" $EXTRA_FLAGS
             else
-              # Default cron/dispatch skips foundit & jobstreet (both run dynamically on schomeserver)
-              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=karirhub,kalibrr,dealls,glints,techinasia,pintarnya,kitalulus" $EXTRA_FLAGS
+              # Default cron/dispatch skips foundit, jobstreet & glints (all 3 run dynamically on schomeserver)
+              pnpm --filter @lamarin/scraper scrape "--limit=$LIMIT_VAL" "--triggered-by=$TRIGGERED_BY" "--portal=karirhub,kalibrr,dealls,techinasia,pintarnya,kitalulus" $EXTRA_FLAGS
             fi
             pnpm --filter @lamarin/scraper reembed --limit=5000
             pnpm --filter @lamarin/scraper housekeeping

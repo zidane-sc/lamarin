@@ -1,6 +1,11 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import * as cheerio from "cheerio";
 import { z } from "zod";
-import { isOutOfScopeJobListing } from "../normalizer/classifier";
+import { isForeignLocationJob, isOutOfScopeJobListing } from "../normalizer/classifier";
 import { PORTAL_HOST_ALLOWLIST, politeFetch, redactScraperErrorMessage } from "../polite-http";
 import type {
   AdapterFetchOptions,
@@ -8,7 +13,81 @@ import type {
   JobScraperAdapter,
   RawScrapedJob,
 } from "../types";
-import { clampAdapterLimit, firstNonEmpty, sanitizeSlugSegment } from "./shared";
+import { clampAdapterLimit, firstNonEmpty, MAX_PER_COMPANY_PER_PORTAL, sanitizeSlugSegment } from "./shared";
+
+const execFileAsync = promisify(execFile);
+
+const DEFAULT_GLINTS_PLAYWRIGHT_TIMEOUT_MS = 40 * 60 * 1000;
+const DEFAULT_GLINTS_PYTHON_BIN_CANDIDATES = [
+  process.env.GLINTS_PYTHON_BIN,
+  process.env.VIRTUAL_ENV ? path.join(process.env.VIRTUAL_ENV, "bin", "python") : undefined,
+  "/home/schomeserver/job-scraper-test/.venv/bin/python",
+  "python3",
+] as const;
+
+const glintsHarvestItemSchema = z.object({
+  externalId: z.string().min(1),
+  sourceUrl: z.string().url(),
+  title: z.string().min(1),
+  companyName: z.string().min(1),
+  companyLogoUrl: z.string().optional().nullable(),
+  locationRaw: z.string().optional().nullable(),
+  salaryText: z.string().optional().nullable(),
+  workTypeText: z.string().optional().nullable(),
+  workModeHint: z.string().optional().nullable(),
+  categoryHint: z.string().optional().nullable(),
+  descriptionRaw: z.string().min(10),
+  postedAt: z.string().optional().nullable(),
+  isFeatured: z.boolean().optional(),
+});
+
+const glintsHarvestEnvelopeSchema = z.object({
+  status: z.enum(["success", "partial", "failed"]),
+  warnings: z.array(z.string()).default([]),
+  errorSummary: z.string().nullable().default(null),
+  jobs: z.array(glintsHarvestItemSchema).default([]),
+});
+
+export interface GlintsAdapterDeps {
+  runHarvester?: (options: { limit: number; timeoutMs: number }) => Promise<string>;
+}
+
+function resolveGlintsPythonBin(): string {
+  for (const candidate of DEFAULT_GLINTS_PYTHON_BIN_CANDIDATES) {
+    if (!candidate) continue;
+    const trimmed = candidate.trim();
+    if (!trimmed) continue;
+    if (trimmed.includes(path.sep)) {
+      if (existsSync(trimmed)) return trimmed;
+    } else {
+      return trimmed;
+    }
+  }
+  return "python3";
+}
+
+function resolveGlintsScriptPath(): string {
+  const custom = process.env.GLINTS_PLAYWRIGHT_SCRIPT?.trim();
+  if (custom) return custom;
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(currentDir, "../../scripts/glints_playwright_harvest.py");
+}
+
+export async function runDefaultGlintsHarvester(options: {
+  limit: number;
+  timeoutMs: number;
+}): Promise<string> {
+  const pythonBin = resolveGlintsPythonBin();
+  const scriptPath = resolveGlintsScriptPath();
+  if (!existsSync(scriptPath)) {
+    throw new Error(`Glints Playwright script not found at ${scriptPath}`);
+  }
+  const { stdout } = await execFileAsync(pythonBin, [scriptPath, `--limit=${options.limit}`], {
+    timeout: options.timeoutMs,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  return stdout;
+}
 
 const CHALLENGE_MARKERS = [
   "cf-browser-verification",
@@ -824,19 +903,112 @@ const GLINTS_LIVE_ENDPOINTS: ReadonlyArray<{ url: string; internshipOnly?: boole
   { url: "https://glints.com/id/opportunities/jobs/explore?country=ID&keyword=Bali" },
 ];
 
-export const glintsAdapter: JobScraperAdapter = {
-  portal: "glints",
-  displayName: "Glints",
-  allowedHosts: PORTAL_HOST_ALLOWLIST.glints,
+export function createGlintsAdapter(deps: GlintsAdapterDeps = {}): JobScraperAdapter {
+  const runHarvester = deps.runHarvester ?? runDefaultGlintsHarvester;
 
-  async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
-    const limit = clampAdapterLimit(options.limit);
-    const maxCompanyPerPortal = limit > 250 ? 12 : MAX_GLINTS_PER_COMPANY;
+  return {
+    portal: "glints",
+    displayName: "Glints",
+    allowedHosts: PORTAL_HOST_ALLOWLIST.glints,
+
+    async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
+      const limit = clampAdapterLimit(options.limit);
+
+      if (!options.fetchImpl) {
+        const timeoutMs =
+          options.timeoutMs && options.timeoutMs > 60_000
+            ? options.timeoutMs
+            : DEFAULT_GLINTS_PLAYWRIGHT_TIMEOUT_MS;
+        try {
+          const stdout = await runHarvester({ limit: Math.min(limit, 6500), timeoutMs });
+          const parsedJson: unknown = JSON.parse(stdout);
+          const envelope = glintsHarvestEnvelopeSchema.safeParse(parsedJson);
+          if (!envelope.success) {
+            return {
+              jobs: [],
+              status: "failed",
+              warnings: ["Glints Playwright harvester returned invalid JSON payload"],
+              errorSummary: "Glints Playwright harvester output schema mismatch",
+            };
+          }
+          const data = envelope.data;
+          const warnings = [...data.warnings];
+          const jobs: RawScrapedJob[] = [];
+          const seenIds = new Set<string>();
+          const companyCounts = new Map<string, number>();
+
+          for (const item of data.jobs) {
+            if (jobs.length >= limit) break;
+            const externalId = item.externalId.trim();
+            const title = item.title.trim();
+            const companyName = item.companyName.trim();
+            if (!externalId || !title || !companyName || seenIds.has(externalId)) continue;
+            const locationRaw = item.locationRaw?.trim() || "Indonesia";
+            if (
+              isForeignLocationJob({ sourcePortal: "glints", locationRaw }) ||
+              isOutOfScopeJobListing({ title, categoryHint: item.categoryHint ?? null })
+            ) {
+              continue;
+            }
+            const companyKey = companyName.toLowerCase();
+            const currentCount = companyCounts.get(companyKey) ?? 0;
+            if (currentCount >= MAX_PER_COMPANY_PER_PORTAL) continue;
+
+            seenIds.add(externalId);
+            companyCounts.set(companyKey, currentCount + 1);
+            const parsedDate = item.postedAt ? Date.parse(item.postedAt) : Number.NaN;
+            jobs.push({
+              sourcePortal: "glints",
+              externalId,
+              sourceUrl: item.sourceUrl,
+              title,
+              companyName,
+              companyLogoUrl:
+                item.companyLogoUrl && /^https?:\/\//i.test(item.companyLogoUrl)
+                  ? item.companyLogoUrl
+                  : null,
+              locationRaw,
+              descriptionRaw: item.descriptionRaw.trim(),
+              workModeHint: item.workModeHint?.trim() || null,
+              employmentTypeHint: item.workTypeText?.trim() || null,
+              categoryHint: item.categoryHint?.trim() || null,
+              salaryText: item.salaryText?.trim() || null,
+              postedAt: Number.isFinite(parsedDate) ? new Date(Math.min(parsedDate, Date.now())) : null,
+              isFeatured: Boolean(item.isFeatured),
+            });
+          }
+
+          if (jobs.length === 0) {
+            return {
+              jobs: [],
+              status: "failed",
+              warnings,
+              errorSummary: data.errorSummary ?? "Glints harvested 0 eligible jobs",
+            };
+          }
+          return {
+            jobs,
+            status: data.status === "failed" ? "partial" : data.status,
+            warnings,
+            errorSummary: data.errorSummary ?? undefined,
+          };
+        } catch (error) {
+          const message = redactScraperErrorMessage(error);
+          return {
+            jobs: [],
+            status: "failed",
+            warnings: [`Glints Playwright harvester failed: ${message}`],
+            errorSummary: `Glints failed (${message})`,
+          };
+        }
+      }
+
+      const maxCompanyPerPortal = limit > 250 ? 12 : MAX_GLINTS_PER_COMPANY;
     const internQuota = Math.min(limit, Math.max(15, Math.ceil(limit * 0.45)));
     const defaultEndpoint: { url: string; internshipOnly?: boolean } = {
       url: "https://glints.com/id/opportunities/jobs/explore?country=ID",
     };
-    const endpointsToTry = options.fetchImpl ? [defaultEndpoint] : [...GLINTS_LIVE_ENDPOINTS];
+    const endpointsToTry = [defaultEndpoint];
     const collectedJobs: RawScrapedJob[] = [];
     const seenIds = new Set<string>();
     const companyTotals = new Map<string, number>();
@@ -972,4 +1144,7 @@ export const glintsAdapter: JobScraperAdapter = {
       };
     }
   },
-};
+  };
+}
+
+export const glintsAdapter = createGlintsAdapter();

@@ -172,7 +172,7 @@ export function createJobstreetAdapter(deps: JobstreetAdapterDeps = {}): JobScra
     allowedHosts: PORTAL_HOST_ALLOWLIST.jobstreet,
 
     async fetchJobs(options: AdapterFetchOptions): Promise<AdapterFetchResult> {
-      const limit = Math.min(clampAdapterLimit(options.limit), 3000);
+      const limit = Math.min(clampAdapterLimit(options.limit), 6500);
       const timeoutMs =
         options.timeoutMs && options.timeoutMs > 60_000
           ? options.timeoutMs
