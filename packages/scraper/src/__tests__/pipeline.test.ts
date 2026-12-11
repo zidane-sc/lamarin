@@ -417,6 +417,7 @@ describe("scraper pipeline & deduplication", () => {
       foundit: 0,
       pintarnya: 0,
       kitalulus: 0,
+      jobstreet: 0,
     };
     const store = createMockStore({
       countActiveJobs: vi.fn(async (portal: PortalKey) => activeCountByPortal[portal]),

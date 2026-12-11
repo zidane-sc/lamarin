@@ -138,4 +138,26 @@ describe("schedule-gate randomized daily scheduler", () => {
     expect(decision.shouldRun).toBe(true);
     expect(decision.isFallbackSlot).toBe(true);
   });
+
+  it("passes scoped portals into hasCronRunSince for external runners like foundit and jobstreet", async () => {
+    let seenPortals: readonly string[] | undefined;
+    const decision = await evaluateDailyScheduleGate(
+      {
+        slotsUtc: [17, 21, 2, 6, 13],
+        maxJitterMinutes: 45,
+        portals: ["foundit"],
+        now: new Date("2026-12-11T09:00:00.000Z"),
+      },
+      {
+        hasCronRunSince: async (_since, portals) => {
+          seenPortals = portals;
+          return true;
+        },
+      },
+    );
+
+    expect(seenPortals).toEqual(["foundit"]);
+    expect(decision.shouldRun).toBe(false);
+    expect(decision.reason).toBe("already_ran_today");
+  });
 });

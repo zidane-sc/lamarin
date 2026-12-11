@@ -122,6 +122,8 @@ const PORTAL_DESCRIPTIONS: Readonly<Record<(typeof PORTAL_KEYS)[number], string>
     "Lowongan kerja lokal Indonesia untuk bidang administrasi, keuangan, pemasaran kreatif, dan IT dengan transparansi gaji.",
   kitalulus:
     "Lowongan aktif lintas kota Indonesia untuk peran digital, operasional bisnis, keuangan, dan spesialis.",
+  jobstreet:
+    "Salah satu portal lowongan kerja terbesar di Asia Tenggara untuk posisi teknologi, korporat, dan spesialis di Indonesia.",
 };
 
 const HITL_PRINCIPLES = [

@@ -4,6 +4,7 @@ export {
   founditAdapter,
   glintsAdapter,
   isPortalKey,
+  jobstreetAdapter,
   kalibrrAdapter,
   karirhubAdapter,
   kitalulusAdapter,

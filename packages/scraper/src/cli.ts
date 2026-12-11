@@ -73,6 +73,7 @@ export type ParsedCliInvocation =
       maxJitterMinutes: number;
       applyJitter: boolean;
       dryRun: boolean;
+      portals: PortalKey[];
     };
 
 export interface CliDependencies {
@@ -208,6 +209,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
   }
 
   if (wantsGate) {
+    const portalRaw = getFlagValue(args, "--portal");
+    const portals = portalRaw ? parsePortalList(portalRaw) : [];
     return {
       command: "gate",
       slotsUtc: parseSlotsFlag(getFlagValue(args, "--slots")),
@@ -218,6 +221,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliInvocation {
       ),
       applyJitter: hasFlag(args, "--apply-jitter"),
       dryRun: hasFlag(args, "--dry-run"),
+      portals,
     };
   }
 
@@ -413,6 +417,7 @@ export async function runCli(
       {
         slotsUtc: parsed.slotsUtc,
         maxJitterMinutes: parsed.maxJitterMinutes,
+        portals: parsed.portals.length > 0 ? parsed.portals : undefined,
       },
       gateDeps,
     );

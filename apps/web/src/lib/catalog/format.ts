@@ -75,6 +75,7 @@ export const PORTAL_KEYS = [
   "foundit",
   "pintarnya",
   "kitalulus",
+  "jobstreet",
 ] as const;
 
 export type CatalogPortalKey = (typeof PORTAL_KEYS)[number];
@@ -170,6 +171,7 @@ export const PORTAL_LABELS: Readonly<Record<string, string>> = {
   foundit: "Foundit",
   pintarnya: "Pintarnya",
   kitalulus: "KitaLulus",
+  jobstreet: "JobStreet",
   manual: "Kurasi LamarIn",
   partner: "Partner LamarIn",
 };

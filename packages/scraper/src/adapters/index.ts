@@ -2,6 +2,7 @@ import { type JobScraperAdapter, PORTAL_KEYS, type PortalKey } from "../types";
 import { deallsAdapter } from "./dealls";
 import { founditAdapter } from "./foundit";
 import { glintsAdapter } from "./glints";
+import { jobstreetAdapter } from "./jobstreet";
 import { kalibrrAdapter } from "./kalibrr";
 import { karirhubAdapter } from "./karirhub";
 import { kitalulusAdapter } from "./kitalulus";
@@ -17,6 +18,7 @@ export const ADAPTERS: Readonly<Record<PortalKey, JobScraperAdapter>> = {
   foundit: founditAdapter,
   pintarnya: pintarnyaAdapter,
   kitalulus: kitalulusAdapter,
+  jobstreet: jobstreetAdapter,
 };
 
 const PORTAL_SET = new Set<string>(PORTAL_KEYS);
@@ -57,6 +59,7 @@ export {
   deallsAdapter,
   founditAdapter,
   glintsAdapter,
+  jobstreetAdapter,
   kalibrrAdapter,
   karirhubAdapter,
   kitalulusAdapter,

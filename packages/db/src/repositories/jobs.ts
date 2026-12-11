@@ -2017,6 +2017,7 @@ interface RawFacetRow {
   foundit: number;
   pintarnya: number;
   kitalulus: number;
+  jobstreet: number;
   withSalaryCount?: number;
   topCitiesJson: Array<{ city: string; count: number }> | string;
 }
@@ -2070,6 +2071,7 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         count(*) FILTER (WHERE 'foundit' = ANY(source_portals))::int AS "foundit",
         count(*) FILTER (WHERE 'pintarnya' = ANY(source_portals))::int AS "pintarnya",
         count(*) FILTER (WHERE 'kitalulus' = ANY(source_portals))::int AS "kitalulus",
+        count(*) FILTER (WHERE 'jobstreet' = ANY(source_portals))::int AS "jobstreet",
         count(*) FILTER (WHERE (salary_min IS NOT NULL OR salary_max IS NOT NULL) AND NOT (source_portal = 'kalibrr' AND upper(salary_currency) = 'PHP') AND NOT (upper(salary_currency) = 'IDR' AND COALESCE(salary_max, salary_min, 0) < 100000))::int AS "withSalaryCount"
       FROM base_active
     ),
@@ -2133,6 +2135,7 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
         foundit: 0,
         pintarnya: 0,
         kitalulus: 0,
+        jobstreet: 0,
       },
       withSalaryCount: 0,
       topCities: [],
@@ -2191,6 +2194,7 @@ export async function getCatalogFacets(): Promise<CatalogFacetsDto> {
       foundit: row.foundit,
       pintarnya: row.pintarnya,
       kitalulus: row.kitalulus,
+      jobstreet: row.jobstreet,
     },
     withSalaryCount: row.withSalaryCount ?? 0,
     topCities,

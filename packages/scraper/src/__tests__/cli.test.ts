@@ -100,16 +100,24 @@ describe("scraper CLI argument parsing and dispatch", () => {
       maxJitterMinutes: DEFAULT_MAX_JITTER_MINUTES,
       applyJitter: false,
       dryRun: false,
+      portals: [],
     });
 
     expect(
-      parseCliArgs(["gate", "--slots=23,7,16", "--max-jitter-minutes=20", "--apply-jitter"]),
+      parseCliArgs([
+        "gate",
+        "--slots=23,7,16",
+        "--max-jitter-minutes=20",
+        "--portal=foundit,jobstreet",
+        "--apply-jitter",
+      ]),
     ).toEqual({
       command: "gate",
       slotsUtc: [23, 7, 16],
       maxJitterMinutes: 20,
       applyJitter: true,
       dryRun: false,
+      portals: ["foundit", "jobstreet"],
     });
 
     const sleepFn = vi.fn(async () => undefined);

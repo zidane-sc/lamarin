@@ -60,6 +60,7 @@ const adminJobPatchSchema = z
         "foundit",
         "pintarnya",
         "kitalulus",
+        "jobstreet",
         "manual",
         "partner",
       ])

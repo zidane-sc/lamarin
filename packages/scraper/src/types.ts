@@ -28,7 +28,8 @@ export type PortalKey =
   | "dealls"
   | "foundit"
   | "pintarnya"
-  | "kitalulus";
+  | "kitalulus"
+  | "jobstreet";
 
 export const PORTAL_KEYS: readonly PortalKey[] = [
   "karirhub",
@@ -39,6 +40,7 @@ export const PORTAL_KEYS: readonly PortalKey[] = [
   "foundit",
   "pintarnya",
   "kitalulus",
+  "jobstreet",
 ] as const;
 
 export interface Logger {

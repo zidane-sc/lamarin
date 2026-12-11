@@ -21,10 +21,11 @@ export interface ScheduleGateOptions {
   maxJitterMinutes?: number;
   seed?: string;
   now?: Date;
+  portals?: readonly string[];
 }
 
 export interface ScheduleGateDependencies {
-  hasCronRunSince?: (sinceUtc: Date) => Promise<boolean>;
+  hasCronRunSince?: (sinceUtc: Date, portals?: readonly string[]) => Promise<boolean>;
   randomFn?: () => number;
 }
 
@@ -152,7 +153,12 @@ const GHA_SCHEDULE_CORE_PORTALS = [
   "kitalulus",
 ] as const;
 
-export async function hasDbCronRunSince(sinceUtc: Date): Promise<boolean> {
+export async function hasDbCronRunSince(
+  sinceUtc: Date,
+  portals?: readonly string[],
+): Promise<boolean> {
+  const targetPortals =
+    portals && portals.length > 0 ? [...portals] : [...GHA_SCHEDULE_CORE_PORTALS];
   const sql = getPgClient("direct");
   try {
     const rows = await sql<{ exists: boolean }[]>`
@@ -161,7 +167,7 @@ export async function hasDbCronRunSince(sinceUtc: Date): Promise<boolean> {
         FROM public.scrape_runs
         WHERE triggered_by = 'cron'
           AND status IN ('success', 'partial', 'running')
-          AND source_portal = ANY(${[...GHA_SCHEDULE_CORE_PORTALS]}::text[])
+          AND source_portal = ANY(${targetPortals}::text[])
           AND started_at >= ${sinceUtc.toISOString()}::timestamptz
       ) AS exists
     `;
@@ -183,11 +189,16 @@ export async function evaluateDailyScheduleGate(
     options.maxJitterMinutes >= 0
       ? Math.floor(options.maxJitterMinutes)
       : DEFAULT_MAX_JITTER_MINUTES;
+  const scopedPortals =
+    options.portals && options.portals.length > 0
+      ? options.portals.map((p) => p.trim().toLowerCase()).filter(Boolean)
+      : undefined;
   const seed =
     options.seed?.trim() ||
     process.env.SCRAPE_JITTER_SEED?.trim() ||
-    process.env.GITHUB_REPOSITORY?.trim() ||
-    "lamarin-schedule-gate";
+    (scopedPortals && scopedPortals.length > 0
+      ? `lamarin-gate:${scopedPortals.join(",")}`
+      : process.env.GITHUB_REPOSITORY?.trim() || "lamarin-schedule-gate");
   const randomFn = deps.randomFn ?? Math.random;
   const hasCronRunSince = deps.hasCronRunSince ?? hasDbCronRunSince;
 
@@ -198,7 +209,7 @@ export async function evaluateDailyScheduleGate(
   const targetSlotIndex = selectDeterministicDailySlotIndex(wibDateKey, orderedSlots.length, seed);
   const targetSlot = orderedSlots[targetSlotIndex] ?? (orderedSlots[0] as ScheduleSlotInfo);
 
-  const alreadyRan = await hasCronRunSince(dayStartUtc);
+  const alreadyRan = await hasCronRunSince(dayStartUtc, scopedPortals);
   if (alreadyRan) {
     return {
       shouldRun: false,

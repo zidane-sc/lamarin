@@ -4,6 +4,7 @@ import {
   deallsAdapter,
   founditAdapter,
   glintsAdapter,
+  jobstreetAdapter,
   kalibrrAdapter,
   karirhubAdapter,
   kitalulusAdapter,
@@ -11,6 +12,7 @@ import {
   pintarnyaAdapter,
   techinasiaAdapter,
 } from "../adapters/index";
+import { createJobstreetAdapter } from "../adapters/jobstreet";
 import { clampAdapterLimit, isIndonesiaEligibleRemoteLocation } from "../adapters/shared";
 import { parseTechInAsiaHtml } from "../adapters/techinasia";
 import { PORTAL_KEYS } from "../types";
@@ -23,9 +25,9 @@ const NOOP_LOGGER = {
 };
 
 describe("portal adapters & registry", () => {
-  it("registers all 8 portals and validates portal list parsing", () => {
+  it("registers all 9 portals and validates portal list parsing", () => {
     expect(Object.keys(ADAPTERS).sort()).toEqual([...PORTAL_KEYS].sort());
-    expect(PORTAL_KEYS).toHaveLength(8);
+    expect(PORTAL_KEYS).toHaveLength(9);
     expect(parsePortalList(undefined)).toEqual([...PORTAL_KEYS]);
     expect(parsePortalList("kalibrr, dealls, foundit, kalibrr")).toEqual([
       "kalibrr",
@@ -1610,5 +1612,92 @@ describe("portal adapters & registry", () => {
       salaryMax: 5_000_000,
       salaryCurrency: "IDR",
     });
+  });
+
+  it("jobstreetAdapter registers in ADAPTERS, filters blue-collar/foreign listings, and normalizes metadata", async () => {
+    expect(ADAPTERS.jobstreet).toBe(jobstreetAdapter);
+
+    const adapter = createJobstreetAdapter({
+      runHarvester: async () =>
+        JSON.stringify({
+          status: "success",
+          warnings: [],
+          errorSummary: null,
+          jobs: [
+            {
+              externalId: "96412749",
+              sourceUrl: "https://id.jobstreet.com/id/job/96412749?ref=search",
+              title: "Software Engineer",
+              companyName: "Macquarie Group",
+              companyLogoUrl: "https://image.seekcdn.com/logo.png",
+              locationRaw: "Jakarta Selatan, Jakarta Raya",
+              salaryText: "Rp 12.000.000 - Rp 18.000.000 per month",
+              workTypeText: "Full time",
+              workModeHint: "Hibrida",
+              categoryHint: "Teknologi Informasi & Komunikasi / Teknik - Perangkat Lunak",
+              descriptionRaw:
+                "Build resilient backend systems using TypeScript, Node.js, PostgreSQL, and Docker for enterprise teams.",
+              postedAt: "2026-12-10T21:17:28.000Z",
+              isFeatured: true,
+            },
+            {
+              externalId: "99900011",
+              sourceUrl: "https://id.jobstreet.com/id/job/99900011",
+              title: "Driver Operasional Gudang",
+              companyName: "PT Logistik Cepat",
+              locationRaw: "Jakarta Barat",
+              descriptionRaw: "Mengantar paket wilayah Jabodetabek dengan SIM B1.",
+            },
+            {
+              externalId: "99900022",
+              sourceUrl: "https://id.jobstreet.com/id/job/99900022",
+              title: "Backend Engineer",
+              companyName: "Singapore Tech Pte Ltd",
+              locationRaw: "Singapore",
+              descriptionRaw: "Relocate to Singapore for full-time engineering role.",
+            },
+          ],
+        }),
+    });
+
+    const res = await adapter.fetchJobs({
+      limit: 10,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("success");
+    expect(res.jobs).toHaveLength(1);
+    expect(res.jobs[0]).toMatchObject({
+      sourcePortal: "jobstreet",
+      externalId: "96412749",
+      sourceUrl: "https://id.jobstreet.com/id/job/96412749",
+      title: "Software Engineer",
+      companyName: "Macquarie Group",
+      workModeHint: "hybrid",
+      employmentTypeHint: "full_time",
+      salaryText: "Rp 12.000.000 - Rp 18.000.000 per month",
+      isFeatured: true,
+    });
+  });
+
+  it("jobstreetAdapter surfaces Playwright challenge failures gracefully", async () => {
+    const adapter = createJobstreetAdapter({
+      runHarvester: async () =>
+        JSON.stringify({
+          status: "failed",
+          warnings: ["Anti-bot/CAPTCHA challenge detected"],
+          errorSummary: "Anti-bot/CAPTCHA challenge detected",
+          jobs: [],
+        }),
+    });
+
+    const res = await adapter.fetchJobs({
+      limit: 5,
+      logger: NOOP_LOGGER,
+    });
+
+    expect(res.status).toBe("failed");
+    expect(res.jobs).toEqual([]);
+    expect(res.errorSummary).toContain("challenge");
   });
 });
