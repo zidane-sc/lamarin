@@ -105,6 +105,8 @@ EXPLORE_URLS = [
 
 CHALLENGE_MARKERS = (
     "just a moment",
+    "tunggu sebentar",
+    "checking your browser",
     "attention required",
     "verify you are human",
     "cf-browser-verification",

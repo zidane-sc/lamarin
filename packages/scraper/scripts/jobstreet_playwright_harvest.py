@@ -32,7 +32,7 @@ DEFAULT_USER_AGENT = (
 
 MAX_PER_COMPANY = 12
 MAX_SEARCH_CONSECUTIVE_CHALLENGES = 3
-DETAIL_BATCH_SIZE = 5
+DETAIL_BATCH_SIZE = 2
 
 INTERN_QUERIES = [
     "magang",
@@ -95,11 +95,15 @@ CITY_AND_MODE_QUERIES = [
 
 CHALLENGE_TITLE_KEYWORDS = (
     "just a moment",
+    "tunggu sebentar",
+    "checking your browser",
     "attention required",
     "verify you are human",
     "security check",
     "access denied",
     "cloudflare",
+    "cf-browser-verification",
+    "__cf_chl_",
     "blocked",
 )
 
@@ -135,15 +139,18 @@ async def apply_stealth(page: Any) -> None:
         await stealth_async(page)
 
 
-async def is_challenge_page(page: Any) -> str | None:
+async def is_challenge_page(page: Any, status_code: int | None = None) -> str | None:
     try:
         title = (await page.title() or "").strip().lower()
     except Exception:
-        return "Unable to inspect page title"
+        title = ""
 
     for kw in CHALLENGE_TITLE_KEYWORDS:
         if kw in title:
-            return f"Anti-bot/CAPTCHA challenge detected (title={title!r})"
+            status_hint = f"status={status_code}, " if status_code else ""
+            return f"Anti-bot/CAPTCHA challenge detected ({status_hint}title={title!r})"
+    if status_code in (403, 429, 503):
+        return f"Anti-bot/CAPTCHA challenge detected (HTTP {status_code}, title={title!r})"
     return None
 
 
@@ -159,6 +166,8 @@ SEARCH_EXTRACT_JS = """() => {
     const companyEl = card.querySelector('a[data-automation="jobCompany"]');
     const locEl = card.querySelector('a[data-automation="jobLocation"]');
     const salaryEl = card.querySelector('span[data-automation="jobSalary"]');
+    const teaserEl = card.querySelector('[data-automation="jobShortDescription"], [data-testid="job-card-teaser"]');
+    const bullets = Array.from(card.querySelectorAll('ul li')).map((li) => (li.textContent || "").trim()).filter(Boolean);
     const href = titleEl ? titleEl.getAttribute('href') : null;
     const jobIdMatch = href ? href.match(/\\/job\\/(\\d+)/) : null;
     return {
@@ -170,8 +179,8 @@ SEARCH_EXTRACT_JS = """() => {
       workTypes: [],
       workArrangements: { data: [] },
       classifications: [],
-      bulletPoints: [],
-      teaser: "",
+      bulletPoints: bullets,
+      teaser: teaserEl ? (teaserEl.textContent || "").trim() : "",
       isFeatured: false,
       listingDate: null,
     };
@@ -206,13 +215,15 @@ BATCH_DETAIL_FETCH_JS = """async (jobIds) => {
           credentials: "same-origin",
         });
         if (!res.ok) {
-          return { id, status: res.status, challenge: res.status === 403 || res.status === 429 };
+          return { id, status: res.status, challenge: res.status === 403 || res.status === 429 || res.status === 503 };
         }
         const html = await res.text();
         const lowerTitleMatch = html.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);
         const pageTitle = lowerTitleMatch ? lowerTitleMatch[1].toLowerCase() : "";
         if (
           pageTitle.includes("just a moment") ||
+          pageTitle.includes("tunggu sebentar") ||
+          pageTitle.includes("checking your browser") ||
           pageTitle.includes("attention required") ||
           pageTitle.includes("access denied") ||
           pageTitle.includes("verify you are human")
@@ -375,26 +386,70 @@ def build_search_plan(limit: int) -> list[tuple[str, int]]:
     return plan
 
 
+def build_fallback_description(item: dict[str, Any], allow_summary_fallback: bool) -> str:
+    fallback_parts = [
+        *(item.get("bulletPoints") or []),
+        str(item.get("teaser") or "").strip(),
+    ]
+    desc = "\n".join([p for p in fallback_parts if p]).strip()
+    if len(desc) >= 20 or not allow_summary_fallback:
+        return desc
+
+    meta_parts = [
+        f"{item['title']} at {item['companyName']} ({item['locationRaw']})",
+        item.get("workTypeText"),
+        item.get("categoryHint"),
+        item.get("salaryText"),
+    ]
+    combined = " — ".join([str(p).strip() for p in meta_parts if p and str(p).strip()])
+    return f"{combined}\n{desc}".strip() if desc else combined
+
+
+def build_enriched_job(
+    item: dict[str, Any],
+    desc: str,
+    res: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    raw_logo = res.get("companyLogoUrl") if res else None
+    logo_url = (
+        raw_logo.strip()
+        if isinstance(raw_logo, str) and raw_logo.startswith(("http://", "https://"))
+        else None
+    )
+    return {
+        "externalId": item["externalId"],
+        "sourceUrl": item["sourceUrl"],
+        "title": item["title"],
+        "companyName": item["companyName"],
+        "companyLogoUrl": logo_url,
+        "locationRaw": item["locationRaw"],
+        "salaryText": (res.get("salaryText") if res else None) or item.get("salaryText"),
+        "workTypeText": (res.get("workTypeText") if res else None) or item.get("workTypeText"),
+        "workModeHint": item.get("workModeHint"),
+        "categoryHint": item.get("categoryHint"),
+        "descriptionRaw": desc,
+        "postedAt": item.get("postedAt"),
+        "isFeatured": bool(item.get("isFeatured", False)),
+    }
+
+
 async def fetch_details_via_browser_fetch(
     page: Any,
     candidates: list[dict[str, Any]],
     warnings: list[str],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], str | None]:
     enriched: list[dict[str, Any]] = []
     challenge_hits = 0
+    detail_challenge_error: str | None = None
 
     for idx in range(0, len(candidates), DETAIL_BATCH_SIZE):
         chunk = candidates[idx : idx + DETAIL_BATCH_SIZE]
         if challenge_hits >= 3:
-            # Keep remaining usable items with fallback teaser if details hit rate limits
+            # Keep remaining usable items with fallback teaser/metadata if details hit rate limits
             for item in chunk:
-                fallback_parts = [
-                    *(item.get("bulletPoints") or []),
-                    str(item.get("teaser") or "").strip(),
-                ]
-                desc = "\n".join([p for p in fallback_parts if p]).strip()
-                if len(desc) >= 40:
-                    enriched.append({**item, "descriptionRaw": desc, "companyLogoUrl": None})
+                desc = build_fallback_description(item, allow_summary_fallback=True)
+                if len(desc) >= 20:
+                    enriched.append(build_enriched_job(item, desc))
             continue
 
         ids = [item["externalId"] for item in chunk]
@@ -412,51 +467,30 @@ async def fetch_details_via_browser_fetch(
 
         for item in chunk:
             res = by_id.get(item["externalId"], {})
-            if res.get("challenge"):
+            is_item_challenge = bool(res.get("challenge"))
+            if is_item_challenge:
                 challenge_hits += 1
+                detail_challenge_error = (
+                    f"JobStreet detail fetch blocked by challenge/rate-limit (status={res.get('status')})"
+                )
                 warnings.append(
                     f"JobStreet detail challenge/rate-limit on {item['externalId']} (status={res.get('status')})"
                 )
 
             desc = str(res.get("descriptionRaw") or "").strip()
-            if len(desc) < 40:
-                fallback_parts = [
-                    *(item.get("bulletPoints") or []),
-                    str(item.get("teaser") or "").strip(),
-                ]
-                desc = "\n".join([p for p in fallback_parts if p]).strip()
+            if len(desc) < 20:
+                desc = build_fallback_description(
+                    item, allow_summary_fallback=is_item_challenge or challenge_hits >= 3
+                )
 
-            if len(desc) < 40:
+            if len(desc) < 20:
                 continue
 
-            raw_logo = res.get("companyLogoUrl")
-            logo_url = (
-                raw_logo.strip()
-                if isinstance(raw_logo, str) and raw_logo.startswith(("http://", "https://"))
-                else None
-            )
+            enriched.append(build_enriched_job(item, desc, res))
 
-            enriched.append(
-                {
-                    "externalId": item["externalId"],
-                    "sourceUrl": item["sourceUrl"],
-                    "title": item["title"],
-                    "companyName": item["companyName"],
-                    "companyLogoUrl": logo_url,
-                    "locationRaw": item["locationRaw"],
-                    "salaryText": res.get("salaryText") or item.get("salaryText"),
-                    "workTypeText": res.get("workTypeText") or item.get("workTypeText"),
-                    "workModeHint": item.get("workModeHint"),
-                    "categoryHint": item.get("categoryHint"),
-                    "descriptionRaw": desc,
-                    "postedAt": item.get("postedAt"),
-                    "isFeatured": bool(item.get("isFeatured", False)),
-                }
-            )
+        await asyncio.sleep(random.uniform(0.8, 1.5))
 
-        await asyncio.sleep(random.uniform(0.25, 0.5))
-
-    return enriched
+    return enriched, detail_challenge_error
 
 
 async def run_harvest(limit: int, headless: bool) -> dict[str, Any]:
@@ -507,9 +541,9 @@ async def run_harvest(limit: int, headless: bool) -> dict[str, Any]:
                     continue
 
                 try:
-                    await page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
+                    resp = await page.goto(search_url, wait_until="domcontentloaded", timeout=25000)
                     await asyncio.sleep(random.uniform(0.65, 1.35))
-                    challenge = await is_challenge_page(page)
+                    challenge = await is_challenge_page(page, resp.status if resp else None)
                     if challenge:
                         consecutive_challenges += 1
                         challenge_error = challenge
@@ -594,7 +628,11 @@ async def run_harvest(limit: int, headless: bool) -> dict[str, Any]:
 
             jobs: list[dict[str, Any]] = []
             if candidates:
-                jobs = await fetch_details_via_browser_fetch(page, candidates, warnings)
+                jobs, detail_challenge_error = await fetch_details_via_browser_fetch(
+                    page, candidates, warnings
+                )
+                if detail_challenge_error and not challenge_error:
+                    challenge_error = detail_challenge_error
         finally:
             await page.close()
 
@@ -623,7 +661,7 @@ def main() -> int:
     parser.add_argument("--headed", action="store_true")
     args = parser.parse_args()
 
-    limit = max(1, min(args.limit, 3000))
+    limit = max(1, min(args.limit, 6500))
     try:
         result = asyncio.run(run_harvest(limit=limit, headless=not args.headed))
     except Exception as exc:
